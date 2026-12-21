@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+/* Crisp keyboard focus rings across the entire app */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: 2px solid #f07178;
+  outline-offset: 2px;
+}
+
+.reader-light button:focus-visible,
+.reader-light a:focus-visible,
+.reader-light input:focus-visible,
+.reader-light select:focus-visible,
+.reader-light [tabindex="0"]:focus-visible {
+  outline: 2px solid #4a78c2;
+  outline-offset: 2px;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+}
+
+/* Literary two-column paginated spread styling */
+.spread-content {
+  height: 100%;
+  column-fill: auto;
+  break-inside: auto;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
+}
+
+.spread-content figure,
+.spread-content img,
+.spread-content blockquote,
+.spread-content h2,
+.spread-content h3,
+.spread-content .system-box,
+.spread-content .chapter-end-nav {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.spread-content h2,
+.spread-content h3 {
+  break-after: avoid;
+}
+
+.spread-content p {
+  orphans: 2;
+  widows: 2;
+}

@@ -1,0 +1,1970 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlignCenter, AlignJustify, AlignLeft, ArrowLeft, Bookmark, Check,
+  ChevronLeft, ChevronRight, Columns, Copy, Folder, Highlighter,
+  Keyboard, List, Maximize2, MessageSquarePlus, Minimize2, MoreHorizontal,
+  Palette, Pause, PenLine, Play, ScrollText, Search, Settings,
+  SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, Volume2,
+  X, ZoomIn, ZoomOut
+} from 'lucide-react';
+import type {
+  AiSettings,
+  AppSettings,
+  AudioCacheIndexRecord,
+  BookmarkRecord,
+  BookRecord,
+  ChapterBlock,
+  ChapterMeta,
+  CharacterRecord,
+  DisplaySettings,
+  FootnoteItem,
+  HighlightRecord,
+  PendingMerge,
+  ReaderFlow,
+  TextSegment,
+  VoiceSettings,
+  WorkerModelStatus
+} from '../types';
+import { type SpeakerVoiceInfo } from '../audio/ttsEngine';
+import CastDrawer from './CastDrawer';
+
+interface ReaderViewProps {
+  activeBook: BookRecord;
+  chapterIndex: number;
+  setChapterIndex: (idx: number | ((prev: number) => number)) => void;
+  chapterBlocks: ChapterBlock[];
+  chapterSegments: TextSegment[];
+  chapterLoading: boolean;
+  characters: CharacterRecord[];
+  bookmarks: BookmarkRecord[];
+  highlights: HighlightRecord[];
+  pendingMerges: PendingMerge[];
+  displaySettings: DisplaySettings;
+  setDisplaySettings: (updater: (d: DisplaySettings) => DisplaySettings) => void;
+  appSettings: AppSettings;
+  aiSettings: AiSettings;
+  voiceSettings: VoiceSettings;
+  setVoiceSettings: (updater: (v: VoiceSettings) => VoiceSettings) => void;
+  activeModelId: string;
+  activeTtsModel: string;
+  availableVoices: SpeechSynthesisVoice[];
+  phononVoices: string[];
+  workerStatus: WorkerModelStatus;
+  batchStatus: { running: boolean; current: number; total: number; message: string };
+  audioCacheEntries: AudioCacheIndexRecord[];
+  audioDownloadStatus: {
+    running: boolean;
+    current: number;
+    total: number;
+    chunkDone: number;
+    chunkTotal: number;
+    message: string;
+  };
+  ttsActive: boolean;
+  ttsPlaying: boolean;
+  ttsBuffering: boolean;
+  activeSegmentIdx: number;
+  getSpeakerInfo: (speakerId: string) => SpeakerVoiceInfo;
+  onStartTts: (fromIdx: number) => void;
+  onStopTts: (closePanel?: boolean) => void;
+  onBackToLibrary: () => void;
+  onOpenSettings: () => void;
+  onOpenShortcuts: () => void;
+  onSavePosition: (chIdx: number, scrollTop: number, scrollHeight: number, clientHeight: number, spreadIdx?: number) => void;
+  onRunBatch: (startCh: number, count: number, force?: boolean) => void;
+  onPauseBatch: () => void;
+  onDownloadAudioBatch: (startCh: number, count: number) => void;
+  onCancelAudioDownload: () => void;
+  onExportChapterWav: (chapterIdx: number) => void;
+  onUpdateCharacter: (charId: string, patch: Partial<CharacterRecord>) => void;
+  onMergeCharacters: (fromId: string, toId: string) => void;
+  onDismissMerge: (m: PendingMerge) => void;
+  onReassignSpeaker: (segmentId: string, newSpeakerId: string) => void;
+  onAddHighlight: (text: string, color: string, note: string) => void;
+  onDeleteHighlight: (id: string) => void;
+  onAddBookmark: (spreadIdx?: number) => void;
+  onDeleteBookmark: (id: string) => void;
+  onSearchInBook: (query: string) => Promise<Array<{ chapterIndex: number; text: string }>>;
+  onShowToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+}
+
+// Safely highlight saved excerpts inside a plain text string
+function renderTextWithHighlights(text: string, chapterHighlights: HighlightRecord[]) {
+  if (!chapterHighlights.length || !text) return text;
+  const lower = text.toLowerCase();
+  const matches: Array<{ start: number; end: number; color: string }> = [];
+  for (const hl of chapterHighlights) {
+    const q = (hl.text || '').trim().toLowerCase();
+    if (q.length < 3) continue;
+    const pos = lower.indexOf(q);
+    if (pos !== -1) {
+      matches.push({ start: pos, end: pos + q.length, color: hl.color });
+    }
+  }
+  if (!matches.length) return text;
+  matches.sort((a, b) => a.start - b.start);
+
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  matches.forEach((m, i) => {
+    if (m.start < cursor) return;
+    if (m.start > cursor) nodes.push(text.slice(cursor, m.start));
+    nodes.push(
+      <mark key={i} style={{ backgroundColor: `${m.color}88`, color: 'inherit' }} className="rounded px-0.5">
+        {text.slice(m.start, m.end)}
+      </mark>
+    );
+    cursor = m.end;
+  });
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return nodes;
+}
+
+export default function ReaderView({
+  activeBook,
+  chapterIndex,
+  setChapterIndex,
+  chapterBlocks,
+  chapterSegments,
+  chapterLoading,
+  characters,
+  bookmarks,
+  highlights,
+  pendingMerges,
+  displaySettings,
+  setDisplaySettings,
+  appSettings,
+  aiSettings,
+  voiceSettings,
+  setVoiceSettings,
+  activeModelId,
+  activeTtsModel,
+  availableVoices,
+  phononVoices,
+  workerStatus,
+  batchStatus,
+  audioCacheEntries,
+  audioDownloadStatus,
+  ttsActive,
+  ttsPlaying,
+  ttsBuffering,
+  activeSegmentIdx,
+  getSpeakerInfo,
+  onStartTts,
+  onStopTts,
+  onBackToLibrary,
+  onOpenSettings,
+  onOpenShortcuts,
+  onSavePosition,
+  onRunBatch,
+  onPauseBatch,
+  onDownloadAudioBatch,
+  onCancelAudioDownload,
+  onExportChapterWav,
+  onUpdateCharacter,
+  onMergeCharacters,
+  onDismissMerge,
+  onReassignSpeaker,
+  onAddHighlight,
+  onDeleteHighlight,
+  onAddBookmark,
+  onDeleteBookmark,
+  onSearchInBook,
+  onShowToast
+}: ReaderViewProps) {
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const [aaOpen, setAaOpen] = useState(false);
+  const [customThemeModalOpen, setCustomThemeModalOpen] = useState(false);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+  const [navTab, setNavTab] = useState<'toc' | 'highlights' | 'bookmarks'>('toc');
+  const [castDrawerOpen, setCastDrawerOpen] = useState(false);
+  const [inBookSearchOpen, setInBookSearchOpen] = useState(false);
+  const [inBookQuery, setInBookQuery] = useState('');
+  const [inBookResults, setInBookResults] = useState<Array<{ chapterIndex: number; text: string }>>([]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string; zoom: number } | null>(null);
+  const [activeFootnote, setActiveFootnote] = useState<FootnoteItem | null>(null);
+  const [selectionPopover, setSelectionPopover] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [addingNoteMode, setAddingNoteMode] = useState(false);
+  const [highlightNoteDraft, setHighlightNoteDraft] = useState('');
+  const [editingSegment, setEditingSegment] = useState<{ segment: TextSegment; x: number; y: number } | null>(null);
+  const [scrubValue, setScrubValue] = useState<number | null>(null);
+
+  // Viewport size for Auto flow & two-column spread calculation
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+  const isWideDesktop = viewportWidth >= 1024;
+  const effectiveFlow: 'paged' | 'scrolled' =
+    displaySettings.flow === 'auto' ? (isWideDesktop ? 'paged' : 'scrolled') : displaySettings.flow;
+  const isSpreadMode = effectiveFlow === 'paged';
+  const columnCount = isSpreadMode && isWideDesktop ? 2 : 1;
+
+  // Paginated spread measurement state
+  const spreadViewportRef = useRef<HTMLDivElement>(null);
+  const spreadArticleRef = useRef<HTMLElement>(null);
+  const [spreadMetrics, setSpreadMetrics] = useState({
+    frameWidth: 960,
+    columnWidth: 440,
+    columnGap: 80,
+    stepWidth: 1040,
+    height: 600
+  });
+  const [currentSpread, setCurrentSpread] = useState(0);
+  const [totalSpreads, setTotalSpreads] = useState(1);
+  const pendingJumpToEndRef = useRef(false);
+
+  // Scroll mode ref & auto-scroll state
+  const readerScrollRef = useRef<HTMLElement>(null);
+  const [autoScrollActive, setAutoScrollActive] = useState(false);
+  const [autoScrollPaused, setAutoScrollPaused] = useState(false);
+  const [autoScrollSpeed, setAutoScrollSpeed] = useState(3);
+  const autoScrollAccumRef = useRef(0);
+  const lastFrameTimeRef = useRef(0);
+  const idleTimerRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<any>(null);
+  const scrollSaveTimerRef = useRef<number | null>(null);
+  const activeTocRef = useRef<HTMLButtonElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [swipeHint, setSwipeHint] = useState<{ dir: 'next' | 'prev'; label: string } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  // Measure Paginated Spread viewport & compute exact pixel-aligned column widths
+  const recomputeSpreadLayout = useCallback(() => {
+    if (!isSpreadMode || !spreadViewportRef.current) return;
+    const rect = spreadViewportRef.current.getBoundingClientRect();
+    const availW = Math.max(280, Math.floor(rect.width));
+    const availH = Math.max(240, Math.floor(rect.height));
+
+    const sideMargin = isWideDesktop
+      ? Math.max(56, Math.min(130, Math.round(availW * (displaySettings.marginPct / 100) + 40)))
+      : Math.max(20, Math.round(availW * (displaySettings.marginPct / 100)));
+    const maxContentW = isWideDesktop ? Math.min(1260, availW - sideMargin * 2) : availW - sideMargin * 2;
+    const columnGap = columnCount === 2 ? (availW >= 1440 ? 96 : 68) : 32;
+    const colW =
+      columnCount === 2
+        ? Math.max(220, Math.floor((maxContentW - columnGap) / 2))
+        : Math.max(240, maxContentW);
+    const frameWidth = columnCount === 2 ? colW * 2 + columnGap : colW;
+    const stepWidth = frameWidth + columnGap;
+
+    setSpreadMetrics({ frameWidth, columnWidth: colW, columnGap, stepWidth, height: availH });
+  }, [isSpreadMode, isWideDesktop, columnCount, displaySettings.marginPct]);
+
+  useLayoutEffect(() => {
+    recomputeSpreadLayout();
+    if (!isSpreadMode || !spreadViewportRef.current) return;
+    const ro = new ResizeObserver(() => recomputeSpreadLayout());
+    ro.observe(spreadViewportRef.current);
+    return () => ro.disconnect();
+  }, [isSpreadMode, recomputeSpreadLayout]);
+
+  // Measure totalSpreads whenever content/metrics change
+  const recomputeTotalSpreads = useCallback(() => {
+    if (!isSpreadMode || !spreadArticleRef.current || chapterLoading) return;
+    const sw = spreadArticleRef.current.scrollWidth;
+    const pages = Math.max(1, Math.ceil((sw - 4) / spreadMetrics.stepWidth));
+    setTotalSpreads(pages);
+    if (pendingJumpToEndRef.current) {
+      pendingJumpToEndRef.current = false;
+      setCurrentSpread(Math.max(0, pages - 1));
+    } else {
+      setCurrentSpread((cur) => Math.max(0, Math.min(cur, pages - 1)));
+    }
+  }, [isSpreadMode, spreadMetrics.stepWidth, chapterLoading]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      recomputeTotalSpreads();
+      // Re-measure shortly after for late font/SVG layout settling
+      setTimeout(recomputeTotalSpreads, 120);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [recomputeTotalSpreads, chapterBlocks, displaySettings.textSizePct, displaySettings.lineSpacing, displaySettings.fontFamily, displaySettings.textAlign]);
+
+  // Reset or restore spread index when changing chapters
+  useEffect(() => {
+    if (!isSpreadMode) return;
+    if (pendingJumpToEndRef.current) return;
+    if (activeBook.currentChapterIndex === chapterIndex && (activeBook.currentSpreadIndex || 0) > 0) {
+      setCurrentSpread(activeBook.currentSpreadIndex || 0);
+    } else {
+      setCurrentSpread(0);
+    }
+  }, [chapterIndex, activeBook.bookId, isSpreadMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Save spread position whenever user turns pages
+  useEffect(() => {
+    if (!isSpreadMode || chapterLoading) return;
+    const ratio = totalSpreads > 1 ? currentSpread / (totalSpreads - 1) : 0;
+    clearTimeout(scrollSaveTimerRef.current ?? undefined);
+    scrollSaveTimerRef.current = window.setTimeout(() => {
+      onSavePosition(chapterIndex, 0, 100, Math.round(100 - ratio * 100), currentSpread);
+    }, 350);
+  }, [currentSpread, totalSpreads, isSpreadMode, chapterIndex, chapterLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // AUTO PAGE TURN / FOLLOW-ALONG when TTS advances to a new segment
+  useEffect(() => {
+    if (!ttsActive || !voiceSettings.autoPageTurn) return;
+    const seg = chapterSegments[activeSegmentIdx];
+    if (!seg) return;
+    const el = document.getElementById(`seg_${seg.segmentId}`);
+    if (!el) return;
+
+    if (isSpreadMode && spreadArticleRef.current) {
+      const containerRect = spreadArticleRef.current.getBoundingClientRect();
+      const segRect = el.getBoundingClientRect();
+      // Undo current translateX shift to get true untransformed X offset inside the multi-column flow
+      const untransformedX = segRect.left - containerRect.left;
+      const targetSpread = Math.max(
+        0,
+        Math.min(totalSpreads - 1, Math.floor(Math.max(0, untransformedX) / spreadMetrics.stepWidth))
+      );
+      if (targetSpread !== currentSpread) {
+        setCurrentSpread(targetSpread);
+      }
+    } else if (!isSpreadMode) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads, currentSpread]);
+
+  // Turn page / chapter helpers
+  const goNextPageOrChapter = useCallback(() => {
+    if (isSpreadMode) {
+      if (currentSpread < totalSpreads - 1) {
+        setCurrentSpread((s) => s + 1);
+      } else if (chapterIndex < activeBook.totalChapters - 1) {
+        pendingJumpToEndRef.current = false;
+        setChapterIndex((c) => c + 1);
+      } else {
+        onShowToast('End of book reached.');
+      }
+    } else {
+      if (chapterIndex < activeBook.totalChapters - 1) {
+        setChapterIndex((c) => c + 1);
+      }
+    }
+  }, [isSpreadMode, currentSpread, totalSpreads, chapterIndex, activeBook.totalChapters, setChapterIndex, onShowToast]);
+
+  const goPrevPageOrChapter = useCallback(() => {
+    if (isSpreadMode) {
+      if (currentSpread > 0) {
+        setCurrentSpread((s) => s - 1);
+      } else if (chapterIndex > 0) {
+        pendingJumpToEndRef.current = true;
+        setChapterIndex((c) => c - 1);
+      } else {
+        onShowToast('Already at start of book.');
+      }
+    } else {
+      if (chapterIndex > 0) {
+        setChapterIndex((c) => c - 1);
+      }
+    }
+  }, [isSpreadMode, currentSpread, chapterIndex, setChapterIndex, onShowToast]);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  // Wake Lock & smooth rAF Auto-Scroll (for Infinite Scroll mode)
+  const releaseWakeLock = useCallback(async () => {
+    try {
+      if (wakeLockRef.current) {
+        await wakeLockRef.current.release();
+        wakeLockRef.current = null;
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const requestWakeLock = useCallback(async () => {
+    try {
+      if (navigator.wakeLock && !wakeLockRef.current) {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (appSettings.keepScreenAwake) requestWakeLock();
+    else if (!autoScrollActive) releaseWakeLock();
+  }, [appSettings.keepScreenAwake, autoScrollActive, requestWakeLock, releaseWakeLock]);
+
+  useEffect(() => {
+    if (!autoScrollActive || autoScrollPaused || isSpreadMode) return;
+    requestWakeLock();
+    lastFrameTimeRef.current = performance.now();
+    let rafId: number;
+    const tick = (now: number) => {
+      const dt = Math.min((now - lastFrameTimeRef.current) / 1000, 0.1);
+      lastFrameTimeRef.current = now;
+      const el = readerScrollRef.current;
+      if (el) {
+        autoScrollAccumRef.current += (10 + autoScrollSpeed * 15) * dt;
+        const step = Math.floor(autoScrollAccumRef.current);
+        if (step >= 1) {
+          el.scrollTop += step;
+          autoScrollAccumRef.current -= step;
+        }
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) {
+          if (chapterIndex < activeBook.totalChapters - 1) setChapterIndex((c) => c + 1);
+          else setAutoScrollActive(false);
+          return;
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (!appSettings.keepScreenAwake) releaseWakeLock();
+    };
+  }, [autoScrollActive, autoScrollPaused, autoScrollSpeed, isSpreadMode, chapterIndex, activeBook.totalChapters, appSettings.keepScreenAwake, requestWakeLock, releaseWakeLock, setChapterIndex]);
+
+  const handleManualScrollOverride = () => {
+    if (!autoScrollActive) return;
+    setAutoScrollPaused(true);
+    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    idleTimerRef.current = window.setTimeout(() => setAutoScrollPaused(false), 2000);
+  };
+
+  // Restore scroll position on Infinite Scroll chapter open
+  useEffect(() => {
+    if (isSpreadMode || chapterLoading) return;
+    requestAnimationFrame(() => {
+      const el = readerScrollRef.current;
+      if (!el) return;
+      if (activeBook.currentChapterIndex === chapterIndex && activeBook.scrollRatio > 0) {
+        el.scrollTop = Math.round(activeBook.scrollRatio * Math.max(0, el.scrollHeight - el.clientHeight));
+      } else {
+        el.scrollTop = 0;
+      }
+    });
+  }, [chapterIndex, chapterLoading, isSpreadMode, activeBook.currentChapterIndex, activeBook.scrollRatio]);
+
+  // Auto-scroll active chapter in TOC when drawer opens
+  useEffect(() => {
+    if (navDrawerOpen && navTab === 'toc' && activeTocRef.current) {
+      activeTocRef.current.scrollIntoView({ block: 'center' });
+    }
+  }, [navDrawerOpen, navTab]);
+
+  // Full Reader Keyboard Navigation
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setInBookSearchOpen(true);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (lightboxImg) { setLightboxImg(null); return; }
+        if (customThemeModalOpen) { setCustomThemeModalOpen(false); return; }
+        if (inBookSearchOpen) { setInBookSearchOpen(false); return; }
+        if (castDrawerOpen) { setCastDrawerOpen(false); return; }
+        if (navDrawerOpen) { setNavDrawerOpen(false); return; }
+        if (aaOpen) { setAaOpen(false); return; }
+        if (overflowMenuOpen) { setOverflowMenuOpen(false); return; }
+        if (editingSegment) { setEditingSegment(null); return; }
+        if (selectionPopover) { setSelectionPopover(null); return; }
+        if (activeFootnote) { setActiveFootnote(null); return; }
+        setChromeVisible((v) => !v);
+        return;
+      }
+
+      if (inInput) return;
+
+      // Lightbox zoom keys
+      if (lightboxImg) {
+        if (e.key === '+' || e.key === '=') setLightboxImg((l) => l && { ...l, zoom: Math.min(3, l.zoom + 0.25) });
+        else if (e.key === '-') setLightboxImg((l) => l && { ...l, zoom: Math.max(0.5, l.zoom - 0.25) });
+        else if (e.key === '0') setLightboxImg((l) => l && { ...l, zoom: 1 });
+        return;
+      }
+
+      // Drawer tab switching with 1/2/3
+      if (navDrawerOpen) {
+        if (e.key === '1') setNavTab('toc');
+        else if (e.key === '2') setNavTab('highlights');
+        else if (e.key === '3') setNavTab('bookmarks');
+        else if (e.key === 't' || e.key === 'T') setNavDrawerOpen(false);
+        return;
+      }
+
+      if (castDrawerOpen) {
+        if (e.key === 'c' || e.key === 'C') setCastDrawerOpen(false);
+        return;
+      }
+
+      if (inBookSearchOpen || customThemeModalOpen) return;
+
+      if (e.key === 'ArrowRight' || e.key === ']') {
+        e.preventDefault();
+        if (e.shiftKey || e.key === ']') {
+          if (chapterIndex < activeBook.totalChapters - 1) setChapterIndex((c) => c + 1);
+        } else {
+          goNextPageOrChapter();
+        }
+      } else if (e.key === 'ArrowLeft' || e.key === '[') {
+        e.preventDefault();
+        if (e.shiftKey || e.key === '[') {
+          if (chapterIndex > 0) setChapterIndex((c) => c - 1);
+        } else {
+          goPrevPageOrChapter();
+        }
+      } else if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        if (autoScrollActive && !isSpreadMode && e.shiftKey) {
+          setAutoScrollSpeed((s) => Math.min(10, s + 1));
+        } else if (isSpreadMode) {
+          goNextPageOrChapter();
+        } else {
+          readerScrollRef.current?.scrollBy({ top: 180, behavior: 'smooth' });
+        }
+      } else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        if (autoScrollActive && !isSpreadMode && e.shiftKey) {
+          setAutoScrollSpeed((s) => Math.max(1, s - 1));
+        } else if (isSpreadMode) {
+          goPrevPageOrChapter();
+        } else {
+          readerScrollRef.current?.scrollBy({ top: -180, behavior: 'smooth' });
+        }
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        if (isSpreadMode) goNextPageOrChapter();
+        else readerScrollRef.current?.scrollBy({ top: window.innerHeight * 0.8, behavior: 'smooth' });
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        if (isSpreadMode) goPrevPageOrChapter();
+        else readerScrollRef.current?.scrollBy({ top: -window.innerHeight * 0.8, behavior: 'smooth' });
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        if (isSpreadMode) setCurrentSpread(0);
+        else readerScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        if (isSpreadMode) setCurrentSpread(Math.max(0, totalSpreads - 1));
+        else if (readerScrollRef.current) {
+          readerScrollRef.current.scrollTo({ top: readerScrollRef.current.scrollHeight, behavior: 'smooth' });
+        }
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        if (ttsActive && !e.shiftKey) {
+          if (ttsPlaying) onStopTts(false);
+          else onStartTts(activeSegmentIdx);
+        } else if (autoScrollActive && !isSpreadMode && !e.shiftKey) {
+          setAutoScrollPaused((p) => !p);
+        } else if (isSpreadMode) {
+          if (e.shiftKey) goPrevPageOrChapter();
+          else goNextPageOrChapter();
+        } else {
+          readerScrollRef.current?.scrollBy({
+            top: e.shiftKey ? -window.innerHeight * 0.75 : window.innerHeight * 0.75,
+            behavior: 'smooth'
+          });
+        }
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        if (ttsPlaying) onStopTts(false);
+        else onStartTts(ttsActive ? activeSegmentIdx : 0);
+      } else if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        if (isSpreadMode) {
+          setDisplaySettings((d) => ({ ...d, flow: 'scrolled' }));
+          setAutoScrollActive(true);
+          setAutoScrollPaused(false);
+          onShowToast('Switched to Infinite Scroll with Auto-Scroll.');
+        } else {
+          setAutoScrollActive((v) => !v);
+          setAutoScrollPaused(false);
+        }
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        const next: ReaderFlow = isSpreadMode ? 'scrolled' : 'paged';
+        setDisplaySettings((d) => ({ ...d, flow: next }));
+        onShowToast(next === 'paged' ? 'Book Spread (Paginated)' : 'Infinite Scroll');
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key === 'h' || e.key === 'H') {
+        setChromeVisible((v) => !v);
+      } else if (e.key === 'd' || e.key === 'D') {
+        setChromeVisible(true);
+        setAaOpen((v) => !v);
+      } else if (e.key === 't' || e.key === 'T') {
+        setNavTab('toc');
+        setNavDrawerOpen(true);
+      } else if (e.key === 'c' || e.key === 'C') {
+        setCastDrawerOpen(true);
+      } else if (e.key === 'b' || e.key === 'B') {
+        onAddBookmark(isSpreadMode ? currentSpread : undefined);
+      } else if (e.key === '/') {
+        e.preventDefault();
+        setInBookSearchOpen(true);
+      } else if (e.key === 's' || e.key === 'S') {
+        onOpenSettings();
+      } else if (e.key === 'g' || e.key === 'G') {
+        onBackToLibrary();
+      } else if (e.key === '+' || e.key === '=') {
+        if (autoScrollActive && !isSpreadMode) setAutoScrollSpeed((s) => Math.min(10, s + 1));
+        else if (ttsActive) setVoiceSettings((v) => ({ ...v, globalRate: Math.min(2.0, Number((v.globalRate + 0.1).toFixed(1))) }));
+        else setDisplaySettings((d) => ({ ...d, textSizePct: Math.min(180, d.textSizePct + 10) }));
+      } else if (e.key === '-' || e.key === '_') {
+        if (autoScrollActive && !isSpreadMode) setAutoScrollSpeed((s) => Math.max(1, s - 1));
+        else if (ttsActive) setVoiceSettings((v) => ({ ...v, globalRate: Math.max(0.5, Number((v.globalRate - 0.1).toFixed(1))) }));
+        else setDisplaySettings((d) => ({ ...d, textSizePct: Math.max(70, d.textSizePct - 10) }));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    aaOpen, activeBook.totalChapters, activeFootnote, activeSegmentIdx, autoScrollActive,
+    castDrawerOpen, chapterIndex, currentSpread, customThemeModalOpen, editingSegment,
+    goNextPageOrChapter, goPrevPageOrChapter, inBookSearchOpen, isSpreadMode, lightboxImg,
+    navDrawerOpen, onAddBookmark, onBackToLibrary, onOpenSettings, onShowToast, onStartTts,
+    onStopTts, overflowMenuOpen, selectionPopover, setChapterIndex, setDisplaySettings,
+    setVoiceSettings, toggleFullscreen, totalSpreads, ttsActive, ttsPlaying
+  ]);
+
+  // Swipe gestures (angle-locked)
+  const handleTouchStart = (e: React.TouchEvent) => {
+    handleManualScrollOverride();
+    if (!appSettings.swipeToSwitchChapter || e.touches.length !== 1) return;
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchStartRef.current || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - touchStartRef.current.x;
+    const dy = e.touches[0].clientY - touchStartRef.current.y;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+      if (dx < 0 && (isSpreadMode ? currentSpread < totalSpreads - 1 || chapterIndex < activeBook.totalChapters - 1 : chapterIndex < activeBook.totalChapters - 1)) {
+        setSwipeHint({
+          dir: 'next',
+          label: isSpreadMode && currentSpread < totalSpreads - 1 ? 'Next Page →' : `Next: Ch. ${chapterIndex + 2} →`
+        });
+      } else if (dx > 0 && (isSpreadMode ? currentSpread > 0 || chapterIndex > 0 : chapterIndex > 0)) {
+        setSwipeHint({
+          dir: 'prev',
+          label: isSpreadMode && currentSpread > 0 ? '← Prev Page' : `← Prev: Ch. ${chapterIndex}`
+        });
+      }
+    } else {
+      setSwipeHint(null);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (swipeHint) {
+      if (swipeHint.dir === 'next') goNextPageOrChapter();
+      else goPrevPageOrChapter();
+    }
+    touchStartRef.current = null;
+    setSwipeHint(null);
+  };
+
+  // Surface Theme & Light/Dark Chrome Detection (matches screenshot on light themes!)
+  const isLightTheme = useMemo(() => {
+    if (displaySettings.theme === 'white' || displaySettings.theme === 'sepia') return true;
+    if (displaySettings.theme === 'custom') {
+      const hex = displaySettings.customBg.replace('#', '');
+      if (hex.length === 6) {
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        return (r * 299 + g * 587 + b * 114) / 1000 > 140;
+      }
+    }
+    return false;
+  }, [displaySettings.theme, displaySettings.customBg]);
+
+  const readerSurfaceStyle = useMemo(() => {
+    const t = displaySettings.theme;
+    if (t === 'white') return { backgroundColor: '#FFFFFF', color: '#1F2328' };
+    if (t === 'darkgrey') return { backgroundColor: '#2B2B2B', color: '#E2E2E2' };
+    if (t === 'black') return { backgroundColor: '#000000', color: '#C8C8C8' };
+    if (t === 'custom') return { backgroundColor: displaySettings.customBg, color: displaySettings.customText };
+    return { backgroundColor: '#F4E6C8', color: '#241C14' }; // Warm literary Sepia
+  }, [displaySettings]);
+
+  const activeFontFamily =
+    displaySettings.fontFamily === 'original'
+      ? 'Georgia, Cambria, "Times New Roman", serif'
+      : displaySettings.fontFamily;
+
+  const chapterHighlights = useMemo(
+    () => highlights.filter((h) => h.chapterIndex === chapterIndex),
+    [highlights, chapterIndex]
+  );
+
+  const currentChMeta: ChapterMeta | undefined = activeBook.chapters?.[chapterIndex];
+  const currentVirtualPage = currentChMeta?.startPage || chapterIndex + 1;
+  const totalVirtualPages = activeBook.totalVirtualPages || activeBook.totalChapters || 1;
+  const scrubPreviewChapter = useMemo(() => {
+    if (scrubValue === null || !activeBook.chapters) return null;
+    let found = activeBook.chapters[0];
+    for (const c of activeBook.chapters) {
+      if (c.startPage <= scrubValue) found = c;
+      else break;
+    }
+    return found;
+  }, [scrubValue, activeBook.chapters]);
+
+  // Render chapter blocks (shared between Paginated Spread and Infinite Scroll)
+  const renderBlocks = () => (
+    <>
+      {chapterBlocks.map((blk) => {
+        if (blk.type === 'image') {
+          return (
+            <figure key={blk.blockIndex} className="my-5 text-center" data-interactive="true">
+              <img
+                src={blk.src}
+                alt={blk.alt}
+                onLoad={recomputeTotalSpreads}
+                onClick={() => setLightboxImg({ src: blk.src || '', alt: blk.alt || 'Illustration', zoom: 1 })}
+                style={isSpreadMode ? { maxHeight: `${Math.max(180, spreadMetrics.height - 90)}px` } : undefined}
+                className="max-w-full max-h-[72vh] mx-auto rounded-md shadow-sm cursor-zoom-in object-contain"
+              />
+            </figure>
+          );
+        }
+        if (blk.type === 'hr') {
+          return <hr key={blk.blockIndex} className="my-6 border-current opacity-20 w-1/3 mx-auto" />;
+        }
+        if (blk.type === 'heading') {
+          return (
+            <h2
+              key={blk.blockIndex}
+              className="text-center font-semibold tracking-wide my-3"
+              style={{ fontSize: blk.level === 1 || blk.level === 2 ? '1.22em' : '1.02em' }}
+            >
+              {blk.text}
+            </h2>
+          );
+        }
+        if (blk.type === 'blockquote') {
+          return (
+            <blockquote key={blk.blockIndex} className="my-3 pl-4 border-l-2 border-current/30 italic opacity-90">
+              {renderTextWithHighlights(blk.text || '', chapterHighlights)}
+            </blockquote>
+          );
+        }
+
+        const segs = chapterSegments
+          .map((s, idx) => ({ ...s, flatIdx: idx }))
+          .filter((s) => s.blockIndex === blk.blockIndex);
+
+        return (
+          <p key={blk.blockIndex} className={isSpreadMode ? 'mb-2 indent-6' : 'mb-3.5 indent-6'}>
+            {segs.map((seg) => {
+              const isCur = ttsActive && seg.flatIdx === activeSegmentIdx;
+              const isSys = seg.speakerId === 'SYS';
+              const isThought = seg.mode === 't';
+              return (
+                <span
+                  key={seg.segmentId}
+                  id={`seg_${seg.segmentId}`}
+                  data-interactive={ttsActive && seg.isDialogue ? 'true' : undefined}
+                  onClick={(e) => {
+                    if (ttsActive && seg.isDialogue) {
+                      e.stopPropagation();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setEditingSegment({
+                        segment: seg,
+                        x: Math.min(window.innerWidth - 220, Math.max(12, r.left)),
+                        y: Math.min(window.innerHeight - 200, r.bottom + 6)
+                      });
+                    }
+                  }}
+                  className={`${
+                    isCur
+                      ? isLightTheme
+                        ? 'bg-[#5C9CE6]/25 rounded px-0.5'
+                        : 'bg-[#5C9CE6]/35 rounded px-0.5'
+                      : ''
+                  } ${
+                    isSys
+                      ? 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] bg-current/5 border border-current/20'
+                      : ''
+                  } ${isThought ? 'italic' : ''} ${
+                    ttsActive && seg.isDialogue ? 'cursor-pointer hover:underline decoration-dotted' : ''
+                  }`}
+                >
+                  {renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
+                </span>
+              );
+            })}
+            {blk.footnotes?.map((fn, i) => (
+              <button
+                key={i}
+                data-interactive="true"
+                aria-label={`Footnote ${fn.label}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveFootnote(fn);
+                }}
+                className="inline-block align-super text-[0.7em] font-bold text-[#4A78C2] hover:underline ml-0.5 px-0.5"
+              >
+                {fn.label}
+              </button>
+            ))}
+          </p>
+        );
+      })}
+
+      {/* Chapter End Navigation */}
+      <div className="chapter-end-nav mt-10 pt-5 border-t border-current/15 flex items-center justify-between gap-2" data-interactive="true">
+        <button
+          disabled={chapterIndex === 0}
+          onClick={() => setChapterIndex((c) => Math.max(0, c - 1))}
+          className="px-4 py-2 rounded-lg border border-current/20 text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-current/5"
+        >
+          <ChevronLeft className="w-4 h-4" /> Prev Ch.
+        </button>
+        <button
+          disabled={chapterIndex >= activeBook.totalChapters - 1}
+          onClick={() => setChapterIndex((c) => Math.min(activeBook.totalChapters - 1, c + 1))}
+          className="px-4 py-2 rounded-lg bg-[#212121] text-white text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-[#333]"
+        >
+          Next Ch. <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+    </>
+  );
+
+  // Header icon button helper
+  const headerClass = isSpreadMode
+    ? isLightTheme
+      ? 'bg-inherit text-[#4B5563]'
+      : 'bg-inherit text-[#D4D4D4]'
+    : 'bg-[#212121] text-[#ECECEC] shadow-md';
+
+  const handleTextMouseUp = () => {
+    const sel = window.getSelection();
+    const txt = sel?.toString().trim();
+    if (txt && txt.length > 2) {
+      const rect = sel!.getRangeAt(0).getBoundingClientRect();
+      setSelectionPopover({
+        text: txt,
+        x: Math.min(window.innerWidth - 230, Math.max(12, rect.left)),
+        y: Math.max(60, rect.top - 52)
+      });
+    }
+  };
+
+  const handleSurfaceClick = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('[data-interactive]')) return;
+    setEditingSegment(null);
+    setSelectionPopover(null);
+    setActiveFootnote(null);
+    setAaOpen(false);
+    setOverflowMenuOpen(false);
+
+    if (appSettings.tapToTurn) {
+      const w = window.innerWidth;
+      if (e.clientX < w * 0.2) {
+        goPrevPageOrChapter();
+        return;
+      }
+      if (e.clientX > w * 0.8) {
+        goNextPageOrChapter();
+        return;
+      }
+    }
+    setChromeVisible((v) => !v);
+  };
+
+  const spreadPageLabel =
+    columnCount === 2
+      ? `pp. ${currentSpread * 2 + 1}–${Math.min(totalSpreads * 2, currentSpread * 2 + 2)} of ${totalSpreads * 2}`
+      : `${currentSpread + 1} / ${totalSpreads}`;
+
+  return (
+    <div
+      className={`h-screen w-full flex flex-col relative overflow-hidden ${isLightTheme ? 'reader-light' : ''}`}
+      style={readerSurfaceStyle}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+    >
+      {/* Brightness Dimmer Overlay */}
+      {displaySettings.brightness < 100 && (
+        <div
+          className="fixed inset-0 pointer-events-none z-20 bg-black"
+          style={{ opacity: (100 - displaySettings.brightness) / 130 }}
+        />
+      )}
+
+      {/* Swipe Edge Badge */}
+      {swipeHint && (
+        <div
+          className={`fixed top-1/2 -translate-y-1/2 z-40 px-4 py-2 rounded-full bg-[#212121]/90 text-white text-xs font-medium shadow-xl ${
+            swipeHint.dir === 'next' ? 'right-4' : 'left-4'
+          }`}
+        >
+          {swipeHint.label}
+        </div>
+      )}
+
+      {/* Top Bar — Minimal screenshot-accurate single row in Spread mode, Material bar in Infinite Scroll */}
+      <header
+        className={`fixed top-0 inset-x-0 z-30 h-12 sm:h-13 px-3 sm:px-4 flex items-center justify-between gap-2 transition-transform duration-200 ${headerClass} ${
+          chromeVisible ? 'translate-y-0' : '-translate-y-full pointer-events-none'
+        }`}
+        style={isSpreadMode ? { backgroundColor: readerSurfaceStyle.backgroundColor } : undefined}
+      >
+        {/* Left Group: TOC, Search, Aa */}
+        <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+          {!isSpreadMode && (
+            <button
+              onClick={onBackToLibrary}
+              aria-label="Back to library"
+              title="Library (G)"
+              className="p-2 rounded-full hover:bg-current/10"
+            >
+              <ArrowLeft className="w-[18px] h-[18px]" />
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setNavTab('toc');
+              setNavDrawerOpen(true);
+            }}
+            aria-label="Table of contents"
+            title="TOC & Bookmarks (T)"
+            className="p-2 rounded-full hover:bg-current/10"
+          >
+            <List className="w-[18px] h-[18px]" />
+          </button>
+          <button
+            onClick={() => setInBookSearchOpen(true)}
+            aria-label="Search in book"
+            title="Search (/)"
+            className="p-2 rounded-full hover:bg-current/10"
+          >
+            <Search className="w-[17px] h-[17px]" />
+          </button>
+          <button
+            onClick={() => setAaOpen((v) => !v)}
+            aria-label="Display and layout settings"
+            title="Display Settings (D)"
+            className={`px-2 py-1 rounded-full text-sm font-serif font-bold hover:bg-current/10 ${
+              aaOpen ? 'text-[#F07178]' : ''
+            }`}
+          >
+            Aa
+          </button>
+        </div>
+
+        {/* Center: Subtle Book Title (exact screenshot look!) */}
+        <div className="flex-1 min-w-0 text-center px-2 pointer-events-none hidden sm:block">
+          <span
+            className={`text-[12px] sm:text-[13px] truncate inline-block max-w-full ${
+              isSpreadMode
+                ? isLightTheme
+                  ? 'text-[#6B7280] font-normal'
+                  : 'text-white/70 font-normal'
+                : 'text-white/90 font-medium'
+            }`}
+          >
+            {activeBook.title}
+          </span>
+        </div>
+
+        {/* Right Group (matches screenshot: Folder/Library, Bookmark, Highlights/Notes, Read Aloud, AI Cast, Fullscreen, More) */}
+        <div className="flex items-center gap-0.5 sm:gap-1 relative">
+          {isSpreadMode && (
+            <>
+              <button
+                onClick={onBackToLibrary}
+                aria-label="Return to library"
+                title="Library (G)"
+                className="p-2 rounded-full hover:bg-current/10"
+              >
+                <Folder className="w-[17px] h-[17px]" />
+              </button>
+              <button
+                onClick={() => onAddBookmark(currentSpread)}
+                aria-label="Add bookmark"
+                title="Bookmark (B)"
+                className="p-2 rounded-full hover:bg-current/10 hidden md:inline-flex"
+              >
+                <Bookmark className="w-[17px] h-[17px]" />
+              </button>
+              <button
+                onClick={() => {
+                  setNavTab('highlights');
+                  setNavDrawerOpen(true);
+                }}
+                aria-label="Highlights and notes"
+                title="Highlights & Notes"
+                className="p-2 rounded-full hover:bg-current/10 hidden md:inline-flex"
+              >
+                <PenLine className="w-[17px] h-[17px]" />
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => {
+              if (ttsPlaying) onStopTts(false);
+              else onStartTts(ttsActive ? activeSegmentIdx : 0);
+            }}
+            aria-label={ttsPlaying ? 'Pause read aloud' : 'Start full-cast audio'}
+            title="Full-Cast Audio (P)"
+            className={`p-2 rounded-full hover:bg-current/10 ${ttsActive ? 'text-[#F07178]' : ''}`}
+          >
+            <Volume2 className="w-[17px] h-[17px]" />
+          </button>
+          <button
+            onClick={() => setCastDrawerOpen(true)}
+            aria-label="Cast and AI batch queue"
+            title="Cast & Batch Queue (C)"
+            className="p-2 rounded-full hover:bg-current/10"
+          >
+            <Sparkles className="w-[17px] h-[17px]" />
+          </button>
+          <button
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            title="Fullscreen (F)"
+            className="p-2 rounded-full hover:bg-current/10 hidden sm:inline-flex"
+          >
+            {isFullscreen ? <Minimize2 className="w-[16px] h-[16px]" /> : <Maximize2 className="w-[16px] h-[16px]" />}
+          </button>
+          <button
+            onClick={() => setOverflowMenuOpen((v) => !v)}
+            aria-label="More reader options"
+            title="More options"
+            className="p-2 rounded-full hover:bg-current/10"
+          >
+            <MoreHorizontal className="w-[18px] h-[18px]" />
+          </button>
+
+          {/* Overflow Menu */}
+          {overflowMenuOpen && (
+            <div className="absolute right-0 top-11 w-56 py-1.5 rounded-xl bg-[#303030] text-[#ECECEC] shadow-2xl border border-white/10 text-xs sm:text-sm z-40">
+              <button
+                onClick={() => {
+                  const next: ReaderFlow = isSpreadMode ? 'scrolled' : 'paged';
+                  setDisplaySettings((d) => ({ ...d, flow: next }));
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+              >
+                {isSpreadMode ? <ScrollText className="w-4 h-4 text-[#F07178]" /> : <Columns className="w-4 h-4 text-[#F07178]" />}
+                {isSpreadMode ? 'Switch to Infinite Scroll (L)' : 'Switch to Book Spread (L)'}
+              </button>
+              <button
+                onClick={() => {
+                  onAddBookmark(isSpreadMode ? currentSpread : undefined);
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+              >
+                <Bookmark className="w-4 h-4" /> Add bookmark (B)
+              </button>
+              <button
+                onClick={() => {
+                  if (isSpreadMode) setDisplaySettings((d) => ({ ...d, flow: 'scrolled' }));
+                  onStopTts(true);
+                  setAutoScrollPaused(false);
+                  setAutoScrollActive((v) => !v);
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+              >
+                <ScrollText className="w-4 h-4" /> {autoScrollActive ? 'Stop Auto-Scroll' : 'Start Auto-Scroll (A)'}
+              </button>
+              <button
+                onClick={() => {
+                  setCastDrawerOpen(true);
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+              >
+                <Sparkles className="w-4 h-4" /> Cast & Batch Queue (C)
+              </button>
+              <button
+                onClick={() => {
+                  onOpenShortcuts();
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+              >
+                <Keyboard className="w-4 h-4" /> Keyboard Shortcuts (?)
+              </button>
+              <div className="my-1 border-t border-white/10" />
+              <button
+                onClick={() => {
+                  onOpenSettings();
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+              >
+                <Settings className="w-4 h-4" /> Settings (S)
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* 'Aa' Display & Flow Settings Popover */}
+      {aaOpen && chromeVisible && (
+        <div
+          data-interactive="true"
+          className="fixed top-12 left-3 sm:left-24 z-40 w-[312px] rounded-xl bg-[#383838] text-[#ECECEC] shadow-2xl border border-white/10 overflow-hidden text-sm"
+        >
+          {/* Flow Selector: Auto / Book Spread (Screenshot UI) / Infinite Scroll */}
+          <div className="p-3.5 border-b border-white/10">
+            <p className="text-xs text-center text-white/60 mb-2.5">Reader Layout (L)</p>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'auto' as ReaderFlow, label: 'Auto', icon: Type },
+                { id: 'paged' as ReaderFlow, label: 'Book Spread', icon: Columns },
+                { id: 'scrolled' as ReaderFlow, label: 'Infinite', icon: ScrollText }
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setDisplaySettings((d) => ({ ...d, flow: f.id }))}
+                  className={`py-2 rounded-lg flex flex-col items-center gap-1 transition ${
+                    displaySettings.flow === f.id
+                      ? 'text-[#F07178] bg-[#F07178]/15'
+                      : 'text-white/75 hover:bg-white/5'
+                  }`}
+                >
+                  <f.icon className="w-4 h-4" />
+                  <span className="text-[11px]">{f.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Brightness */}
+          <div className="px-4 py-3 border-b border-white/10 flex items-center gap-3">
+            <Sun className="w-4 h-4 text-white/60 flex-shrink-0" />
+            <input
+              type="range"
+              aria-label="Brightness"
+              min="30"
+              max="100"
+              value={displaySettings.brightness}
+              onChange={(e) => setDisplaySettings((d) => ({ ...d, brightness: Number(e.target.value) }))}
+              className="flex-1 accent-[#F07178]"
+            />
+            <button
+              onClick={() => setDisplaySettings((d) => ({ ...d, brightness: 100 }))}
+              className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${
+                displaySettings.brightness === 100 ? 'bg-[#F07178] text-white' : 'bg-white/10 text-white/70'
+              }`}
+              title="Reset Brightness"
+            >
+              A
+            </button>
+          </div>
+
+          <div className="p-4 space-y-3.5 max-h-[56vh] overflow-y-auto">
+            {/* Themes */}
+            <div>
+              <p className="text-xs text-white/60 mb-2">Theme</p>
+              <div className="flex items-center justify-between">
+                {[
+                  { id: 'white' as const, bg: '#FFFFFF', border: '#D1D5DB', darkTick: true, label: 'White' },
+                  { id: 'darkgrey' as const, bg: '#2B2B2B', border: '#6B7280', darkTick: false, label: 'Dark' },
+                  { id: 'black' as const, bg: '#000000', border: '#4B5563', darkTick: false, label: 'OLED Black' },
+                  { id: 'sepia' as const, bg: '#F4E6C8', border: '#D4B483', darkTick: true, label: 'Sepia' }
+                ].map((th) => (
+                  <button
+                    key={th.id}
+                    aria-label={`Theme ${th.label}`}
+                    onClick={() => setDisplaySettings((d) => ({ ...d, theme: th.id }))}
+                    style={{ backgroundColor: th.bg, borderColor: th.border }}
+                    className="w-9 h-9 rounded-full border-2 flex items-center justify-center shadow-sm"
+                  >
+                    {displaySettings.theme === th.id && (
+                      <Check className={`w-4 h-4 ${th.darkTick ? 'text-slate-900' : 'text-white'}`} />
+                    )}
+                  </button>
+                ))}
+                <button
+                  aria-label="Custom theme"
+                  onClick={() => setCustomThemeModalOpen(true)}
+                  className={`w-9 h-9 rounded-full border-2 border-white/25 flex items-center justify-center hover:bg-white/10 ${
+                    displaySettings.theme === 'custom' ? 'ring-2 ring-[#F07178]' : ''
+                  }`}
+                >
+                  <Palette className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Text Size */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs">Text size</p>
+                <p className="text-[11px] text-white/50">{displaySettings.textSizePct}%</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  aria-label="Decrease text size"
+                  onClick={() => setDisplaySettings((d) => ({ ...d, textSizePct: Math.max(70, d.textSizePct - 10) }))}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-lg"
+                >
+                  -
+                </button>
+                <button
+                  aria-label="Increase text size"
+                  onClick={() => setDisplaySettings((d) => ({ ...d, textSizePct: Math.min(180, d.textSizePct + 10) }))}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-lg"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            {/* Alignment */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs">Text align</p>
+                <p className="text-[11px] text-white/50 capitalize">{displaySettings.textAlign}</p>
+              </div>
+              <div className="flex items-center gap-1">
+                {[
+                  { id: 'original' as const, icon: AlignCenter, label: 'Original' },
+                  { id: 'left' as const, icon: AlignLeft, label: 'Left' },
+                  { id: 'justify' as const, icon: AlignJustify, label: 'Justify' }
+                ].map((al) => (
+                  <button
+                    key={al.id}
+                    aria-label={`Align ${al.label}`}
+                    onClick={() => setDisplaySettings((d) => ({ ...d, textAlign: al.id }))}
+                    className={`p-2 rounded-lg ${
+                      displaySettings.textAlign === al.id ? 'text-[#F07178] bg-[#F07178]/15' : 'text-white/60 hover:bg-white/10'
+                    }`}
+                  >
+                    <al.icon className="w-4 h-4" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Margin */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs">Margin</p>
+                <p className="text-[11px] text-white/50">{displaySettings.marginPct}%</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  aria-label="Decrease margin"
+                  onClick={() => setDisplaySettings((d) => ({ ...d, marginPct: Math.max(2, d.marginPct - 2) }))}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-lg"
+                >
+                  -
+                </button>
+                <button
+                  aria-label="Increase margin"
+                  onClick={() => setDisplaySettings((d) => ({ ...d, marginPct: Math.min(20, d.marginPct + 2) }))}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-lg"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            {/* Line Spacing */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs">Line spacing</p>
+                <p className="text-[11px] text-white/50">{displaySettings.lineSpacing.toFixed(1)}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  aria-label="Decrease line spacing"
+                  onClick={() =>
+                    setDisplaySettings((d) => ({
+                      ...d,
+                      lineSpacing: Math.max(1.2, Number((d.lineSpacing - 0.1).toFixed(1)))
+                    }))
+                  }
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-lg"
+                >
+                  -
+                </button>
+                <button
+                  aria-label="Increase line spacing"
+                  onClick={() =>
+                    setDisplaySettings((d) => ({
+                      ...d,
+                      lineSpacing: Math.min(2.6, Number((d.lineSpacing + 0.1).toFixed(1)))
+                    }))
+                  }
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-lg"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            {/* Font */}
+            <select
+              aria-label="Font family"
+              value={displaySettings.fontFamily}
+              onChange={(e) => setDisplaySettings((d) => ({ ...d, fontFamily: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg bg-[#2B2B2B] border border-white/10 text-xs outline-none"
+            >
+              <option value="original">Georgia / Book Serif</option>
+              <option value="'Times New Roman', serif">Times New Roman</option>
+              <option value="system-ui, sans-serif">System Sans</option>
+              <option value="monospace">Monospace</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* READER BODY: TWO-COLUMN PAGINATED SPREAD vs INFINITE SCROLL       */}
+      {/* ================================================================= */}
+      {isSpreadMode ? (
+        <div
+          className="flex-1 relative flex items-center justify-center pt-14 pb-9 overflow-hidden select-text"
+          onMouseUp={handleTextMouseUp}
+          onClick={handleSurfaceClick}
+        >
+          {/* Floating Left Chevron Arrow (matches screenshot!) */}
+          <button
+            data-interactive="true"
+            onClick={goPrevPageOrChapter}
+            disabled={chapterIndex === 0 && currentSpread === 0}
+            aria-label="Previous page"
+            title="Previous page (←)"
+            className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full opacity-45 hover:opacity-100 hover:bg-current/10 disabled:opacity-10 transition"
+          >
+            <ChevronLeft className="w-6 h-6" strokeWidth={1.6} />
+          </button>
+
+          {/* Measured Spread Frame */}
+          <div
+            ref={spreadViewportRef}
+            className="w-full h-full flex items-center justify-center px-4 overflow-hidden"
+          >
+            {chapterLoading ? (
+              <div className="w-8 h-8 rounded-full border-2 border-current border-t-transparent animate-spin opacity-50" />
+            ) : (
+              <div
+                style={{ width: `${spreadMetrics.frameWidth}px`, height: '100%' }}
+                className="overflow-hidden relative"
+              >
+                <article
+                  ref={spreadArticleRef}
+                  className="spread-content transition-transform duration-300 ease-out"
+                  style={{
+                    columnWidth: `${spreadMetrics.columnWidth}px`,
+                    columnCount,
+                    columnGap: `${spreadMetrics.columnGap}px`,
+                    height: `${spreadMetrics.height}px`,
+                    transform: `translateX(-${currentSpread * spreadMetrics.stepWidth}px)`,
+                    fontFamily: activeFontFamily,
+                    fontSize: `${Math.round(18 * (displaySettings.textSizePct / 100))}px`,
+                    lineHeight: displaySettings.lineSpacing,
+                    textAlign: displaySettings.textAlign === 'original' ? 'justify' : displaySettings.textAlign
+                  }}
+                >
+                  {renderBlocks()}
+                </article>
+              </div>
+            )}
+          </div>
+
+          {/* Floating Right Chevron Arrow (matches screenshot!) */}
+          <button
+            data-interactive="true"
+            onClick={goNextPageOrChapter}
+            disabled={chapterIndex >= activeBook.totalChapters - 1 && currentSpread >= totalSpreads - 1}
+            aria-label="Next page"
+            title="Next page (→)"
+            className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full opacity-45 hover:opacity-100 hover:bg-current/10 disabled:opacity-10 transition"
+          >
+            <ChevronRight className="w-6 h-6" strokeWidth={1.6} />
+          </button>
+        </div>
+      ) : (
+        <main
+          ref={readerScrollRef}
+          onScroll={() => {
+            const el = readerScrollRef.current;
+            if (!el) return;
+            if (scrollSaveTimerRef.current) clearTimeout(scrollSaveTimerRef.current);
+            scrollSaveTimerRef.current = window.setTimeout(() => {
+              onSavePosition(chapterIndex, el.scrollTop, el.scrollHeight, el.clientHeight);
+            }, 350);
+          }}
+          onWheel={handleManualScrollOverride}
+          onMouseUp={handleTextMouseUp}
+          onClick={handleSurfaceClick}
+          className="flex-1 overflow-y-auto pt-14 pb-28"
+        >
+          {chapterLoading ? (
+            <div className="h-[75vh] flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full border-2 border-current border-t-transparent animate-spin opacity-60" />
+            </div>
+          ) : (
+            <article
+              className="max-w-3xl mx-auto py-6"
+              style={{
+                fontFamily: activeFontFamily,
+                fontSize: `${Math.round(18 * (displaySettings.textSizePct / 100))}px`,
+                lineHeight: displaySettings.lineSpacing,
+                paddingLeft: `${displaySettings.marginPct}%`,
+                paddingRight: `${displaySettings.marginPct}%`,
+                textAlign: displaySettings.textAlign === 'original' ? 'left' : displaySettings.textAlign
+              }}
+            >
+              {renderBlocks()}
+            </article>
+          )}
+        </main>
+      )}
+
+      {/* Subtle Bottom Indicator in Paginated Spread Mode / Material Scrubber in Scroll Mode */}
+      {isSpreadMode ? (
+        <footer
+          className={`fixed bottom-0 inset-x-0 z-20 h-9 px-6 flex items-center justify-between text-[11px] opacity-55 hover:opacity-95 transition-opacity ${
+            chromeVisible ? '' : 'opacity-0 pointer-events-none'
+          }`}
+          style={{ backgroundColor: readerSurfaceStyle.backgroundColor }}
+        >
+          <span className="truncate max-w-[40%]">{currentChMeta?.title || `Chapter ${chapterIndex + 1}`}</span>
+          <div className="flex items-center gap-3 flex-1 max-w-xs mx-4">
+            <input
+              type="range"
+              aria-label="Jump to chapter"
+              min="1"
+              max={totalVirtualPages}
+              value={scrubValue !== null ? scrubValue : currentVirtualPage}
+              onChange={(e) => setScrubValue(Number(e.target.value))}
+              onMouseUp={() => {
+                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                setScrubValue(null);
+              }}
+              onTouchEnd={() => {
+                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                setScrubValue(null);
+              }}
+              className="w-full h-1 accent-current cursor-pointer opacity-70"
+            />
+          </div>
+          <span className="font-mono whitespace-nowrap">
+            {spreadPageLabel} · Ch. {chapterIndex + 1}/{activeBook.totalChapters}
+          </span>
+        </footer>
+      ) : (
+        <footer
+          className={`fixed bottom-0 inset-x-0 z-30 px-4 py-2.5 bg-[#212121] text-[#ECECEC] border-t border-white/10 transition-transform duration-200 ${
+            chromeVisible ? 'translate-y-0' : 'translate-y-full'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <span className="truncate pr-4 font-medium">
+              {scrubPreviewChapter ? scrubPreviewChapter.title : currentChMeta?.title || `Chapter ${chapterIndex + 1}`}
+            </span>
+            <span className="whitespace-nowrap text-white/75 font-mono">
+              {appSettings.useBookWidePageIndicator
+                ? `${scrubValue !== null ? scrubValue : currentVirtualPage}/${totalVirtualPages}`
+                : `Ch. ${chapterIndex + 1}/${activeBook.totalChapters}`}
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Book progress scrubber"
+            min="1"
+            max={totalVirtualPages}
+            value={scrubValue !== null ? scrubValue : currentVirtualPage}
+            onChange={(e) => setScrubValue(Number(e.target.value))}
+            onMouseUp={() => {
+              if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+              setScrubValue(null);
+            }}
+            onTouchEnd={() => {
+              if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+              setScrubValue(null);
+            }}
+            className="w-full accent-white h-1.5 cursor-pointer"
+          />
+        </footer>
+      )}
+
+      {/* Full-Cast TTS Mini-Player (with Phonon 31M / Gemini Flash indicator & Auto Page Turn toggle) */}
+      {ttsActive && (
+        <div
+          data-interactive="true"
+          className="fixed bottom-12 sm:bottom-11 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 px-3.5 py-2 rounded-xl bg-[#212121]/95 text-white shadow-2xl border border-white/10 flex items-center justify-between gap-2 backdrop-blur-sm"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {(() => {
+              const info = getSpeakerInfo(chapterSegments[activeSegmentIdx]?.speakerId || 'N');
+              return (
+                <span className={`px-2 py-0.5 rounded text-[11px] font-semibold truncate max-w-[130px] ${info.badgeColor}`}>
+                  {info.name}
+                </span>
+              );
+            })()}
+            <span className="text-[10px] text-white/60 truncate hidden sm:inline font-mono">
+              {ttsBuffering
+                ? 'Buffering...'
+                : workerStatus.state === 'loading' && workerStatus.engine === voiceSettings.engine
+                  ? `Loading ${workerStatus.progress ?? 0}%`
+                  : activeTtsModel || voiceSettings.engine}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {isSpreadMode && (
+              <button
+                onClick={() => setVoiceSettings((v) => ({ ...v, autoPageTurn: !v.autoPageTurn }))}
+                aria-label="Toggle auto page turn"
+                title="Auto page turn while listening"
+                className={`px-2 py-1 rounded text-[10px] font-medium transition hidden sm:inline-flex ${
+                  voiceSettings.autoPageTurn
+                    ? 'bg-[#F07178]/20 text-[#F07178] border border-[#F07178]/40'
+                    : 'bg-white/10 text-white/60'
+                }`}
+              >
+                Auto-Turn {voiceSettings.autoPageTurn ? 'ON' : 'OFF'}
+              </button>
+            )}
+            <button
+              onClick={() => onStartTts(Math.max(0, activeSegmentIdx - 1))}
+              aria-label="Previous line"
+              className="p-1.5 rounded-full hover:bg-white/10"
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => (ttsPlaying ? onStopTts(false) : onStartTts(activeSegmentIdx))}
+              aria-label={ttsPlaying ? 'Pause' : 'Play'}
+              className="p-2 rounded-full bg-[#F07178] text-white"
+            >
+              {ttsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={() => onStartTts(Math.min(chapterSegments.length - 1, activeSegmentIdx + 1))}
+              aria-label="Next line"
+              className="p-1.5 rounded-full hover:bg-white/10"
+            >
+              <SkipForward className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => onStopTts(true)}
+              aria-label="Stop audio"
+              className="p-1.5 opacity-70 hover:opacity-100"
+            >
+              <Square className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-Scroll Floating Pill (Infinite Scroll Mode) */}
+      {autoScrollActive && !isSpreadMode && (
+        <div
+          data-interactive="true"
+          className="fixed bottom-20 right-4 z-40 px-3.5 py-2 rounded-full bg-[#212121]/90 text-white shadow-xl border border-white/10 flex items-center gap-2 text-xs"
+        >
+          <button
+            aria-label={autoScrollPaused ? 'Resume auto-scroll' : 'Pause auto-scroll'}
+            onClick={() => setAutoScrollPaused((p) => !p)}
+            className="p-1"
+          >
+            {autoScrollPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+          </button>
+          <button onClick={() => setAutoScrollSpeed((s) => Math.max(1, s - 1))} className="px-1 font-bold">-</button>
+          <input
+            type="range"
+            aria-label="Auto-scroll speed"
+            min="1"
+            max="10"
+            value={autoScrollSpeed}
+            onChange={(e) => setAutoScrollSpeed(Number(e.target.value))}
+            className="w-20 accent-[#F07178]"
+          />
+          <button onClick={() => setAutoScrollSpeed((s) => Math.min(10, s + 1))} className="px-1 font-bold">+</button>
+          <button onClick={() => setAutoScrollActive(false)} aria-label="Close auto-scroll" className="p-1 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Footnote Popover */}
+      {activeFootnote && (
+        <div className="fixed bottom-20 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-96 z-50 p-4 rounded-xl bg-[#303030] text-[#ECECEC] shadow-2xl border border-white/15 text-xs">
+          <div className="flex justify-between items-center mb-1.5">
+            <span className="font-semibold text-[#F07178]">Footnote {activeFootnote.label}</span>
+            <button onClick={() => setActiveFootnote(null)} aria-label="Close footnote"><X className="w-4 h-4" /></button>
+          </div>
+          <p className="leading-relaxed opacity-90">{activeFootnote.text}</p>
+        </div>
+      )}
+
+      {/* Highlight Selection Popover */}
+      {selectionPopover && (
+        <div
+          style={{ left: selectionPopover.x, top: selectionPopover.y }}
+          className="fixed z-50 p-2 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 flex flex-col gap-2"
+        >
+          <div className="flex items-center gap-2">
+            {['#FDE047', '#86EFAC', '#93C5FD', '#FCA5A5'].map((col) => (
+              <button
+                key={col}
+                aria-label={`Highlight ${col}`}
+                onClick={() => {
+                  onAddHighlight(selectionPopover.text, col, '');
+                  setSelectionPopover(null);
+                  setAddingNoteMode(false);
+                  window.getSelection()?.removeAllRanges();
+                }}
+                style={{ backgroundColor: col }}
+                className="w-6 h-6 rounded-full border border-black/20"
+              />
+            ))}
+            <button onClick={() => setAddingNoteMode((v) => !v)} className="p-1.5 rounded-lg hover:bg-white/10" title="Add Note">
+              <MessageSquarePlus className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                navigator.clipboard?.writeText(selectionPopover.text);
+                setSelectionPopover(null);
+                onShowToast('Copied.');
+              }}
+              className="p-1.5 rounded-lg hover:bg-white/10"
+              title="Copy"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+          </div>
+          {addingNoteMode && (
+            <div className="flex gap-1.5">
+              <input
+                value={highlightNoteDraft}
+                onChange={(e) => setHighlightNoteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    onAddHighlight(selectionPopover.text, '#93C5FD', highlightNoteDraft);
+                    setSelectionPopover(null);
+                    setAddingNoteMode(false);
+                    setHighlightNoteDraft('');
+                    window.getSelection()?.removeAllRanges();
+                  }
+                }}
+                placeholder="Add note..."
+                className="px-2 py-1 rounded bg-[#212121] text-xs outline-none w-36"
+              />
+              <button
+                onClick={() => {
+                  onAddHighlight(selectionPopover.text, '#93C5FD', highlightNoteDraft);
+                  setSelectionPopover(null);
+                  setAddingNoteMode(false);
+                  setHighlightNoteDraft('');
+                  window.getSelection()?.removeAllRanges();
+                }}
+                className="px-2 py-1 rounded bg-[#F07178] text-xs font-medium"
+              >
+                Save
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Inline Speaker Reassignment Popover */}
+      {editingSegment && (
+        <div
+          style={{ left: editingSegment.x, top: editingSegment.y }}
+          className="fixed z-50 w-52 p-2.5 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 text-xs"
+        >
+          <div className="flex justify-between items-center mb-1.5">
+            <span className="font-semibold">Reassign Speaker</span>
+            <button onClick={() => setEditingSegment(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
+          </div>
+          <div className="max-h-40 overflow-y-auto space-y-1">
+            {[
+              { id: 'N', name: 'Narrator' },
+              { id: 'SYS', name: 'System' },
+              ...characters.map((c) => ({ id: c.characterId, name: c.canonicalName }))
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => {
+                  onReassignSpeaker(editingSegment.segment.segmentId, opt.id);
+                  setEditingSegment(null);
+                }}
+                className={`w-full text-left px-2 py-1.5 rounded-lg ${
+                  editingSegment.segment.speakerId === opt.id ? 'bg-[#F07178] text-white' : 'hover:bg-white/10'
+                }`}
+              >
+                {opt.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Illustration Viewer */}
+      {lightboxImg && (
+        <div className="fixed inset-0 z-[70] bg-black/95 flex flex-col" role="dialog" aria-modal="true" aria-label="Illustration Viewer">
+          <div className="h-14 px-4 flex items-center justify-between text-white border-b border-white/10">
+            <span className="text-sm truncate">{lightboxImg.alt}</span>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setLightboxImg((l) => l && { ...l, zoom: Math.max(0.5, l.zoom - 0.25) })} className="p-2 rounded-full hover:bg-white/10" aria-label="Zoom out"><ZoomOut className="w-5 h-5" /></button>
+              <button onClick={() => setLightboxImg((l) => l && { ...l, zoom: 1 })} className="px-2 py-1 text-xs rounded hover:bg-white/10">Fit</button>
+              <button onClick={() => setLightboxImg((l) => l && { ...l, zoom: Math.min(3, l.zoom + 0.25) })} className="p-2 rounded-full hover:bg-white/10" aria-label="Zoom in"><ZoomIn className="w-5 h-5" /></button>
+              <button onClick={() => setLightboxImg(null)} className="p-2 rounded-full hover:bg-white/10" aria-label="Close"><X className="w-5 h-5" /></button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-auto flex items-center justify-center p-4" onClick={() => setLightboxImg(null)}>
+            <img
+              src={lightboxImg.src}
+              alt={lightboxImg.alt}
+              onClick={(e) => e.stopPropagation()}
+              style={{ transform: `scale(${lightboxImg.zoom})`, transition: 'transform 0.15s ease' }}
+              className="max-w-full max-h-full object-contain"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 3-Tab Right Navigation Drawer */}
+      {navDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Book Navigation">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setNavDrawerOpen(false)} />
+          <aside className="relative z-10 w-80 sm:w-96 max-w-[90vw] h-full bg-[#212121] text-[#ECECEC] flex flex-col shadow-2xl">
+            <div className="grid grid-cols-3 border-b border-white/10">
+              {[
+                { id: 'toc' as const, icon: List, label: 'TOC (1)' },
+                { id: 'highlights' as const, icon: Highlighter, label: 'Highlights (2)' },
+                { id: 'bookmarks' as const, icon: Bookmark, label: 'Bookmarks (3)' }
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setNavTab(t.id)}
+                  aria-label={t.label}
+                  className={`py-3.5 flex justify-center border-b-2 transition ${
+                    navTab === t.id ? 'border-[#5C9CE6] text-[#5C9CE6]' : 'border-transparent text-white/55 hover:text-white'
+                  }`}
+                >
+                  <t.icon className="w-5 h-5" />
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 overflow-y-auto p-2">
+              {navTab === 'toc' &&
+                activeBook.chapters.map((c) => (
+                  <button
+                    key={c.index}
+                    ref={c.index === chapterIndex ? activeTocRef : null}
+                    onClick={() => {
+                      setChapterIndex(c.index);
+                      setNavDrawerOpen(false);
+                    }}
+                    className={`w-full text-left px-3.5 py-3 rounded-lg text-sm border-b border-white/5 truncate ${
+                      c.index === chapterIndex ? 'text-[#5C9CE6] font-semibold bg-[#5C9CE6]/10' : 'text-white/85 hover:bg-white/5'
+                    }`}
+                  >
+                    {c.title}
+                  </button>
+                ))}
+              {navTab === 'highlights' && (
+                <div className="space-y-2 p-2">
+                  {highlights.length === 0 && (
+                    <p className="text-xs text-white/50 text-center py-8">
+                      Select text while reading to save color highlights & notes.
+                    </p>
+                  )}
+                  {highlights.map((hl) => (
+                    <div key={hl.id} className="p-3 rounded-lg bg-[#303030] text-xs space-y-1.5">
+                      <div className="flex justify-between items-center">
+                        <button
+                          onClick={() => {
+                            setChapterIndex(hl.chapterIndex);
+                            setNavDrawerOpen(false);
+                          }}
+                          className="font-semibold text-[#5C9CE6] hover:underline"
+                        >
+                          {hl.chapterTitle}
+                        </button>
+                        <button onClick={() => onDeleteHighlight(hl.id)} aria-label="Delete highlight">
+                          <Trash2 className="w-3.5 h-3.5 opacity-60 hover:text-[#F07178]" />
+                        </button>
+                      </div>
+                      <p className="pl-2 border-l-2 italic" style={{ borderColor: hl.color }}>
+                        "{hl.text}"
+                      </p>
+                      {hl.note && <p className="text-white/75">{hl.note}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {navTab === 'bookmarks' && (
+                <div className="space-y-2 p-2">
+                  <button
+                    onClick={() => onAddBookmark(isSpreadMode ? currentSpread : undefined)}
+                    className="w-full py-2 rounded-lg bg-[#F07178] text-white text-xs font-medium"
+                  >
+                    + Add Bookmark Here
+                  </button>
+                  {bookmarks.map((bm) => (
+                    <div key={bm.id} className="p-3 rounded-lg bg-[#303030] text-xs flex justify-between items-center">
+                      <button
+                        onClick={() => {
+                          setChapterIndex(bm.chapterIndex);
+                          if (typeof bm.spreadIndex === 'number') setCurrentSpread(bm.spreadIndex);
+                          setNavDrawerOpen(false);
+                        }}
+                        className="text-left"
+                      >
+                        <p className="font-semibold">{bm.chapterTitle}</p>
+                        <p className="text-white/55">Page {bm.virtualPage}</p>
+                      </button>
+                      <button onClick={() => onDeleteBookmark(bm.id)} aria-label="Delete bookmark">
+                        <Trash2 className="w-3.5 h-3.5 opacity-60 hover:text-[#F07178]" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Cast & Rolling Batch Drawer */}
+      <CastDrawer
+        open={castDrawerOpen}
+        onClose={() => setCastDrawerOpen(false)}
+        activeBook={activeBook}
+        chapterIndex={chapterIndex}
+        characters={characters}
+        pendingMerges={pendingMerges}
+        aiSettings={aiSettings}
+        voiceSettings={voiceSettings}
+        activeModelId={activeModelId}
+        availableVoices={availableVoices}
+        phononVoices={phononVoices}
+        batchStatus={batchStatus}
+        audioCacheEntries={audioCacheEntries}
+        audioDownloadStatus={audioDownloadStatus}
+        onRunBatch={onRunBatch}
+        onPauseBatch={onPauseBatch}
+        onDownloadAudioBatch={onDownloadAudioBatch}
+        onCancelAudioDownload={onCancelAudioDownload}
+        onExportChapterWav={onExportChapterWav}
+        onUpdateCharacter={onUpdateCharacter}
+        onMergeCharacters={onMergeCharacters}
+        onDismissMerge={onDismissMerge}
+      />
+
+      {/* Custom Theme Modal */}
+      {customThemeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Custom Theme">
+          <div className="fixed inset-0 bg-black/60" onClick={() => setCustomThemeModalOpen(false)} />
+          <div className="relative z-10 w-80 p-5 rounded-2xl bg-[#303030] text-white shadow-2xl space-y-4 text-sm">
+            <div className="flex justify-between items-center">
+              <span className="font-semibold">Custom Theme (Free)</span>
+              <button onClick={() => setCustomThemeModalOpen(false)} aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+            <label className="flex justify-between items-center">
+              <span>Background</span>
+              <input
+                type="color"
+                value={displaySettings.customBg}
+                onChange={(e) => setDisplaySettings((d) => ({ ...d, theme: 'custom', customBg: e.target.value }))}
+              />
+            </label>
+            <label className="flex justify-between items-center">
+              <span>Text Color</span>
+              <input
+                type="color"
+                value={displaySettings.customText}
+                onChange={(e) => setDisplaySettings((d) => ({ ...d, theme: 'custom', customText: e.target.value }))}
+              />
+            </label>
+            <button
+              onClick={() => {
+                setDisplaySettings((d) => ({ ...d, theme: 'custom' }));
+                setCustomThemeModalOpen(false);
+              }}
+              className="w-full py-2 rounded-lg bg-[#F07178] text-white font-medium"
+            >
+              Apply Custom Theme
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* In-Book Search Modal */}
+      {inBookSearchOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-16" role="dialog" aria-modal="true" aria-label="Search in book">
+          <div className="fixed inset-0 bg-black/60" onClick={() => setInBookSearchOpen(false)} />
+          <div className="relative z-10 w-full max-w-md p-4 rounded-2xl bg-[#303030] text-white shadow-2xl space-y-3">
+            <div className="flex items-center gap-2">
+              <Search className="w-4 h-4 opacity-60" />
+              <input
+                autoFocus
+                value={inBookQuery}
+                onChange={async (e) => {
+                  const q = e.target.value;
+                  setInBookQuery(q);
+                  setInBookResults(await onSearchInBook(q));
+                }}
+                placeholder="Search in analyzed chapters..."
+                className="flex-1 bg-transparent text-sm outline-none"
+              />
+              <button onClick={() => setInBookSearchOpen(false)} aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="max-h-72 overflow-y-auto space-y-2">
+              {inBookQuery.trim() && inBookResults.length === 0 && (
+                <p className="text-xs text-white/50 py-4 text-center">No matches found.</p>
+              )}
+              {inBookResults.map((r, i) => (
+                <button
+                  key={i}
+                  onClick={() => {
+                    setChapterIndex(r.chapterIndex);
+                    setInBookSearchOpen(false);
+                  }}
+                  className="w-full text-left p-2.5 rounded-lg bg-[#212121] hover:bg-white/10 text-xs"
+                >
+                  <span className="text-[#5C9CE6] font-semibold">Ch. {r.chapterIndex + 1}</span>
+                  <p className="opacity-80 line-clamp-2 mt-0.5">{r.text}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
