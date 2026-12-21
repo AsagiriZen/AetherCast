@@ -966,6 +966,94 @@ export default function CastDrawer({
             </div>
           )}
 
+          {/* Editable Narrator Voice Card (always accessible regardless of analyzed cast!) */}
+          <div className="p-3 rounded-xl bg-[#2B2B2B] text-xs space-y-2 border border-[#5C9CE6]/25">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="font-semibold text-sm text-[#93C5FD] flex items-center gap-1.5">
+                  Narrator <span className="text-[10px] text-white/45 font-normal">(3rd-person prose)</span>
+                </span>
+                <p className="text-[10px] text-white/50 truncate">
+                  Active engine: {voiceSettings.engine}
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  onPreviewVoice('The wind swept across the silent valley as the story began.', {
+                    voiceId: voiceSettings.narratorVoiceId,
+                    geminiVoice: voiceSettings.narratorGeminiVoice || 'Charon',
+                    phononVoice: voiceSettings.narratorPhononVoice || 'Hugh',
+                    kokoroVoice: voiceSettings.narratorKokoroVoice || 'am_michael',
+                    pitch: 1.0,
+                    speed: 1.0
+                  })
+                }
+                aria-label="Preview Narrator voice"
+                title="Preview Narrator voice"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white/80 active:scale-95"
+              >
+                <Play className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {voiceSettings.engine === 'gemini_tts' && (
+              <select
+                aria-label="Narrator Gemini voice"
+                value={voiceSettings.narratorGeminiVoice || 'Charon'}
+                onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorGeminiVoice: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#212121] border border-white/10 text-xs outline-none"
+              >
+                {GEMINI_VOICE_POOL.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.id} — {g.tone} ({g.gender})
+                  </option>
+                ))}
+              </select>
+            )}
+            {voiceSettings.engine === 'kokoro' && (
+              <select
+                aria-label="Narrator Kokoro voice"
+                value={voiceSettings.narratorKokoroVoice || 'am_michael'}
+                onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorKokoroVoice: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#212121] border border-white/10 text-xs outline-none"
+              >
+                {KOKORO_DEFAULT_VOICES.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.id} — {k.tone} ({k.gender})
+                  </option>
+                ))}
+              </select>
+            )}
+            {voiceSettings.engine === 'phonon' && (
+              <select
+                aria-label="Narrator Phonon voice"
+                value={voiceSettings.narratorPhononVoice || 'Hugh'}
+                onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorPhononVoice: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#212121] border border-white/10 text-xs outline-none"
+              >
+                {phononList.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id} — {p.tone || p.gender}
+                  </option>
+                ))}
+              </select>
+            )}
+            {(voiceSettings.engine === 'webspeech' || voiceSettings.engine === 'edge') && (
+              <select
+                aria-label="Narrator browser voice"
+                value={voiceSettings.narratorVoiceId || ''}
+                onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorVoiceId: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#212121] border border-white/10 text-xs outline-none"
+              >
+                <option value="">Default System Voice</option>
+                {availableVoices.map((av) => (
+                  <option key={av.voiceURI} value={av.voiceURI}>
+                    {av.name} ({av.lang})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
           {/* Character Roster (progressive rendering + memoized cards) */}
           <div className="space-y-2 pb-2">
             {characters.length === 0 && (

@@ -789,6 +789,138 @@ const RTOC_CAST = [
     phononVoice: 'Harper',
     pitch: 0.98,
     speed: 1.00
+  },
+
+  // === BEASTS, SPIRITS & BRACKET-BOX ENTITIES ===
+  {
+    key: 'three_tailed_fox',
+    canonicalName: 'Three-Tailed Fox',
+    aliases: ['monstrous fox', 'giant fox', 'owner of the forest', 'the fox'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Towering monstrous spirit fox; rough, deep, gravelly, menacing beast rumble',
+    geminiVoice: 'Algenib',
+    kokoroVoice: 'am_santa',
+    phononVoice: 'Russell',
+    pitch: 0.80,
+    speed: 0.90,
+    isGeneric: true
+  },
+  {
+    key: 'red_scaled_snake',
+    canonicalName: 'Red-Scaled Snake',
+    aliases: ['two-headed red-scaled snake', 'two-headed snake', 'giant snake', 'the snake'],
+    traits: { gender: 'M', age: 'adult' },
+    voiceDescription: 'Giant two-headed red-scaled serpent; cold, raspy, sibilant, sly low tone',
+    geminiVoice: 'Schedar',
+    kokoroVoice: 'bm_lewis',
+    phononVoice: 'Edwin',
+    pitch: 0.85,
+    speed: 0.92,
+    isGeneric: true
+  },
+  {
+    key: 'hunchbacked_old_man',
+    canonicalName: 'Hunchbacked Old Man',
+    aliases: ['old man with a hunchback', 'hunchbacked elder'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Sinister ancient puppet-master elder; raspy, cackling, hoarse menacing voice',
+    geminiVoice: 'Algenib',
+    kokoroVoice: 'am_santa',
+    phononVoice: 'Reuben',
+    pitch: 0.86,
+    speed: 0.94,
+    isGeneric: true
+  },
+  {
+    key: 'black_dragon',
+    canonicalName: 'Black Dragon',
+    aliases: ['Sea Dragon', 'Dragon King', 'the dragon'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Ancient colossal dragon; booming, guttural, awe-inspiring deep rumble',
+    geminiVoice: 'Charon',
+    kokoroVoice: 'am_fenrir',
+    phononVoice: 'Reuben',
+    pitch: 0.78,
+    speed: 0.88,
+    isGeneric: true
+  },
+  {
+    key: 'great_mountain',
+    canonicalName: 'Great Mountain',
+    aliases: ['Great Mountain Supreme Deity', 'mountain lord'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Primordial mountain sovereign; vast, tectonic, slow grinding bass',
+    geminiVoice: 'Umbriel',
+    kokoroVoice: 'am_onyx',
+    phononVoice: 'Russell',
+    pitch: 0.79,
+    speed: 0.89,
+    isGeneric: true
+  },
+  {
+    key: 'nether_crossing_ship',
+    canonicalName: 'Nether Crossing Ship',
+    aliases: ['ghost ship', 'the ship'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Haunted ancient vessel; hollow, echoing, metallic resonant voice',
+    geminiVoice: 'Rasalgethi',
+    kokoroVoice: 'bm_george',
+    phononVoice: 'Edwin',
+    pitch: 0.84,
+    speed: 0.90,
+    isGeneric: true
+  },
+  {
+    key: 'ghost_spirit',
+    canonicalName: 'Ghost / Spirit',
+    aliases: ['resentful spirit', 'evil spirit', 'wraith', 'the ghost'],
+    traits: { gender: 'U', age: 'adult' },
+    voiceDescription: 'Eerie, haunting, hollow spectral voice whispering from beyond',
+    geminiVoice: 'Enceladus',
+    kokoroVoice: 'af_river',
+    phononVoice: 'Bryony',
+    pitch: 0.92,
+    speed: 0.91,
+    isGeneric: true
+  },
+  {
+    key: 'heavenly_venerable',
+    canonicalName: 'Heavenly Venerable',
+    aliases: ['Supreme Deity', 'Governing Immortal', 'True Immortal'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Transcendent celestial authority; resonant, stern, cosmic sovereign tone',
+    geminiVoice: 'Orus',
+    kokoroVoice: 'bm_daniel',
+    phononVoice: 'Spencer',
+    pitch: 0.87,
+    speed: 0.92,
+    isGeneric: true
+  },
+  {
+    key: 'demon_beast',
+    canonicalName: 'Demon Beast',
+    aliases: ['immortal beast', 'demonic beast', 'spirit beast', 'the beast', 'the monster'],
+    traits: { gender: 'M', age: 'adult' },
+    voiceDescription: 'Fierce monstrous beast; rough, gravelly, snarling primal voice',
+    geminiVoice: 'Fenrir',
+    kokoroVoice: 'am_fenrir',
+    phononVoice: 'Trevor',
+    pitch: 0.82,
+    speed: 0.92,
+    isGeneric: true
+  },
+  {
+    key: 'devil_fiend',
+    canonicalName: 'Devil / Fiend',
+    aliases: ['the devil', 'the demon'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Dark sinister fiend; deep, raspy, mocking demonic tone',
+    geminiVoice: 'Algieba',
+    kokoroVoice: 'am_onyx',
+    phononVoice: 'Reuben',
+    pitch: 0.85,
+    speed: 0.94,
+    isGeneric: true
   }
 ];
 
@@ -904,6 +1036,19 @@ function extractBlocks(xhtml, italicClasses) {
   return blocks;
 }
 
+function isTrueSystemBox(text) {
+  if (!/^\[.+\]$/.test(text)) return false;
+  const inner = text.slice(1, -1).trim();
+  if (!inner) return true;
+  // Explicit status / UI / system announcements
+  if (/^(?:system|notice|warning|alert|status|notification|quest|skill|technique|realm|title|rank|reward|penalty|hp|mp|qi|level|lv\.|stats?|error|tip)\b\s*[:\-–—]/i.test(inner)) {
+    return true;
+  }
+  // Short non-sentence labels/titles (e.g. [Heavenly Being], [Core Formation]) stay System;
+  // full sentences spoken by beasts, cultivators, ghosts, or deities are real dialogue!
+  return inner.length <= 35 && !/[.!?…]/.test(inner);
+}
+
 function blocksToSegments(blocks) {
   const segments = [];
   let speakIdx = 0;
@@ -919,7 +1064,17 @@ function blocksToSegments(blocks) {
     }
     if (/^\[.+\]$/.test(text)) {
       speakIdx += 1;
-      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text, isDialogue: true, gapBefore, speakerId: 'SYS', mode: 'd' });
+      const isSys = isTrueSystemBox(text);
+      segments.push({
+        blockIndex: blk.blockIndex,
+        speakIndex: speakIdx,
+        text,
+        isDialogue: true,
+        isBracketSpeech: !isSys,
+        gapBefore,
+        speakerId: isSys ? 'SYS' : 'N',
+        mode: 'd'
+      });
       continue;
     }
     if (blk.isPureItalic) {
@@ -968,6 +1123,7 @@ for (let idx = 0; idx < RTOC_CAST.length; idx++) {
       charIdx: idx,
       key: c.key,
       gender: c.traits.gender,
+      isGeneric: !!c.isGeneric,
       term,
       len: term.length,
       re: new RegExp(`(?<![A-Za-z])${escapeRe(term)}(?![A-Za-z])`, 'i')
@@ -1142,25 +1298,26 @@ let attributedSys = 0;
 let totalSeoNarr = 0;
 let totalThirdNarr = 0;
 
-const findMentionedChar = (ctx, excludedCharIdx = -1, excludeObjects = false) => {
+const findMentionedChar = (ctx, excludedCharIdx = -1, excludeObjects = false, allowGeneric = false) => {
   if (!ctx) return -1;
   // Find all matching names with position; skip excluded addressee and indirect objects ("at X's", "to X", "toward X")
   const matches = [];
   for (const p of aliasPatterns) {
     if (p.charIdx === excludedCharIdx) continue;
+    if (p.isGeneric && !allowGeneric) continue;
     const m = p.re.exec(ctx);
     if (!m) continue;
     const pos = m.index;
     const before = ctx.slice(Math.max(0, pos - 16), pos).toLowerCase();
     const after = ctx.slice(pos + m[0].length, pos + m[0].length + 18).toLowerCase();
     if (excludeObjects) {
-      if (/\b(?:at|to|toward|towards|from|against|with|before|after|by|of|for)\s+(?:the\s+)?$/.test(before)) {
+      if (/\b(?:at|to|toward|towards|from|against|with|before|after|by|of|for|approached|addressed|faced|confronted|watched|eyed|grabbed|lifted|held|kicked|hit|struck|bit|swallowed|ignored|noticed|followed|towards|onto|into)\s+(?:the\s+|manager\s+|director\s+|senior\s+|junior\s+|elder\s+|section\s+chief\s+|deputy\s+manager\s+)?$/i.test(before)) {
         continue;
       }
       if (/^['’]s\s+(?:shouting|shout|yelling|scream|voice|words?|question|tone|laughter|laugh|gaze|eyes?|face|attack|sword|palm|hand|aura|anger|rage)\b/.test(after)) {
         // Only treat "<Name>'s voice/words" as speaker when it is the subject ("X's voice echoes"), not after "at X's shouting"
         if (/^(?:['’]s\s+(?:voice|words?|tone))/.test(after) && !/\b(?:at|to|hearing|heard|from)\s+/.test(before)) {
-          matches.push({ charIdx: p.charIdx, score: 100 - pos });
+          matches.push({ charIdx: p.charIdx, score: 100 - pos - (p.isGeneric ? 35 : 0) });
           continue;
         }
         continue;
@@ -1169,7 +1326,8 @@ const findMentionedChar = (ctx, excludedCharIdx = -1, excludeObjects = false) =>
     const isSubjectStart = pos <= 2 ? 40 : 0;
     const isVoiceOwner = /^['’]s\s+(?:voice|tone|words?|murmur|whisper|roar|laugh)/.test(after) ? 50 : 0;
     const hasVerbAfter = new RegExp(`^\\s+(?:[^.!?]{0,24})?${speechVerbRe.source}`, 'i').test(after) ? 35 : 0;
-    matches.push({ charIdx: p.charIdx, score: isSubjectStart + isVoiceOwner + hasVerbAfter + (10 - Math.min(10, pos / 15)) });
+    const genericPenalty = p.isGeneric ? 35 : 0;
+    matches.push({ charIdx: p.charIdx, score: isSubjectStart + isVoiceOwner + hasVerbAfter + (10 - Math.min(10, pos / 15)) - genericPenalty });
   }
   if (!matches.length) return -1;
   matches.sort((a, b) => b.score - a.score);
@@ -1217,6 +1375,8 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
   let recentTwo = []; // last two distinct named speaker indices in scene
   let lastBlockSeen = -10;
   let lastDialogueSpeaker = -1;
+  let lastBracketSpeaker = -1;
+  let lastBracketBlock = -20;
 
   for (let si = 0; si < segs.length; si++) {
     const seg = segs[si];
@@ -1226,14 +1386,24 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
         recentTwo = [];
         lastDialogueSpeaker = -1;
       }
+      if (seg.blockIndex - lastBracketBlock > 25 || seg.gapBefore) {
+        lastBracketSpeaker = -1;
+      }
       continue;
     }
 
     totalSpeakSegs++;
-    if (seg.speakerId === 'SYS' || /^\[.+\]$/.test(seg.text)) {
+    if (seg.speakerId === 'SYS') {
       attributedSys++;
-      speakList.push([1, 'd']); // SYS
+      speakList.push([1, 'd']); // True short title/status/system box
       continue;
+    }
+
+    const isBracket = !!seg.isBracketSpeech;
+    // Track last non-quote bracket speaker across a scene (e.g. Fox/Snake/Old Man delivering multiple [..] lines!)
+    if (seg.blockIndex - lastBlockSeen > 8) {
+      recentTwo = [];
+      lastDialogueSpeaker = -1;
     }
 
     // Pure italic thought block => protagonist Seo Eun-hyun internal thought (mode 't')
@@ -1282,32 +1452,63 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
 
     if (sameBlockCtx) {
       if (firstPersonDirectSpeakRe.test(sameBlockCtx)) chosenCharIdx = seoIdx;
-      else chosenCharIdx = findMentionedChar(sameBlockCtx, addresseeIdx, true);
+      else chosenCharIdx = findMentionedChar(sameBlockCtx, addresseeIdx, true, isBracket);
     }
 
     if (chosenCharIdx < 0 && nextNarr) {
       if (firstPersonDirectSpeakRe.test(nextNarr)) {
         chosenCharIdx = seoIdx;
       } else {
-        const subjectInNext = findMentionedChar(nextNarr, addresseeIdx, true);
+        const subjectInNext = findMentionedChar(nextNarr, addresseeIdx, true, isBracket);
         if (subjectInNext >= 0) chosenCharIdx = subjectInNext;
-        else if (firstPersonActionRe.test(nextNarr) && !/\b(?:he|she|they)\s+(?:said|asked|replied|shouted|muttered)\b/i.test(nextNarr)) {
+        else if (!isBracket && firstPersonActionRe.test(nextNarr) && !/\b(?:he|she|they)\s+(?:said|asked|replied|shouted|muttered)\b/i.test(nextNarr)) {
           // Next line starts with "I ..." right after a quote (e.g. "Sorry..." / I snap out of my daydream)
+          // Skip for bracketed speech (monstrous beasts/deities use [...] while Seo narrates "I shiver...")!
           chosenCharIdx = seoIdx;
         }
       }
     }
 
     if (chosenCharIdx < 0 && prevNarr) {
-      if (firstPersonDirectSpeakRe.test(prevNarr) && speechVerbRe.test(prevNarr)) {
+      if (!isBracket && firstPersonDirectSpeakRe.test(prevNarr) && speechVerbRe.test(prevNarr)) {
         chosenCharIdx = seoIdx;
-      } else if (speechVerbRe.test(prevNarr) || /[:：]\s*$/.test(prevNarr.trim())) {
-        chosenCharIdx = findMentionedChar(prevNarr, addresseeIdx, true);
+      } else if (speechVerbRe.test(prevNarr) || /[:：…]\s*$/.test(prevNarr.trim())) {
+        chosenCharIdx = findMentionedChar(prevNarr, addresseeIdx, true, isBracket);
       } else {
-        const candPrev = findMentionedChar(prevNarr, addresseeIdx, true);
-        // Only take prevNarr non-verb mention if it's a fresh subject (not the addressee being talked to)
-        if (candPrev >= 0 && candPrev !== addresseeIdx && recentTwo.length < 2) {
+        const candPrev = findMentionedChar(prevNarr, addresseeIdx, true, isBracket);
+        // Classic web-novel action beat directly before a quote:
+        // e.g. "Cheongmun Ryeong looks upwards." / "Kim Young-hoon nods." / "Hong Fan tilts his head."
+        // If a named character leads the previous sentence as the subject (not "I ..."), they own the next quote
+        // even when recentTwo already has 2 speakers!
+        const leadSubject =
+          candPrev >= 0 &&
+          candPrev !== addresseeIdx &&
+          !/^(?:I|My|We|Our)\b/.test(prevNarr.trim()) &&
+          prevNarr.length <= 160 &&
+          (() => {
+            const c = RTOC_CAST[candPrev];
+            const terms = [c.canonicalName, ...(c.aliases || [])].filter((t) => t && t.length >= 3);
+            return terms.some((t) =>
+              new RegExp(`^(?:(?:Senior|Junior|Elder|Master|Lord|Lady|Director|Manager|Section Chief|Deputy Manager|General)\\s+)?${escapeRe(t)}\\b`, 'i').test(prevNarr.trim())
+            );
+          })();
+        if (candPrev >= 0 && candPrev !== addresseeIdx && (isBracket || leadSubject || recentTwo.length < 2)) {
           chosenCharIdx = candPrev;
+        }
+      }
+    }
+
+    // For bracketed speech, also scan 2-4 blocks back for the active beast/entity (e.g., "The fox licks its lips..." / "The snake replies...")
+    if (chosenCharIdx < 0 && isBracket) {
+      const lookBackNarr = segs
+        .filter((x) => !x.isDialogue && x.blockIndex >= seg.blockIndex - 4 && x.blockIndex < seg.blockIndex)
+        .reverse()
+        .map((x) => x.text);
+      for (const line of lookBackNarr) {
+        const found = findMentionedChar(line, addresseeIdx, false, true);
+        if (found >= 0 && found !== seoIdx) {
+          chosenCharIdx = found;
+          break;
         }
       }
     }
@@ -1316,14 +1517,18 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
     if (chosenCharIdx < 0 && addresseeIdx >= 0) {
       const other = [...recentTwo].reverse().find((ci) => ci !== addresseeIdx);
       if (other !== undefined) chosenCharIdx = other;
-      else if (addresseeIdx !== seoIdx && (prevNarr.includes('I ') || nextNarr.includes('I ') || seg.blockIndex - lastBlockSeen <= 3)) {
+      else if (addresseeIdx !== seoIdx && !isBracket && (prevNarr.includes('I ') || nextNarr.includes('I ') || seg.blockIndex - lastBlockSeen <= 3)) {
         chosenCharIdx = seoIdx;
       }
     }
 
     // Back-and-forth alternation when quotes follow closely (ignoring intervening pure thoughts)
     if (chosenCharIdx < 0 && seg.blockIndex - lastBlockSeen <= 4) {
-      if (recentTwo.length >= 2) {
+      if (isBracket) {
+        // Bracketed speaker usually continues or replies against the human speaker (prefer non-Seo recent speaker!)
+        const nonSeoRecent = [...recentTwo].reverse().find((ci) => ci !== seoIdx && ci !== addresseeIdx);
+        if (nonSeoRecent !== undefined) chosenCharIdx = nonSeoRecent;
+      } else if (recentTwo.length >= 2) {
         const candidate = recentTwo[recentTwo.length - 2];
         if (candidate !== addresseeIdx) chosenCharIdx = candidate;
       } else if (recentTwo.length === 1 && recentTwo[0] !== addresseeIdx) {
@@ -1331,6 +1536,16 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
         if (seg.blockIndex - lastBlockSeen <= 2) chosenCharIdx = recentTwo[0];
         else if (seoIdx >= 0 && recentTwo[0] !== seoIdx) chosenCharIdx = seoIdx;
       }
+    }
+
+    // For bracketed boxes, keep tracking the active bracket speaker across a beast/entity monologue
+    if (chosenCharIdx < 0 && isBracket && lastBracketSpeaker >= 0 && lastBracketSpeaker !== seoIdx && seg.blockIndex - lastBracketBlock <= 20) {
+      chosenCharIdx = lastBracketSpeaker;
+    }
+
+    // For bracketed boxes in a beast/entity monologue with zero named hit, inherit previous bracket/non-Seo speaker
+    if (chosenCharIdx < 0 && isBracket && lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== seoIdx && seg.blockIndex - lastBlockSeen <= 6) {
+      chosenCharIdx = lastDialogueSpeaker;
     }
 
     // Single-quote pronoun fallback
@@ -1352,10 +1567,34 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       recentTwo.push(addresseeIdx);
     }
 
+    if (isBracket && prevNarr) {
+      // Explicit beast/entity mention in prevNarr overrides a stale human turn-taker
+      const prevEntity = findMentionedChar(prevNarr, addresseeIdx, true, true);
+      if (prevEntity >= 0 && (RTOC_CAST[prevEntity]?.isGeneric || speechVerbRe.test(prevNarr))) {
+        chosenCharIdx = prevEntity;
+      }
+    }
+    if (isBracket && chosenCharIdx >= 0 && !RTOC_CAST[chosenCharIdx]?.isGeneric && lastBracketSpeaker >= 0 && RTOC_CAST[lastBracketSpeaker]?.isGeneric && seg.blockIndex - lastBracketBlock <= 14) {
+      // Prevent human bystanders ("I look at Jeon Myeong-hoon", "Director Kim stares") from stealing a beast's [...] line
+      // unless that human explicitly has a speech verb or voice cue attached directly to this box.
+      const explicitHumanSpeech =
+        (sameBlockCtx && speechVerbRe.test(sameBlockCtx)) ||
+        (prevNarr && speechVerbRe.test(prevNarr) && findMentionedChar(prevNarr, addresseeIdx, true, false) === chosenCharIdx) ||
+        (nextNarr && speechVerbRe.test(nextNarr) && findMentionedChar(nextNarr, addresseeIdx, true, false) === chosenCharIdx);
+      if (!explicitHumanSpeech) {
+        chosenCharIdx = lastBracketSpeaker;
+      }
+    }
+
+    const gapFromPrev = seg.blockIndex - lastBlockSeen;
     lastBlockSeen = seg.blockIndex;
     if (chosenCharIdx >= 0) {
       attributedNamed++;
       lastDialogueSpeaker = chosenCharIdx;
+      if (isBracket) {
+        lastBracketSpeaker = chosenCharIdx;
+        lastBracketBlock = seg.blockIndex;
+      }
       lineCounts[chosenCharIdx]++;
       lastSeen[chosenCharIdx] = chIdx;
       if (recentTwo[recentTwo.length - 1] !== chosenCharIdx) {
@@ -1363,7 +1602,7 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
         if (recentTwo.length > 2) recentTwo.shift();
       }
       speakList.push([chosenCharIdx + 2, mode]);
-    } else if (lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== addresseeIdx && seg.blockIndex - lastBlockSeen <= 1) {
+    } else if (lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== addresseeIdx && gapFromPrev <= 1) {
       speakList.push([lastDialogueSpeaker + 2, mode]);
     } else {
       speakList.push([0, mode]); // Narrator fallback
@@ -1438,8 +1677,8 @@ export const RTOC_CAST_PRESET: CastPreset = {
     kokoroVoice: 'am_michael',
     phononVoice: 'Hugh'
   },
-  compactScriptsUrl: '/presets/rtoc-scripts.json',
-  characters: ${JSON.stringify(enriched, null, 2)}
+  compactScriptsUrl: '/presets/rtoc-scripts.json?v=4',
+  characters: ${JSON.stringify(enriched.map(({ isGeneric, ...rest }) => rest), null, 2)}
 };
 `;
 fs.writeFileSync('src/data/castPresets/rtocPreset.ts', presetTs);

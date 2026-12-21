@@ -255,6 +255,7 @@ export interface VoiceSettings {
   prefetchCount: number;
   mergeSameSpeaker: boolean;
   gapMs: number;
+  sfxEnabled?: boolean; // Optional procedural Web Audio sound effects (cough, crunch, snap, knock, thunder, etc.)
 }
 
 export interface ModelEntry {

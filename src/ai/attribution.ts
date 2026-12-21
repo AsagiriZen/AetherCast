@@ -256,7 +256,7 @@ export function reconcileLlmOutput(
   const recentTwo: string[] = [];
   const finalSegs = baseChunk.map((seg) => {
     if (!seg.speakIndex) return seg;
-    if (seg.speakerId === 'SYS' || /^\[.+\]$/.test(seg.text)) {
+    if (seg.speakerId === 'SYS') {
       return { ...seg, speakerId: 'SYS', mode: 'd' as const };
     }
 

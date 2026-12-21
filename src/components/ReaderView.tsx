@@ -217,7 +217,7 @@ const ChapterBlockView = memo(function ChapterBlockView({
     <p className={isSpreadMode ? 'mb-2 indent-6' : 'mb-3.5 indent-6 scroll-para-cv'}>
       {segs.map((seg) => {
         const isCur = ttsActive && seg.flatIdx === activeSegmentIdx;
-        const isSys = seg.speakerId === 'SYS';
+        const isBracketBox = seg.speakerId === 'SYS' || /^\[.+\]$/.test(seg.text);
         const isThought = seg.mode === 't';
         return (
           <span
@@ -239,15 +239,17 @@ const ChapterBlockView = memo(function ChapterBlockView({
               onSegmentDoubleClick(seg);
             }}
             className={`${
-              isCur
-                ? isLightTheme
-                  ? 'bg-[#5C9CE6]/30 rounded-sm box-decoration-clone'
-                  : 'bg-[#5C9CE6]/40 rounded-sm box-decoration-clone'
-                : ''
-            } ${
-              isSys
-                ? 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] bg-current/5 border border-current/20'
-                : ''
+              isBracketBox
+                ? isCur
+                  ? isLightTheme
+                    ? 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] border bg-[#5C9CE6]/30 border-[#5C9CE6]/70 ring-1 ring-[#5C9CE6]/40'
+                    : 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] border bg-[#5C9CE6]/35 border-[#5C9CE6]/80 ring-1 ring-[#5C9CE6]/40'
+                  : 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] bg-current/5 border border-current/20'
+                : isCur
+                  ? isLightTheme
+                    ? 'bg-[#5C9CE6]/30 rounded-sm box-decoration-clone'
+                    : 'bg-[#5C9CE6]/40 rounded-sm box-decoration-clone'
+                  : ''
             } ${isThought ? 'italic' : ''} ${
               ttsActive ? 'cursor-pointer hover:bg-current/5' : ''
             }`}
@@ -1821,7 +1823,11 @@ export default function ReaderView({
           onWheel={handleManualScrollOverride}
           onMouseUp={handleTextMouseUp}
           onClick={handleSurfaceClick}
-          className="flex-1 overflow-y-auto overscroll-y-contain pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]"
+          className={`flex-1 overflow-y-auto overscroll-y-contain pt-[calc(3.5rem+env(safe-area-inset-top))] ${
+            ttsActive
+              ? 'pb-[calc(10.5rem+env(safe-area-inset-bottom))]'
+              : 'pb-[calc(7.5rem+env(safe-area-inset-bottom))]'
+          }`}
         >
           {chapterLoading ? (
             <div className="h-[75vh] flex items-center justify-center">
@@ -1922,7 +1928,7 @@ export default function ReaderView({
         <div
           data-interactive="true"
           data-no-swipe="true"
-          className={`fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 px-3.5 py-2 rounded-xl bg-[#212121]/96 text-white shadow-2xl border border-white/10 flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
+          className={`fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 px-3.5 py-2 rounded-xl bg-[#1A1A1A]/95 backdrop-blur-md text-white shadow-2xl border border-white/15 flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
             !chromeVisible
               ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
               : isSpreadMode

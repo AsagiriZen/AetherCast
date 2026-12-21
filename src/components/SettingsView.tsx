@@ -13,6 +13,17 @@ import type {
 } from '../types';
 import { clearAllAudioCache, getStorageStats } from '../db';
 import { KNOWN_GEMINI_TTS_PRESETS } from '../ai/geminiModels';
+import {
+  GEMINI_VOICE_POOL,
+  KOKORO_DEFAULT_VOICES,
+  PHONON_DEFAULT_VOICES
+} from '../audio/audioUtils';
+import {
+  getEstimatedDailyCap,
+  getGeminiTtsUsage,
+  resetGeminiTtsUsage,
+  type GeminiTtsDailyUsage
+} from '../audio/geminiUsage';
 
 interface SettingsViewProps {
   onBack: () => void;
@@ -74,9 +85,11 @@ export default function SettingsView({
   onShowToast
 }: SettingsViewProps) {
   const [stats, setStats] = useState<Awaited<ReturnType<typeof getStorageStats>> | null>(null);
+  const [ttsUsage, setTtsUsage] = useState<GeminiTtsDailyUsage>(() => getGeminiTtsUsage());
 
   const refreshStats = () => {
     getStorageStats().then(setStats).catch(() => {});
+    setTtsUsage(getGeminiTtsUsage());
   };
 
   useEffect(() => {
@@ -293,8 +306,55 @@ export default function SettingsView({
                   </label>
                 </div>
                 <p className="text-[10px] text-white/50 leading-snug">
-                  <strong>Tip:</strong> <strong>Lock 3.8 Lite</strong> maximizes free quota (~15 RPM / 500 RPD with automatic 1,800-char chunk merging + request pacing). Legacy 2.5 TTS is blocked unless you opt in.
+                  <strong>Tip:</strong> <strong>Lock 3.8 Lite</strong> packs 2-speaker turns into 1 request (~3,000 chars/call) so each RToC chapter takes only ~7 calls instead of ~12–25. Legacy 2.5 TTS is blocked unless you opt in.
                 </p>
+
+                {/* Daily Gemini TTS Quota / Token Meter */}
+                {(() => {
+                  const activeId = voiceSettings.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
+                  const estCap = getEstimatedDailyCap(activeId);
+                  const remaining = Math.max(0, estCap - ttsUsage.requests);
+                  const pct = Math.min(100, Math.round((ttsUsage.requests / Math.max(1, estCap)) * 100));
+                  return (
+                    <div className="p-2.5 rounded-lg bg-[#2B2B2B] border border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-white/85">Today&apos;s Gemini TTS Usage (local est.)</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => setTtsUsage(getGeminiTtsUsage())}
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px]"
+                          >
+                            Refresh
+                          </button>
+                          <button
+                            onClick={() => {
+                              setTtsUsage(resetGeminiTtsUsage());
+                              onShowToast('Reset local daily Gemini TTS counter.', 'info');
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px]"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-white/65 font-mono">
+                        <span>{ttsUsage.requests} / ~{estCap} req ({remaining} left)</span>
+                        <span>~{ttsUsage.estTokens.toLocaleString()} tok</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-black/40 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                          style={{ width: `${Math.max(2, pct)}%` }}
+                        />
+                      </div>
+                      {ttsUsage.rateLimits > 0 && (
+                        <p className="text-[10px] text-amber-300/85">
+                          HTTP 429 hits today: {ttsUsage.rateLimits} (Google enforces exact caps per project in AI Studio.)
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -377,8 +437,63 @@ export default function SettingsView({
               />
             )}
 
+            {/* Narrator Voice Picker */}
+            <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+              <span className="font-medium text-white/85 block">Narrator Voice (3rd-person prose)</span>
+              <div className="grid sm:grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-white/50">Gemini</span>
+                  <select
+                    aria-label="Narrator Gemini voice"
+                    value={voiceSettings.narratorGeminiVoice || 'Charon'}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorGeminiVoice: e.target.value }))}
+                    className="w-full px-2 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-[11px] outline-none"
+                  >
+                    {GEMINI_VOICE_POOL.map((g) => (
+                      <option key={g.id} value={g.id}>{g.id} ({g.gender})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-white/50">Kokoro</span>
+                  <select
+                    aria-label="Narrator Kokoro voice"
+                    value={voiceSettings.narratorKokoroVoice || 'am_michael'}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorKokoroVoice: e.target.value }))}
+                    className="w-full px-2 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-[11px] outline-none"
+                  >
+                    {KOKORO_DEFAULT_VOICES.map((k) => (
+                      <option key={k.id} value={k.id}>{k.id} ({k.gender})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-white/50">Phonon</span>
+                  <select
+                    aria-label="Narrator Phonon voice"
+                    value={voiceSettings.narratorPhononVoice || 'Hugh'}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorPhononVoice: e.target.value }))}
+                    className="w-full px-2 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-[11px] outline-none"
+                  >
+                    {PHONON_DEFAULT_VOICES.map((p) => (
+                      <option key={p.id} value={p.id}>{p.id} ({p.gender})</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+
             {/* Lookahead Buffering & Smooth Voice Switch Controls */}
             <div className="grid sm:grid-cols-2 gap-3 pt-1 text-xs">
+              <label className="p-2.5 rounded-lg bg-[#212121] flex items-center justify-between cursor-pointer">
+                <span>Real CC0 sound effects (cough, clash, rumble...)</span>
+                <input
+                  type="checkbox"
+                  checked={voiceSettings.sfxEnabled !== false}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, sfxEnabled: e.target.checked }))}
+                  className="accent-[#F07178] w-4 h-4"
+                />
+              </label>
               <label className="p-2.5 rounded-lg bg-[#212121] flex items-center justify-between cursor-pointer">
                 <span>Auto page turn with audio</span>
                 <input

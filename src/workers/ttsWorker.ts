@@ -26,6 +26,8 @@ let kokoroInstance: any = null;
 let loadPromise: Promise<any> | null = null;
 let loadedBackend = 'WASM (q8)';
 const abortedIds = new Set<number>();
+// Strictly serialize ONNX Runtime WASM inference — concurrent tts.generate() calls deadlock/corrupt the session!
+let synthQueue: Promise<void> = Promise.resolve();
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -171,32 +173,49 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
 
   if (msg.type === 'synth') {
     const { requestId, text, voice, speed } = msg;
-    try {
-      const tts = await ensureKokoroLoaded();
+    const runOne = async () => {
       if (abortedIds.has(requestId)) {
         abortedIds.delete(requestId);
         return;
       }
-      const result = await tts.generate(text, {
-        voice: voice || 'am_michael',
-        speed: speed || 1.0
-      });
-      const raw: Float32Array =
-        result?.audio instanceof Float32Array
-          ? result.audio
-          : new Float32Array(result?.audio || []);
-      const rate: number = result?.sampling_rate || 24000;
-      const copy = new Float32Array(raw);
-      self.postMessage(
-        { type: 'audio', requestId, sampleRate: rate, pcm: copy },
-        { transfer: [copy.buffer] }
-      );
-    } catch (err: any) {
-      self.postMessage({
-        type: 'error',
-        requestId,
-        error: err?.message || 'Kokoro synthesis failed'
-      });
-    }
+      try {
+        const tts = await ensureKokoroLoaded();
+        if (abortedIds.has(requestId)) {
+          abortedIds.delete(requestId);
+          return;
+        }
+        const safeText = (text || '').trim();
+        if (!safeText) {
+          self.postMessage({ type: 'error', requestId, error: 'Empty text' });
+          return;
+        }
+        const result = await tts.generate(safeText, {
+          voice: voice || 'am_michael',
+          speed: speed || 1.0
+        });
+        if (abortedIds.has(requestId)) {
+          abortedIds.delete(requestId);
+          return;
+        }
+        const raw: Float32Array =
+          result?.audio instanceof Float32Array
+            ? result.audio
+            : new Float32Array(result?.audio || []);
+        const rate: number = result?.sampling_rate || 24000;
+        const copy = new Float32Array(raw);
+        self.postMessage(
+          { type: 'audio', requestId, sampleRate: rate, pcm: copy },
+          { transfer: [copy.buffer] }
+        );
+      } catch (err: any) {
+        self.postMessage({
+          type: 'error',
+          requestId,
+          error: err?.message || 'Kokoro synthesis failed'
+        });
+      }
+    };
+    const next = synthQueue.then(runOne, runOne);
+    synthQueue = next.then(() => undefined, () => undefined);
   }
 };

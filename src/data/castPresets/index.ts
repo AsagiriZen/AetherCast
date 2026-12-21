@@ -58,15 +58,25 @@ export interface CompactScriptsPayload {
 
 const scriptsCache = new Map<string, Promise<CompactScriptsPayload | null>>();
 
-export function loadPresetCompactScripts(preset: CastPreset): Promise<CompactScriptsPayload | null> {
+export function loadPresetCompactScripts(
+  preset: CastPreset,
+  bypassCache = false
+): Promise<CompactScriptsPayload | null> {
   if (!preset.compactScriptsUrl) return Promise.resolve(null);
-  const existing = scriptsCache.get(preset.presetId);
-  if (existing) return existing;
+  const cacheKey = preset.compactScriptsUrl;
+  if (!bypassCache) {
+    const existing = scriptsCache.get(cacheKey);
+    if (existing) return existing;
+  }
 
-  const p = fetch(preset.compactScriptsUrl)
+  const fetchUrl = bypassCache
+    ? `${preset.compactScriptsUrl}${preset.compactScriptsUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`
+    : preset.compactScriptsUrl;
+
+  const p = fetch(fetchUrl, bypassCache ? { cache: 'no-store' } : undefined)
     .then((res) => (res.ok ? res.json() : null))
     .catch(() => null);
-  scriptsCache.set(preset.presetId, p);
+  scriptsCache.set(cacheKey, p);
   return p;
 }
 

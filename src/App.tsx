@@ -109,7 +109,8 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   autoPageTurn: true,
   prefetchCount: 3,
   mergeSameSpeaker: true,
-  gapMs: 80
+  gapMs: 80,
+  sfxEnabled: true
 };
 
 function readStored<T>(key: string, fallback: T): T {
@@ -862,6 +863,14 @@ export default function App() {
       setActiveBook(updatedBook);
       setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
       showToast(`Applied ${chars.length} unique canon-matched voices for "${book.title}"!`, 'success');
+    } else if (preset && chars.length > 0) {
+      // Auto-merge newly added preset characters (e.g. beasts/bracket speakers) without overwriting user voice tweaks
+      const existingIds = new Set(chars.map((c) => c.characterId));
+      const missing = buildCharactersFromPreset(preset, book.bookId).filter((c) => !existingIds.has(c.characterId));
+      if (missing.length > 0) {
+        await db.characters.bulkPut(missing);
+        chars = [...chars, ...missing];
+      }
     }
     if (preset) loadPresetCompactScripts(preset).catch(() => {});
 
@@ -885,9 +894,9 @@ export default function App() {
     await db.characters.bulkPut(presetChars);
     setCharacters(presetChars);
 
-    // Immediately re-tag the currently open chapter from the compact speaker-tag preset
+    // Immediately re-tag the currently open chapter from the fresh compact speaker-tag preset (bypass cache!)
     const curCh = chapterIndexRef.current;
-    const payload = await loadPresetCompactScripts(preset);
+    const payload = await loadPresetCompactScripts(preset, true);
     if (payload?.chapters?.[String(curCh)] || payload?.narration?.[String(curCh)]) {
       try {
         const { segments } = await loadAndParseChapter(book, curCh, blobUrlCacheRef.current, true);
@@ -904,7 +913,7 @@ export default function App() {
           chapterIndex: curCh,
           segments: retagged,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc-v2'
+          provider: 'preset-rtoc-v4'
         });
         setChapterSegments(retagged);
       } catch {
@@ -968,12 +977,16 @@ export default function App() {
         let effectiveSegs = segments;
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
-        // Automatically upgrade old v1 preset scripts (which lacked 1st/3rd-person POV narration routing)
-        const needsPovUpgrade = saved?.provider === 'preset-rtoc' && !!preset;
-        if (saved?.segments && !needsPovUpgrade) {
+        // Automatically upgrade old v1/v2/v3 preset scripts (v4 adds action-beat subject attribution + bracket beasts + POV routing)
+        const needsPresetUpgrade =
+          !!preset &&
+          (saved?.provider === 'preset-rtoc' ||
+            saved?.provider === 'preset-rtoc-v2' ||
+            saved?.provider === 'preset-rtoc-v3');
+        if (saved?.segments && !needsPresetUpgrade) {
           effectiveSegs = saved.segments;
         } else if (preset) {
-          const payload = await loadPresetCompactScripts(preset);
+          const payload = await loadPresetCompactScripts(preset, needsPresetUpgrade);
           if (!cancelled && (payload?.chapters?.[String(chapterIndex)] || payload?.narration?.[String(chapterIndex)])) {
             effectiveSegs = applyCompactScriptToSegments(
               segments,
@@ -989,7 +1002,7 @@ export default function App() {
                 chapterIndex,
                 segments: effectiveSegs,
                 analyzedAt: Date.now(),
-                provider: 'preset-rtoc-v2'
+                provider: 'preset-rtoc-v4'
               })
               .catch(() => {});
           } else if (saved?.segments) {

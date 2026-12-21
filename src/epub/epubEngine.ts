@@ -648,16 +648,22 @@ export async function parseChapterToRichBlocks(
       return;
     }
 
-    // LitRPG [System: ...] box
+    // Bracketed box: only short labels/titles or explicit [System: ...] notices are SYS;
+    // full sentences spoken by beasts, cultivators, or deities go through speaker attribution.
     if (/^\[.+\]$/.test(text)) {
       speakIdx += 1;
+      const inner = text.slice(1, -1).trim();
+      const isSysLabel =
+        !inner ||
+        /^(?:system|notice|warning|alert|status|notification|quest|skill|technique|realm|title|rank|reward|penalty|hp|mp|qi|level|lv\.|stats?|error|tip)\b\s*[:\-–—]/i.test(inner) ||
+        (inner.length <= 35 && !/[.!?…]/.test(inner));
       segments.push({
         segmentId: `b${blk.blockIndex}_s0`,
         blockIndex: blk.blockIndex,
         speakIndex: speakIdx,
         text,
         isDialogue: true,
-        speakerId: 'SYS',
+        speakerId: isSysLabel ? 'SYS' : 'N',
         mode: 'd'
       });
       return;

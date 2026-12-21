@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'aetherread-shell-v5';
-const ASSET_CACHE = 'aetherread-assets-v5';
+const SHELL_CACHE = 'aetherread-shell-v8';
+const ASSET_CACHE = 'aetherread-assets-v8';
 const SHELL_URLS = [
   '/',
   '/index.html',
@@ -49,11 +49,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Immutable Vite hashed bundles (/assets/*), icons, and compact preset speaker indexes: cache-first
+  // Preset speaker-tag indexes: network-first so updates arrive immediately online, offline fallback to cache
+  if (url.pathname.startsWith('/presets/')) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(ASSET_CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => (await caches.match(req)) || new Response('', { status: 503 }))
+    );
+    return;
+  }
+
+  // Immutable Vite hashed bundles (/assets/*), icons, and CC0 Foley clips (/sfx/*): cache-first
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/icons/') ||
-    url.pathname.startsWith('/presets/')
+    url.pathname.startsWith('/sfx/')
   ) {
     event.respondWith(
       caches.match(req).then((cached) => {

@@ -16,12 +16,15 @@ import {
 } from '../ai/geminiModels';
 import {
   buildMergedPlaybackGroups,
+  decodeGeminiAudioBase64,
   encodeFloat32ToWavBlob,
   modeToGeminiStyle,
-  pcm16Base64ToFloat32,
+  sanitizeAndFadePcm,
   type MergedPlaybackGroup
 } from './audioUtils';
 import { PHONON_VOICE_IDS, PHONON_VOICE_REPO_BASE } from './voiceCatalog';
+import { detectContextualSfx, detectInlineSfx, renderRealSfxPcm } from './sfxEngine';
+import { recordGeminiTtsCall } from './geminiUsage';
 import {
   evictOldChapterAudio,
   loadChapterAudioFromOpfs,
@@ -52,6 +55,7 @@ export interface TtsCallbacks {
 interface SynthesizedAudio {
   pcm: Float32Array;
   sampleRate: number;
+  modelLabel?: string;
 }
 
 interface ScheduledMeta {
@@ -59,6 +63,7 @@ interface ScheduledMeta {
   segmentIndex: number;
   segmentId: string;
   subSegments: MergedPlaybackGroup['subSegments'];
+  modelLabel?: string;
   startAt: number;
   endAt: number;
 }
@@ -110,6 +115,7 @@ export class FullCastAudioEngine {
   private currentGroupIdx = 0;
   private nextGroupToSchedule = 0;
   private lastEmittedSegIdx = -1;
+  private lastEmittedModelLabel = '';
   private chapterFinishedScheduling = false;
   private prefetchCache = new Map<number, Promise<SynthesizedAudio | null>>();
   private stitchedChunks: Float32Array[] = [];
@@ -120,9 +126,13 @@ export class FullCastAudioEngine {
   private webSpeechKeepAliveTimer: number | null = null;
   private highlightSyncTimer: number | null = null;
 
-  // Serialize & pace Gemini TTS requests so free-tier RPM/RPD caps stretch 4-5x further without HTTP 429 bursts
+  // Serialize & pace Gemini TTS requests so free-tier RPM/RPD caps stretch far without HTTP 429 bursts,
+  // with abortable sleeps + fetch timeouts so Pause/Jump NEVER deadlocks behind a stalled request!
   private geminiQueue: Promise<void> = Promise.resolve();
   private lastGeminiCallAt = 0;
+  private geminiAbort: AbortController | null = null;
+  private geminiCancelSleep: (() => void) | null = null;
+  private geminiMultiSpeakerSupported: boolean | null = null;
 
   // Dedicated Kokoro worker (lazy)
   private kokoroWorker: Worker | null = null;
@@ -251,6 +261,11 @@ export class FullCastAudioEngine {
       }
     }
 
+    if (active.modelLabel && active.modelLabel !== this.lastEmittedModelLabel) {
+      this.lastEmittedModelLabel = active.modelLabel;
+      this.callbacks.onActiveTtsModel?.(active.modelLabel);
+    }
+
     if (targetSegIdx !== this.lastEmittedSegIdx) {
       this.lastEmittedSegIdx = targetSegIdx;
       this.currentGroupIdx = active.groupIdx;
@@ -285,21 +300,27 @@ export class FullCastAudioEngine {
     float32Pcm: Float32Array,
     sampleRate: number,
     gapSec = 0.08,
-    playbackRate = 1.0
+    playbackRate = 1.0,
+    detuneCents = 0
   ): { node: AudioBufferSourceNode; startAt: number; endAt: number } {
-    const buffer = ctx.createBuffer(1, Math.max(1, float32Pcm.length), sampleRate);
-    buffer.getChannelData(0).set(float32Pcm);
+    const cleanPcm = sanitizeAndFadePcm(float32Pcm, sampleRate);
+    const buffer = ctx.createBuffer(1, Math.max(1, cleanPcm.length), sampleRate);
+    buffer.getChannelData(0).set(cleanPcm);
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = Math.max(0.5, Math.min(2.0, playbackRate));
+    if (detuneCents !== 0 && 'detune' in src) {
+      src.detune.value = Math.max(-350, Math.min(250, detuneCents));
+    }
     src.connect(ctx.destination);
 
     const now = ctx.currentTime;
     const startAt = Math.max(now + 0.02, this.nextStartTime);
     src.start(startAt);
 
-    const effectiveDuration = buffer.duration / src.playbackRate.value;
+    const detuneRate = detuneCents !== 0 ? Math.pow(2, detuneCents / 1200) : 1.0;
+    const effectiveDuration = buffer.duration / (src.playbackRate.value * detuneRate);
     this.nextStartTime = startAt + effectiveDuration + gapSec;
     return { node: src, startAt, endAt: startAt + effectiveDuration };
   }
@@ -625,7 +646,25 @@ export class FullCastAudioEngine {
     return worker;
   }
 
-  private async synthGeminiGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
+  private sleepAbortable(ms: number, token: number): Promise<boolean> {
+    if (ms <= 0) return Promise.resolve(token === this.runToken && this.playing);
+    return new Promise((resolve) => {
+      const done = (ok: boolean) => {
+        clearTimeout(tid);
+        if (this.geminiCancelSleep === cancel) this.geminiCancelSleep = null;
+        resolve(ok);
+      };
+      const cancel = () => done(false);
+      const tid = window.setTimeout(() => done(token === this.runToken && this.playing), ms);
+      this.geminiCancelSleep = cancel;
+    });
+  }
+
+  private async synthGeminiGroup(
+    group: MergedPlaybackGroup,
+    info: SpeakerVoiceInfo,
+    token = this.runToken
+  ): Promise<SynthesizedAudio | null> {
     const apiKey = this.config.aiSettings.apiKey;
     if (!apiKey) {
       if (Date.now() - this.lastMissingConfigToastAt > 5000) {
@@ -635,9 +674,10 @@ export class FullCastAudioEngine {
       return null;
     }
 
+    const isPreview = group.speakerId === 'PREVIEW';
     // Serialize Gemini TTS calls through a single paced queue so lookahead never triggers HTTP 429 bursts
     const runTask = async (): Promise<SynthesizedAudio | null> => {
-      if (!this.playing && group.speakerId !== 'PREVIEW') return null;
+      if (!isPreview && (!this.playing || token !== this.runToken)) return null;
       const vs = this.config.voiceSettings;
       const pool = buildGeminiTtsCandidateList(this.config.geminiTtsPool, {
         preferredModel: vs.geminiTtsModel,
@@ -648,17 +688,29 @@ export class FullCastAudioEngine {
       const style = modeToGeminiStyle(group.mode);
       let lastError = '';
 
+      const useMulti =
+        !isPreview &&
+        !!group.secondarySpeakerId &&
+        !!group.turns &&
+        group.turns.length >= 2 &&
+        this.geminiMultiSpeakerSupported !== false;
+
+      const secondaryInfo = group.secondarySpeakerId ? this.getSpeakerInfo(group.secondarySpeakerId) : null;
+      const spkAName = 'SpeakerA';
+      const spkBName = 'SpeakerB';
+
       for (const modelId of pool) {
-        // Polite per-model pacing: Flash-Lite (~15 RPM => 4.3s), Flash (~5 RPM => 12.5s)
-        const minGapMs = modelId.toLowerCase().includes('flash-lite') ? 4300 : 12500;
+        if (!isPreview && (!this.playing || token !== this.runToken)) return null;
+        // Polite per-model pacing: Flash-Lite (~15 RPM => 4.2s), Flash (~5 RPM => 12.5s)
+        const minGapMs = modelId.toLowerCase().includes('flash-lite') ? 4200 : 12500;
         const elapsed = Date.now() - this.lastGeminiCallAt;
-        if (this.lastGeminiCallAt > 0 && elapsed < minGapMs && group.speakerId !== 'PREVIEW') {
-          await new Promise((r) => setTimeout(r, minGapMs - elapsed));
-          if (!this.playing) return null;
+        if (!isPreview && this.lastGeminiCallAt > 0 && elapsed < minGapMs) {
+          const ok = await this.sleepAbortable(minGapMs - elapsed, token);
+          if (!ok) return null;
         }
 
         const useMeta = supportsSpeechMetadata(modelId);
-        const buildBody = (withMeta: boolean) => ({
+        const buildSingleBody = (withMeta: boolean) => ({
           contents: [
             {
               parts: [
@@ -678,42 +730,107 @@ export class FullCastAudioEngine {
           }
         });
 
+        const buildMultiBody = () => ({
+          contents: [
+            {
+              role: 'user',
+              parts: group.turns!.map((t) => ({
+                text: t.text,
+                speech_metadata: {
+                  speaker: t.speakerId === group.speakerId ? spkAName : spkBName,
+                  style: modeToGeminiStyle(t.mode)
+                }
+              }))
+            }
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              multiSpeakerVoiceConfig: {
+                speakerVoiceConfigs: [
+                  {
+                    speaker: spkAName,
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Charon' } }
+                  },
+                  {
+                    speaker: spkBName,
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryInfo?.geminiVoice || 'Puck' } }
+                  }
+                ]
+              }
+            }
+          }
+        });
+
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const maxAttempts = isLocked ? 3 : 2;
+        const maxAttempts = isLocked ? 2 : 2;
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          if (!this.playing && group.speakerId !== 'PREVIEW') return null;
+          if (!isPreview && (!this.playing || token !== this.runToken)) return null;
           this.lastGeminiCallAt = Date.now();
+          const controller = new AbortController();
+          this.geminiAbort = controller;
+          const timeoutId = window.setTimeout(() => controller.abort('timeout'), 18000);
           try {
             let res = await fetch(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(buildBody(useMeta))
+              body: JSON.stringify(useMulti ? buildMultiBody() : buildSingleBody(useMeta)),
+              signal: controller.signal
             });
 
-            // Gracefully retry without speech_metadata if endpoint rejects it
+            // Gracefully fall back if multiSpeakerVoiceConfig or speech_metadata is rejected by endpoint
+            if (res.status === 400 && useMulti) {
+              this.geminiMultiSpeakerSupported = false;
+              res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(buildSingleBody(useMeta)),
+                signal: controller.signal
+              });
+            }
             if (res.status === 400 && useMeta) {
               res = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildBody(false))
+                body: JSON.stringify(buildSingleBody(false)),
+                signal: controller.signal
               });
             }
 
             if (res.ok) {
               const data = await res.json();
-              const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+              const part = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+              const b64 = part?.data;
+              const mimeType = part?.mimeType || '';
               if (b64) {
-                this.callbacks.onActiveTtsModel?.(modelId);
-                return { pcm: pcm16Base64ToFloat32(b64), sampleRate: 24000 };
+                if (useMulti) this.geminiMultiSpeakerSupported = true;
+                recordGeminiTtsCall(modelId, group.text.length, false);
+                const decoded = decodeGeminiAudioBase64(b64, mimeType);
+                let pcm: Float32Array;
+                let sampleRate = 24000;
+                if ('pcm' in decoded) {
+                  pcm = decoded.pcm;
+                  sampleRate = decoded.sampleRate;
+                } else {
+                  const ctx = this.getAudioContext();
+                  const audioBuf = await ctx.decodeAudioData(decoded.compressedBytes);
+                  pcm = sanitizeAndFadePcm(new Float32Array(audioBuf.getChannelData(0)), audioBuf.sampleRate);
+                  sampleRate = audioBuf.sampleRate;
+                }
+                return {
+                  pcm,
+                  sampleRate,
+                  modelLabel: useMulti ? `${modelId} (2-spk)` : modelId
+                };
               }
               lastError = `${modelId}: empty audio response`;
               break;
             }
 
-            // Detect daily quota vs per-minute limit from response body if present
             let reason = `HTTP ${res.status}`;
             if (res.status === 429) {
+              recordGeminiTtsCall(modelId, 0, true);
               try {
                 const errText = await res.text();
                 if (/per\s*day|daily|rpd/i.test(errText)) reason = 'HTTP 429 (daily quota reached)';
@@ -731,23 +848,34 @@ export class FullCastAudioEngine {
               const retryAfterSec = Number(res.headers.get('retry-after'));
               const delayMs =
                 Number.isFinite(retryAfterSec) && retryAfterSec > 0
-                  ? Math.min(20000, retryAfterSec * 1000)
-                  : 4500 * Math.pow(2, attempt);
-              await new Promise((r) => setTimeout(r, delayMs));
+                  ? Math.min(12000, retryAfterSec * 1000)
+                  : 4000;
+              this.callbacks.onToast(`${modelId} busy — retrying in ${Math.round(delayMs / 1000)}s...`, 'info');
+              const ok = await this.sleepAbortable(delayMs, token);
+              if (!ok) return null;
               continue;
             }
             break;
           } catch (err: any) {
+            if (controller.signal.aborted) {
+              if (!isPreview && (!this.playing || token !== this.runToken)) return null;
+              lastError = `${modelId}: timed out (18s)`;
+              break;
+            }
             lastError = `${modelId}: ${err?.message || 'network error'}`;
             if (attempt < maxAttempts - 1) {
-              await new Promise((r) => setTimeout(r, 1200));
+              const ok = await this.sleepAbortable(1200, token);
+              if (!ok) return null;
               continue;
             }
+          } finally {
+            clearTimeout(timeoutId);
+            if (this.geminiAbort === controller) this.geminiAbort = null;
           }
         }
       }
 
-      if (lastError) {
+      if (lastError && (isPreview || (this.playing && token === this.runToken))) {
         this.callbacks.onToast(
           isLocked
             ? `Locked Gemini TTS failed (${lastError}).`
@@ -778,22 +906,39 @@ export class FullCastAudioEngine {
       merged.set(c, off);
       off += c.length;
     }
-    this.callbacks.onActiveTtsModel?.(`Phonon 31M (${validVoice || 'default'})`);
-    return { pcm: merged, sampleRate: tts.sampleRate || 24000 };
+    return { pcm: merged, sampleRate: tts.sampleRate || 24000, modelLabel: `Phonon 31M (${validVoice || 'default'})` };
   }
 
   private async synthKokoroGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
     const worker = this.ensureKokoroWorker();
     const requestId = this.workerReqSeq++;
     const rate = (info.speed || 1.0) * (this.config.voiceSettings.globalRate || 1.0);
+    const voiceId = info.kokoroVoice || 'am_michael';
     return new Promise<SynthesizedAudio>((resolve, reject) => {
-      this.workerPending.set(requestId, { resolve, reject });
+      // Hard 25s timeout so a stalled WASM model never traps the UI on "Buffering..." forever
+      const timeoutId = window.setTimeout(() => {
+        if (this.workerPending.has(requestId)) {
+          this.workerPending.delete(requestId);
+          worker.postMessage({ type: 'cancel', requestId });
+          reject(new Error('Kokoro timed out (25s)'));
+        }
+      }, 25000);
+      this.workerPending.set(requestId, {
+        resolve: (val) => {
+          clearTimeout(timeoutId);
+          resolve({ ...val, modelLabel: `Kokoro (${voiceId})` });
+        },
+        reject: (err) => {
+          clearTimeout(timeoutId);
+          reject(err);
+        }
+      });
       worker.postMessage({
         type: 'synth',
         requestId,
         engine: 'kokoro',
         text: group.text,
-        voice: info.kokoroVoice || 'am_michael',
+        voice: voiceId,
         speed: rate
       });
     });
@@ -821,39 +966,84 @@ export class FullCastAudioEngine {
     }
   }
 
-  private async synthesizeGroup(group: MergedPlaybackGroup): Promise<SynthesizedAudio | null> {
-    const engine: TtsEngineId = this.config.voiceSettings.engine;
-    const info = this.getSpeakerInfo(group.speakerId);
+  private getSurroundingContext(group: MergedPlaybackGroup): string {
+    const first = group.segmentIndices[0] ?? group.primarySegmentIndex;
+    const last = group.segmentIndices[group.segmentIndices.length - 1] ?? first;
+    const prev = this.segments.slice(Math.max(0, first - 2), first).map((s) => s.text).join(' ');
+    const next = this.segments.slice(last + 1, Math.min(this.segments.length, last + 3)).map((s) => s.text).join(' ');
+    return `${prev} ${next}`.trim();
+  }
 
-    try {
-      if (engine === 'gemini_tts') {
-        const res = await this.synthGeminiGroup(group, info);
-        if (res) return res;
-      } else if (engine === 'phonon') {
-        const res = await this.synthPhononGroup(group, info);
-        if (res) return res;
-      } else if (engine === 'kokoro') {
-        const res = await this.synthKokoroGroup(group, info);
-        if (res) return res;
-      } else if (engine === 'edge') {
-        const res = await this.synthEdgeGroup(group, info);
-        if (res) return res;
+  private async synthesizeGroup(group: MergedPlaybackGroup, token = this.runToken): Promise<SynthesizedAudio | null> {
+    // 1) Real CC0 Foley SFX for standalone cues (context-aware: skips "kugugugu" near laugh,
+    //    mixes sword_clash + blade + slash in sword fights, alternates double-cough recordings!)
+    const sfxOn = this.config.voiceSettings.sfxEnabled !== false;
+    const surrounding = sfxOn ? this.getSurroundingContext(group) : '';
+    if (sfxOn && group.segmentIndices.length === 1) {
+      const standalone = detectContextualSfx(group.text, surrounding);
+      if (standalone) {
+        const rendered = await renderRealSfxPcm(standalone, this.getAudioContext(), 24000);
+        if (rendered && rendered.pcm.length > 0) {
+          return {
+            pcm: rendered.pcm,
+            sampleRate: rendered.sampleRate,
+            modelLabel: `SFX (${standalone.kind})`
+          };
+        }
       }
-    } catch (err: any) {
-      this.callbacks.onToast(
-        `${engine} unavailable (${err?.message || 'error'}), falling back to Browser TTS`,
-        'error'
-      );
     }
 
-    return null; // Signals caller to fall back cleanly to Enhanced Web Speech API
+    // 2) Subtle inline cue inside dialogue (e.g. "I am from a civilized society, cough cough!")
+    let effectiveGroup = group;
+    let inlineCue: ReturnType<typeof detectInlineSfx> = null;
+    if (sfxOn && !group.secondarySpeakerId) {
+      inlineCue = detectInlineSfx(group.text, surrounding);
+      if (inlineCue && inlineCue.cleanedText.length >= 4) {
+        effectiveGroup = { ...group, text: inlineCue.cleanedText };
+      }
+    }
+
+    const engine: TtsEngineId = this.config.voiceSettings.engine;
+    const info = this.getSpeakerInfo(effectiveGroup.speakerId);
+
+    let res: SynthesizedAudio | null = null;
+    try {
+      if (engine === 'gemini_tts') {
+        res = await this.synthGeminiGroup(effectiveGroup, info, token);
+      } else if (engine === 'phonon') {
+        res = await this.synthPhononGroup(effectiveGroup, info);
+      } else if (engine === 'kokoro') {
+        res = await this.synthKokoroGroup(effectiveGroup, info);
+      } else if (engine === 'edge') {
+        res = await this.synthEdgeGroup(effectiveGroup, info);
+      }
+    } catch (err: any) {
+      if (token === this.runToken && this.playing) {
+        this.callbacks.onToast(
+          `${engine} unavailable (${err?.message || 'error'}), falling back to Browser TTS`,
+          'error'
+        );
+      }
+    }
+
+    if (res && inlineCue) {
+      const renderedInline = await renderRealSfxPcm(inlineCue.match, this.getAudioContext(), res.sampleRate || 24000);
+      if (renderedInline && renderedInline.pcm.length > 0) {
+        const merged = new Float32Array(res.pcm.length + renderedInline.pcm.length);
+        merged.set(res.pcm, 0);
+        merged.set(renderedInline.pcm, res.pcm.length);
+        return { ...res, pcm: merged };
+      }
+    }
+
+    return res; // null signals caller to fall back cleanly to Enhanced Web Speech API
   }
 
   private ensurePrefetched(groupIdx: number, token: number) {
     if (groupIdx < 0 || groupIdx >= this.groups.length) return;
     if (this.prefetchCache.has(groupIdx)) return;
     const group = this.groups[groupIdx];
-    const p = this.synthesizeGroup(group).catch(() => null);
+    const p = this.synthesizeGroup(group, token).catch(() => null);
     this.prefetchCache.set(groupIdx, p);
     // Keep cache bounded — only store upcoming window
     if (token !== this.runToken) return;
@@ -1001,8 +1191,8 @@ export class FullCastAudioEngine {
       this.usingWebSpeech = false;
       this.startHighlightTimer();
 
-      // For Gemini TTS, keep lookahead to 1 group ahead (serialized & paced) so free-tier RPM/RPD never bursts!
-      const effectiveAhead = engine === 'gemini_tts' ? 1 : ahead;
+      // Keep lookahead lean for Gemini (paced API) and Kokoro (single-thread WASM worker) so skipping/pausing is instant!
+      const effectiveAhead = engine === 'gemini_tts' || engine === 'kokoro' ? 1 : ahead;
       const maxBufferedSources = engine === 'gemini_tts' ? 2 : 3;
 
       // Schedule decoded buffers ahead on hardware audio timeline
@@ -1053,7 +1243,13 @@ export class FullCastAudioEngine {
             ? 1.0
             : (info.speed || 1.0) * (this.config.voiceSettings.globalRate || 1.0);
 
-        const { node, startAt, endAt } = this.schedulePCM(ctx, synth.pcm, synth.sampleRate, gapSec, playbackRate);
+        // Apply subtle bass deepening for rough beasts/dragons/monstrous entities (pitch <= 0.86)
+        // so creatures like the Three-Tailed Fox sound genuinely heavy and gravelly across all engines!
+        const detuneCents =
+          info.pitch && info.pitch <= 0.86
+            ? Math.round(Math.max(-220, (info.pitch - 1.0) * 900))
+            : 0;
+        const { node, startAt, endAt } = this.schedulePCM(ctx, synth.pcm, synth.sampleRate, gapSec, playbackRate, detuneCents);
         this.activeSources.add(node);
         this.nextGroupToSchedule = groupIdx + 1;
 
@@ -1088,15 +1284,20 @@ export class FullCastAudioEngine {
             segmentIndex: group.primarySegmentIndex,
             segmentId: primarySeg.segmentId,
             subSegments: group.subSegments,
+            modelLabel: synth.modelLabel,
             startAt,
             endAt
           });
         }
 
-        // Emit immediately for the very first active buffer so UI highlights right away
+        // Emit immediately for the very first active buffer so UI highlights & voice badge stay in exact sync
         if (this.activeSources.size === 1 && primarySeg) {
           this.lastEmittedSegIdx = group.primarySegmentIndex;
           this.currentGroupIdx = groupIdx;
+          if (synth.modelLabel && synth.modelLabel !== this.lastEmittedModelLabel) {
+            this.lastEmittedModelLabel = synth.modelLabel;
+            this.callbacks.onActiveTtsModel?.(synth.modelLabel);
+          }
           this.callbacks.onSegmentChange(group.primarySegmentIndex, primarySeg.segmentId);
         }
 
@@ -1145,12 +1346,14 @@ export class FullCastAudioEngine {
       return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Chapter has no speakable text.' };
     }
 
-    // Maximize Gemini 3.8 Flash-Lite TTS quota by merging longer consecutive same-speaker blocks (~1,800 chars)
-    const maxChunkChars = engine === 'gemini_tts' ? 1800 : 420;
+    // Maximize Gemini 3.8 Flash-Lite TTS quota by packing up to 2 speakers into 1 multiSpeakerVoiceConfig call (~3,000 chars)!
+    const isGemini = engine === 'gemini_tts';
+    const maxChunkChars = isGemini ? 3000 : 420;
     const groups = buildMergedPlaybackGroups(
       segments,
       this.config.voiceSettings.mergeSameSpeaker,
-      maxChunkChars
+      maxChunkChars,
+      isGemini
     );
 
     const chunks: Float32Array[] = [];
@@ -1275,10 +1478,11 @@ export class FullCastAudioEngine {
     this.currentBookId = bookId;
     this.currentChapterIndex = chapterIndex;
     this.segments = segments;
-    // Use larger 1,800-char merged groups for Gemini TTS (4-5x fewer API calls!) while keeping line-by-line highlights
-    const maxChunkChars = this.config.voiceSettings.engine === 'gemini_tts' ? 1800 : 420;
+    // Use multiSpeakerVoiceConfig 2-speaker batching up to ~3,000 chars for Gemini TTS (2x-3x fewer API calls!)
+    const isGemini = this.config.voiceSettings.engine === 'gemini_tts';
+    const maxChunkChars = isGemini ? 3000 : 420;
     const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
-    const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars);
+    const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, isGemini);
 
     // If starting mid-chapter on a specific tapped line, split that group so playback begins on the EXACT tapped sentence!
     if (fromSegmentIndex > 0) {
@@ -1299,8 +1503,8 @@ export class FullCastAudioEngine {
         });
         const tailGroup: MergedPlaybackGroup = {
           groupIndex: hitIdx,
-          speakerId: hit.speakerId,
-          mode: hit.mode,
+          speakerId: segments[fromSegmentIndex]?.speakerId || hit.speakerId,
+          mode: segments[fromSegmentIndex]?.mode || hit.mode,
           text: tailSegs.map((s) => s.text).join(' '),
           segmentIndices: tailIndices,
           subSegments: tailSubs,
@@ -1321,6 +1525,7 @@ export class FullCastAudioEngine {
     this.nextGroupToSchedule = targetGroupIdx >= 0 ? targetGroupIdx : 0;
     this.currentGroupIdx = this.nextGroupToSchedule;
     this.lastEmittedSegIdx = -1;
+    this.lastEmittedModelLabel = '';
     this.chapterFinishedScheduling = false;
     this.scheduledQueue = [];
 
@@ -1433,6 +1638,20 @@ export class FullCastAudioEngine {
     this.playing = false;
     this.pumping = false;
     this.runToken += 1;
+    // Immediately abort any in-flight Gemini HTTP call / retry sleep & reset queue so Play/Jump NEVER deadlocks!
+    if (this.geminiCancelSleep) {
+      this.geminiCancelSleep();
+      this.geminiCancelSleep = null;
+    }
+    if (this.geminiAbort) {
+      try {
+        this.geminiAbort.abort('stopped');
+      } catch {
+        // Ignore
+      }
+      this.geminiAbort = null;
+    }
+    this.geminiQueue = Promise.resolve();
     this.callbacks.onPlayingChange(false);
     this.callbacks.onBufferingChange(false);
 
@@ -1525,6 +1744,9 @@ export class FullCastAudioEngine {
         const src = ctx.createBufferSource();
         src.buffer = buffer;
         src.playbackRate.value = Math.max(0.5, Math.min(2.0, info.speed || 1.0));
+        if (info.pitch && info.pitch <= 0.86 && 'detune' in src) {
+          src.detune.value = Math.round(Math.max(-220, (info.pitch - 1.0) * 900));
+        }
         src.connect(ctx.destination);
         src.start();
         return;

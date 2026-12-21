@@ -13,7 +13,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     kokoroVoice: 'am_michael',
     phononVoice: 'Hugh'
   },
-  compactScriptsUrl: '/presets/rtoc-scripts.json',
+  compactScriptsUrl: '/presets/rtoc-scripts.json?v=4',
   characters: [
   {
     "key": "seo_eun_hyun",
@@ -34,7 +34,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Easton",
     "pitch": 0.96,
     "speed": 0.98,
-    "lineCount": 25553,
+    "lineCount": 25569,
     "lastSeenChapter": 886
   },
   {
@@ -55,7 +55,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Miles",
     "pitch": 0.99,
     "speed": 1.03,
-    "lineCount": 1878,
+    "lineCount": 2335,
     "lastSeenChapter": 835
   },
   {
@@ -78,7 +78,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Trevor",
     "pitch": 0.93,
     "speed": 0.99,
-    "lineCount": 1789,
+    "lineCount": 1976,
     "lastSeenChapter": 872
   },
   {
@@ -97,7 +97,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Teddy",
     "pitch": 0.9,
     "speed": 0.94,
-    "lineCount": 1355,
+    "lineCount": 1548,
     "lastSeenChapter": 831
   },
   {
@@ -116,7 +116,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Spencer",
     "pitch": 0.98,
     "speed": 0.96,
-    "lineCount": 1078,
+    "lineCount": 1506,
     "lastSeenChapter": 887
   },
   {
@@ -135,7 +135,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Easton",
     "pitch": 0.87,
     "speed": 0.94,
-    "lineCount": 1059,
+    "lineCount": 1175,
     "lastSeenChapter": 872
   },
   {
@@ -155,7 +155,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Harper",
     "pitch": 1.02,
     "speed": 1.01,
-    "lineCount": 900,
+    "lineCount": 1060,
     "lastSeenChapter": 884
   },
   {
@@ -174,7 +174,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Toby",
     "pitch": 1.04,
     "speed": 1,
-    "lineCount": 844,
+    "lineCount": 984,
     "lastSeenChapter": 831
   },
   {
@@ -193,27 +193,8 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Micah",
     "pitch": 0.97,
     "speed": 1,
-    "lineCount": 783,
+    "lineCount": 982,
     "lastSeenChapter": 840
-  },
-  {
-    "key": "kang_min_hee",
-    "canonicalName": "Kang Min-hee",
-    "aliases": [
-      "Min-hee"
-    ],
-    "traits": {
-      "gender": "F",
-      "age": "young"
-    },
-    "voiceDescription": "Canon: soft, quiet, lacking strength at first, later clear & steady across the battlefield",
-    "geminiVoice": "Vindemiatrix",
-    "kokoroVoice": "af_nicole",
-    "phononVoice": "Delia",
-    "pitch": 1.01,
-    "speed": 0.97,
-    "lineCount": 736,
-    "lastSeenChapter": 886
   },
   {
     "key": "jo_yeon",
@@ -232,27 +213,48 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Reuben",
     "pitch": 1.02,
     "speed": 1.08,
-    "lineCount": 638,
+    "lineCount": 958,
     "lastSeenChapter": 869
   },
   {
-    "key": "buk_hyang_hwa",
-    "canonicalName": "Buk Hyang-hwa",
+    "key": "heavenly_venerable",
+    "canonicalName": "Heavenly Venerable",
     "aliases": [
-      "Hyang-hwa"
+      "Supreme Deity",
+      "Governing Immortal",
+      "True Immortal"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Transcendent celestial authority; resonant, stern, cosmic sovereign tone",
+    "geminiVoice": "Orus",
+    "kokoroVoice": "bm_daniel",
+    "phononVoice": "Spencer",
+    "pitch": 0.87,
+    "speed": 0.92,
+    "lineCount": 849,
+    "lastSeenChapter": 872
+  },
+  {
+    "key": "kang_min_hee",
+    "canonicalName": "Kang Min-hee",
+    "aliases": [
+      "Min-hee"
     ],
     "traits": {
       "gender": "F",
       "age": "young"
     },
-    "voiceDescription": "Canon: enthusiastic, lively, warm, devoted beloved with a bright loving voice",
-    "geminiVoice": "Aoede",
-    "kokoroVoice": "af_heart",
-    "phononVoice": "Lottie",
-    "pitch": 1.04,
-    "speed": 1.02,
-    "lineCount": 625,
-    "lastSeenChapter": 831
+    "voiceDescription": "Canon: soft, quiet, lacking strength at first, later clear & steady across the battlefield",
+    "geminiVoice": "Vindemiatrix",
+    "kokoroVoice": "af_nicole",
+    "phononVoice": "Delia",
+    "pitch": 1.01,
+    "speed": 0.97,
+    "lineCount": 818,
+    "lastSeenChapter": 886
   },
   {
     "key": "wol_ryeong",
@@ -270,8 +272,27 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Imogen",
     "pitch": 0.97,
     "speed": 0.97,
-    "lineCount": 506,
+    "lineCount": 704,
     "lastSeenChapter": 802
+  },
+  {
+    "key": "buk_hyang_hwa",
+    "canonicalName": "Buk Hyang-hwa",
+    "aliases": [
+      "Hyang-hwa"
+    ],
+    "traits": {
+      "gender": "F",
+      "age": "young"
+    },
+    "voiceDescription": "Canon: enthusiastic, lively, warm, devoted beloved with a bright loving voice",
+    "geminiVoice": "Aoede",
+    "kokoroVoice": "af_heart",
+    "phononVoice": "Lottie",
+    "pitch": 1.04,
+    "speed": 1.02,
+    "lineCount": 696,
+    "lastSeenChapter": 831
   },
   {
     "key": "oh_hye_seo",
@@ -289,27 +310,8 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Freya",
     "pitch": 0.98,
     "speed": 0.98,
-    "lineCount": 505,
+    "lineCount": 583,
     "lastSeenChapter": 852
-  },
-  {
-    "key": "cheongmun_ryeong",
-    "canonicalName": "Cheongmun Ryeong",
-    "aliases": [
-      "Senior Cheongmun Ryeong"
-    ],
-    "traits": {
-      "gender": "M",
-      "age": "elder"
-    },
-    "voiceDescription": "Grave, stern, wise clan elder and mentor; measured dignified baritone",
-    "geminiVoice": "Sadaltager",
-    "kokoroVoice": "bm_lewis",
-    "phononVoice": "Edwin",
-    "pitch": 0.91,
-    "speed": 0.93,
-    "lineCount": 423,
-    "lastSeenChapter": 701
   },
   {
     "key": "yeon_wei",
@@ -325,8 +327,70 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Maeve",
     "pitch": 0.94,
     "speed": 1.03,
-    "lineCount": 415,
+    "lineCount": 498,
     "lastSeenChapter": 578
+  },
+  {
+    "key": "yuan_li",
+    "canonicalName": "Yuan Li",
+    "aliases": [
+      "Yu-an Li"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: rough masked voice that bursts into laughter; gravelly, sinister, ancient villain",
+    "geminiVoice": "Algenib",
+    "kokoroVoice": "am_santa",
+    "phononVoice": "Russell",
+    "pitch": 0.88,
+    "speed": 0.95,
+    "lineCount": 481,
+    "lastSeenChapter": 831
+  },
+  {
+    "key": "black_dragon",
+    "canonicalName": "Black Dragon",
+    "aliases": [
+      "Sea Dragon",
+      "Dragon King",
+      "the dragon"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Ancient colossal dragon; booming, guttural, awe-inspiring deep rumble",
+    "geminiVoice": "Charon",
+    "kokoroVoice": "am_fenrir",
+    "phononVoice": "Reuben",
+    "pitch": 0.78,
+    "speed": 0.88,
+    "lineCount": 473,
+    "lastSeenChapter": 851
+  },
+  {
+    "key": "ghost_spirit",
+    "canonicalName": "Ghost / Spirit",
+    "aliases": [
+      "resentful spirit",
+      "evil spirit",
+      "wraith",
+      "the ghost"
+    ],
+    "traits": {
+      "gender": "U",
+      "age": "adult"
+    },
+    "voiceDescription": "Eerie, haunting, hollow spectral voice whispering from beyond",
+    "geminiVoice": "Enceladus",
+    "kokoroVoice": "af_river",
+    "phononVoice": "Bryony",
+    "pitch": 0.92,
+    "speed": 0.91,
+    "lineCount": 402,
+    "lastSeenChapter": 869
   },
   {
     "key": "jin_byuk_ho",
@@ -344,61 +408,44 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Preston",
     "pitch": 0.94,
     "speed": 0.98,
-    "lineCount": 310,
+    "lineCount": 396,
     "lastSeenChapter": 809
   },
   {
-    "key": "ahn_geum",
-    "canonicalName": "Ahn Geum",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: cold, heavy, serious dismissive voice; sharp no-nonsense authority",
-    "geminiVoice": "Kore",
-    "kokoroVoice": "af_alloy",
-    "phononVoice": "Everly",
-    "pitch": 0.93,
-    "speed": 0.97,
-    "lineCount": 288,
-    "lastSeenChapter": 872
-  },
-  {
-    "key": "ham_jin",
-    "canonicalName": "Ham Jin",
+    "key": "jang_ik",
+    "canonicalName": "Jang Ik",
     "aliases": [],
     "traits": {
       "gender": "M",
-      "age": "elder"
+      "age": "adult"
     },
-    "voiceDescription": "Canon: deep, exhausted, kind older cultivator; weathered warm bass",
-    "geminiVoice": "Umbriel",
-    "kokoroVoice": "bm_george",
-    "phononVoice": "Hugh",
-    "pitch": 0.89,
-    "speed": 0.93,
-    "lineCount": 283,
-    "lastSeenChapter": 836
+    "voiceDescription": "Direct, resolute, earnest warrior tone with steady intensity",
+    "geminiVoice": "Iapetus",
+    "kokoroVoice": "am_echo",
+    "phononVoice": "Alfie",
+    "pitch": 0.92,
+    "speed": 1.02,
+    "lineCount": 391,
+    "lastSeenChapter": 828
   },
   {
-    "key": "cheongmun_jung_jin",
-    "canonicalName": "Cheongmun Jung-jin",
+    "key": "cheongmun_ryeong",
+    "canonicalName": "Cheongmun Ryeong",
     "aliases": [
-      "Jung-jin"
+      "Senior Cheongmun Ryeong"
     ],
     "traits": {
       "gender": "M",
       "age": "elder"
     },
-    "voiceDescription": "Canon: serious, solemn old elder; steady deep traditional voice",
-    "geminiVoice": "Alnilam",
-    "kokoroVoice": "am_santa",
-    "phononVoice": "Hugh",
-    "pitch": 0.88,
-    "speed": 0.92,
-    "lineCount": 281,
-    "lastSeenChapter": 574
+    "voiceDescription": "Grave, stern, wise clan elder and mentor; measured dignified baritone",
+    "geminiVoice": "Sadaltager",
+    "kokoroVoice": "bm_lewis",
+    "phononVoice": "Edwin",
+    "pitch": 0.91,
+    "speed": 0.93,
+    "lineCount": 388,
+    "lastSeenChapter": 701
   },
   {
     "key": "hyeon_mu",
@@ -416,7 +463,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Bryony",
     "pitch": 0.96,
     "speed": 0.93,
-    "lineCount": 274,
+    "lineCount": 359,
     "lastSeenChapter": 826
   },
   {
@@ -435,451 +482,25 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Pippa",
     "pitch": 1.05,
     "speed": 1.06,
-    "lineCount": 255,
+    "lineCount": 357,
     "lastSeenChapter": 774
   },
   {
-    "key": "gyu_ryeon",
-    "canonicalName": "Gyu-ryeon",
+    "key": "ham_jin",
+    "canonicalName": "Ham Jin",
     "aliases": [],
     "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Clear, composed, gentle yet stern when angered",
-    "geminiVoice": "Gacrux",
-    "kokoroVoice": "af_aoede",
-    "phononVoice": "Elodie-Rose",
-    "pitch": 0.96,
-    "speed": 0.97,
-    "lineCount": 245,
-    "lastSeenChapter": 330
-  },
-  {
-    "key": "yang_su_jin",
-    "canonicalName": "Yang Su-jin",
-    "aliases": [
-      "Su-jin"
-    ],
-    "traits": {
       "gender": "M",
-      "age": "adult"
+      "age": "elder"
     },
-    "voiceDescription": "Canon: echoing enigmatic voice; calm, analytical, composed scholar-cultivator",
-    "geminiVoice": "Rasalgethi",
+    "voiceDescription": "Canon: deep, exhausted, kind older cultivator; weathered warm bass",
+    "geminiVoice": "Umbriel",
     "kokoroVoice": "bm_george",
-    "phononVoice": "Preston",
-    "pitch": 0.94,
-    "speed": 0.96,
-    "lineCount": 223,
-    "lastSeenChapter": 830
-  },
-  {
-    "key": "yuan_li",
-    "canonicalName": "Yuan Li",
-    "aliases": [
-      "Yu-an Li"
-    ],
-    "traits": {
-      "gender": "M",
-      "age": "elder"
-    },
-    "voiceDescription": "Canon: rough masked voice that bursts into laughter; gravelly, sinister, ancient villain",
-    "geminiVoice": "Algenib",
-    "kokoroVoice": "am_santa",
-    "phononVoice": "Russell",
-    "pitch": 0.88,
-    "speed": 0.95,
-    "lineCount": 219,
-    "lastSeenChapter": 831
-  },
-  {
-    "key": "jang_ik",
-    "canonicalName": "Jang Ik",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Direct, resolute, earnest warrior tone with steady intensity",
-    "geminiVoice": "Iapetus",
-    "kokoroVoice": "am_echo",
-    "phononVoice": "Alfie",
-    "pitch": 0.92,
-    "speed": 1.02,
-    "lineCount": 213,
-    "lastSeenChapter": 828
-  },
-  {
-    "key": "gwak_am",
-    "canonicalName": "Gwak Am",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Clear, piercing, calm, incisive voice of a sharp observer",
-    "geminiVoice": "Rasalgethi",
-    "kokoroVoice": "bm_daniel",
-    "phononVoice": "Miles",
-    "pitch": 0.97,
-    "speed": 1.01,
-    "lineCount": 213,
-    "lastSeenChapter": 823
-  },
-  {
-    "key": "ban_ta",
-    "canonicalName": "Ban Ta",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: crazed eyes, booming voice transmission; manic, dramatic, booming villain",
-    "geminiVoice": "Sadachbia",
-    "kokoroVoice": "am_fenrir",
-    "phononVoice": "Reuben",
-    "pitch": 1.05,
-    "speed": 1.07,
-    "lineCount": 211,
-    "lastSeenChapter": 872
-  },
-  {
-    "key": "kim_hae_sol",
-    "canonicalName": "Kim Hae-sol",
-    "aliases": [
-      "Hae-sol"
-    ],
-    "traits": {
-      "gender": "M",
-      "age": "young"
-    },
-    "voiceDescription": "Canon: clear, soft, kind young man voice",
-    "geminiVoice": "Achird",
-    "kokoroVoice": "am_liam",
-    "phononVoice": "Micah",
-    "pitch": 1.03,
-    "speed": 1,
-    "lineCount": 209,
-    "lastSeenChapter": 885
-  },
-  {
-    "key": "underworld",
-    "canonicalName": "Underworld",
-    "aliases": [
-      "Underworld Deity"
-    ],
-    "traits": {
-      "gender": "F",
-      "age": "elder"
-    },
-    "voiceDescription": "Canon: cold voice pulling him back; ancient, icy, resonant female sovereign",
-    "geminiVoice": "Erinome",
-    "kokoroVoice": "af_river",
-    "phononVoice": "Imogen",
-    "pitch": 0.9,
-    "speed": 0.92,
-    "lineCount": 200,
-    "lastSeenChapter": 839
-  },
-  {
-    "key": "ji_hwa",
-    "canonicalName": "Ji Hwa",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "young"
-    },
-    "voiceDescription": "Charming, youthful, soft-yet-playful female voice",
-    "geminiVoice": "Leda",
-    "kokoroVoice": "bf_lily",
-    "phononVoice": "Pippa",
-    "pitch": 1.05,
-    "speed": 1.03,
-    "lineCount": 194,
-    "lastSeenChapter": 886
-  },
-  {
-    "key": "gyu_baek",
-    "canonicalName": "Gyu-baek",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Cold, expressionless, calm restrained female tone",
-    "geminiVoice": "Erinome",
-    "kokoroVoice": "af_kore",
-    "phononVoice": "Imogen",
-    "pitch": 1,
-    "speed": 0.95,
-    "lineCount": 192,
-    "lastSeenChapter": 230
-  },
-  {
-    "key": "hon_won",
-    "canonicalName": "Hon Won",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Stern, cold, proud authoritative male voice",
-    "geminiVoice": "Orus",
-    "kokoroVoice": "am_onyx",
-    "phononVoice": "Spencer",
-    "pitch": 0.91,
-    "speed": 0.98,
-    "lineCount": 186,
-    "lastSeenChapter": 841
-  },
-  {
-    "key": "glass_peacock",
-    "canonicalName": "Glass Peacock",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: shifts into a human woman speaking in a gentle voice; smooth, dignified, warm",
-    "geminiVoice": "Callirrhoe",
-    "kokoroVoice": "bf_isabella",
-    "phononVoice": "Hadley",
-    "pitch": 0.99,
-    "speed": 0.97,
-    "lineCount": 183,
-    "lastSeenChapter": 871
-  },
-  {
-    "key": "makli_hweol",
-    "canonicalName": "Makli Hweol",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Deep, ancient, mocking, serious male voice",
-    "geminiVoice": "Algieba",
-    "kokoroVoice": "am_onyx",
-    "phononVoice": "Spencer",
+    "phononVoice": "Hugh",
     "pitch": 0.89,
-    "speed": 0.95,
-    "lineCount": 180,
-    "lastSeenChapter": 871
-  },
-  {
-    "key": "jin_ma_yeol",
-    "canonicalName": "Jin Ma-yeol",
-    "aliases": [
-      "Ma-yeol"
-    ],
-    "traits": {
-      "gender": "M",
-      "age": "elder"
-    },
-    "voiceDescription": "Canon: dragon roar domain; powerful, commanding deep elder",
-    "geminiVoice": "Algenib",
-    "kokoroVoice": "am_fenrir",
-    "phononVoice": "Russell",
-    "pitch": 0.86,
-    "speed": 0.96,
-    "lineCount": 167,
-    "lastSeenChapter": 659
-  },
-  {
-    "key": "yeo_hwi",
-    "canonicalName": "Yeo Hwi",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: refined, deep, restrained voice with subtle tension",
-    "geminiVoice": "Despina",
-    "kokoroVoice": "bf_isabella",
-    "phononVoice": "Freya",
-    "pitch": 0.96,
-    "speed": 0.95,
-    "lineCount": 166,
+    "speed": 0.93,
+    "lineCount": 350,
     "lastSeenChapter": 836
-  },
-  {
-    "key": "seo_gyeong",
-    "canonicalName": "Seo Gyeong",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "young"
-    },
-    "voiceDescription": "Canon: youthful, cold, trembling young speaker",
-    "geminiVoice": "Leda",
-    "kokoroVoice": "af_jessica",
-    "phononVoice": "Juniper",
-    "pitch": 1.03,
-    "speed": 0.99,
-    "lineCount": 163,
-    "lastSeenChapter": 794
-  },
-  {
-    "key": "ho_woon",
-    "canonicalName": "Ho Woon",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: ice-cold intent in voice; crisp, calm, chilling male tone",
-    "geminiVoice": "Schedar",
-    "kokoroVoice": "bm_daniel",
-    "phononVoice": "Miles",
-    "pitch": 0.93,
-    "speed": 0.96,
-    "lineCount": 158,
-    "lastSeenChapter": 652
-  },
-  {
-    "key": "yu_hwa",
-    "canonicalName": "Yu Hwa",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "young"
-    },
-    "voiceDescription": "Canon: asks in a bright voice; cheerful, energetic, youthful maiden",
-    "geminiVoice": "Laomedeia",
-    "kokoroVoice": "af_sky",
-    "phononVoice": "Zoey",
-    "pitch": 1.06,
-    "speed": 1.05,
-    "lineCount": 155,
-    "lastSeenChapter": 830
-  },
-  {
-    "key": "azure_tiger_saint",
-    "canonicalName": "Azure Tiger Saint",
-    "aliases": [
-      "Azure Tiger"
-    ],
-    "traits": {
-      "gender": "M",
-      "age": "elder"
-    },
-    "voiceDescription": "Majestic, thunderous, ancient saintly beast lord; deep resonant rumble",
-    "geminiVoice": "Algenib",
-    "kokoroVoice": "am_fenrir",
-    "phononVoice": "Russell",
-    "pitch": 0.84,
-    "speed": 0.92,
-    "lineCount": 150,
-    "lastSeenChapter": 745
-  },
-  {
-    "key": "sword_spear_heavenly_lord",
-    "canonicalName": "Sword Spear Heavenly Lord",
-    "aliases": [
-      "Sword Spear Heavenly"
-    ],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: cold, mad, fierce cutting tone; bold commanding warrior-empress voice",
-    "geminiVoice": "Kore",
-    "kokoroVoice": "af_kore",
-    "phononVoice": "Everly",
-    "pitch": 0.95,
-    "speed": 1.03,
-    "lineCount": 118,
-    "lastSeenChapter": 780
-  },
-  {
-    "key": "ha_eun",
-    "canonicalName": "Ha-eun",
-    "aliases": [
-      "Wol Ha-eun"
-    ],
-    "traits": {
-      "gender": "F",
-      "age": "young"
-    },
-    "voiceDescription": "Canon: muttered in a voice barely above a whisper; shy, gentle, soft young woman",
-    "geminiVoice": "Achernar",
-    "kokoroVoice": "af_sky",
-    "phononVoice": "Elodie-Rose",
-    "pitch": 1.04,
-    "speed": 0.96,
-    "lineCount": 115,
-    "lastSeenChapter": 872
-  },
-  {
-    "key": "bong_myeong",
-    "canonicalName": "Bong Myeong",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Cold, calm, understated female voice",
-    "geminiVoice": "Callirrhoe",
-    "kokoroVoice": "af_aoede",
-    "phononVoice": "Delia",
-    "pitch": 0.96,
-    "speed": 0.97,
-    "lineCount": 115,
-    "lastSeenChapter": 800
-  },
-  {
-    "key": "jin_so_hae",
-    "canonicalName": "Jin So-hae",
-    "aliases": [
-      "So-hae"
-    ],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Quiet, sharp, whispering strategist male voice",
-    "geminiVoice": "Rasalgethi",
-    "kokoroVoice": "am_echo",
-    "phononVoice": "Teddy",
-    "pitch": 0.95,
-    "speed": 0.97,
-    "lineCount": 115,
-    "lastSeenChapter": 707
-  },
-  {
-    "key": "yuk_rin",
-    "canonicalName": "Yuk Rin",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "elder"
-    },
-    "voiceDescription": "Ancient, cold, unsettling veteran male voice",
-    "geminiVoice": "Sadaltager",
-    "kokoroVoice": "bm_george",
-    "phononVoice": "Edwin",
-    "pitch": 0.87,
-    "speed": 0.94,
-    "lineCount": 112,
-    "lastSeenChapter": 527
-  },
-  {
-    "key": "yu_oh",
-    "canonicalName": "Yu Oh",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "child"
-    },
-    "voiceDescription": "Clear, eerie, childlike delicate female voice",
-    "geminiVoice": "Leda",
-    "kokoroVoice": "af_sky",
-    "phononVoice": "Zoey",
-    "pitch": 1.11,
-    "speed": 0.99,
-    "lineCount": 102,
-    "lastSeenChapter": 581
   },
   {
     "key": "baek_woon",
@@ -897,8 +518,82 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Juniper",
     "pitch": 1.01,
     "speed": 0.99,
-    "lineCount": 97,
+    "lineCount": 316,
     "lastSeenChapter": 682
+  },
+  {
+    "key": "ahn_geum",
+    "canonicalName": "Ahn Geum",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: cold, heavy, serious dismissive voice; sharp no-nonsense authority",
+    "geminiVoice": "Kore",
+    "kokoroVoice": "af_alloy",
+    "phononVoice": "Everly",
+    "pitch": 0.93,
+    "speed": 0.97,
+    "lineCount": 305,
+    "lastSeenChapter": 872
+  },
+  {
+    "key": "underworld",
+    "canonicalName": "Underworld",
+    "aliases": [
+      "Underworld Deity"
+    ],
+    "traits": {
+      "gender": "F",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: cold voice pulling him back; ancient, icy, resonant female sovereign",
+    "geminiVoice": "Erinome",
+    "kokoroVoice": "af_river",
+    "phononVoice": "Imogen",
+    "pitch": 0.9,
+    "speed": 0.92,
+    "lineCount": 304,
+    "lastSeenChapter": 839
+  },
+  {
+    "key": "yang_su_jin",
+    "canonicalName": "Yang Su-jin",
+    "aliases": [
+      "Su-jin"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: echoing enigmatic voice; calm, analytical, composed scholar-cultivator",
+    "geminiVoice": "Rasalgethi",
+    "kokoroVoice": "bm_george",
+    "phononVoice": "Preston",
+    "pitch": 0.94,
+    "speed": 0.96,
+    "lineCount": 302,
+    "lastSeenChapter": 830
+  },
+  {
+    "key": "cheongmun_jung_jin",
+    "canonicalName": "Cheongmun Jung-jin",
+    "aliases": [
+      "Jung-jin"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: serious, solemn old elder; steady deep traditional voice",
+    "geminiVoice": "Alnilam",
+    "kokoroVoice": "am_santa",
+    "phononVoice": "Hugh",
+    "pitch": 0.88,
+    "speed": 0.92,
+    "lineCount": 298,
+    "lastSeenChapter": 574
   },
   {
     "key": "song_jin",
@@ -914,216 +609,368 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Trevor",
     "pitch": 0.96,
     "speed": 1.04,
-    "lineCount": 82,
+    "lineCount": 280,
     "lastSeenChapter": 738
   },
   {
-    "key": "kim_runi",
-    "canonicalName": "Kim Runi",
+    "key": "hon_won",
+    "canonicalName": "Hon Won",
     "aliases": [],
     "traits": {
       "gender": "M",
       "age": "adult"
     },
-    "voiceDescription": "Canon: calm voice with a subtle sinister edge",
-    "geminiVoice": "Algieba",
+    "voiceDescription": "Stern, cold, proud authoritative male voice",
+    "geminiVoice": "Orus",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Spencer",
-    "pitch": 0.94,
-    "speed": 0.97,
-    "lineCount": 77,
-    "lastSeenChapter": 885
-  },
-  {
-    "key": "vast_cold",
-    "canonicalName": "Vast Cold Heavenly Lord",
-    "aliases": [
-      "Vast Cold"
-    ],
-    "traits": {
-      "gender": "F",
-      "age": "elder"
-    },
-    "voiceDescription": "Ancient, glacial, awe-inspiring celestial empress; deep icy calm",
-    "geminiVoice": "Gacrux",
-    "kokoroVoice": "bf_alice",
-    "phononVoice": "Maeve",
-    "pitch": 0.89,
-    "speed": 0.91,
-    "lineCount": 74,
-    "lastSeenChapter": 825
-  },
-  {
-    "key": "tae_yeol_jeon",
-    "canonicalName": "Tae Yeol-jeon",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: clear, confident authoritative voice",
-    "geminiVoice": "Aoede",
-    "kokoroVoice": "bf_emma",
-    "phononVoice": "Harper",
-    "pitch": 0.98,
-    "speed": 1,
-    "lineCount": 69,
-    "lastSeenChapter": 867
-  },
-  {
-    "key": "bong_hwa",
-    "canonicalName": "Bong Hwa",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: clear voice ringing out like golden flames; radiant confident female",
-    "geminiVoice": "Autonoe",
-    "kokoroVoice": "af_bella",
-    "phononVoice": "Harper",
-    "pitch": 1,
-    "speed": 1.02,
-    "lineCount": 62,
-    "lastSeenChapter": 838
-  },
-  {
-    "key": "makli_cheon_sa",
-    "canonicalName": "Makli Cheon-sa",
-    "aliases": [],
-    "traits": {
-      "gender": "F",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: cold, deep, clear female voice with calm command",
-    "geminiVoice": "Gacrux",
-    "kokoroVoice": "bf_emma",
-    "phononVoice": "Maeve",
-    "pitch": 0.94,
+    "pitch": 0.91,
     "speed": 0.98,
-    "lineCount": 60,
-    "lastSeenChapter": 861
+    "lineCount": 275,
+    "lastSeenChapter": 841
   },
   {
-    "key": "heuk_sa",
-    "canonicalName": "Heuk Sa",
+    "key": "gyu_ryeon",
+    "canonicalName": "Gyu-ryeon",
     "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Clear, composed, gentle yet stern when angered",
+    "geminiVoice": "Gacrux",
+    "kokoroVoice": "af_aoede",
+    "phononVoice": "Elodie-Rose",
+    "pitch": 0.96,
+    "speed": 0.97,
+    "lineCount": 254,
+    "lastSeenChapter": 330
+  },
+  {
+    "key": "ban_ta",
+    "canonicalName": "Ban Ta",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: crazed eyes, booming voice transmission; manic, dramatic, booming villain",
+    "geminiVoice": "Sadachbia",
+    "kokoroVoice": "am_fenrir",
+    "phononVoice": "Reuben",
+    "pitch": 1.05,
+    "speed": 1.07,
+    "lineCount": 242,
+    "lastSeenChapter": 872
+  },
+  {
+    "key": "glass_peacock",
+    "canonicalName": "Glass Peacock",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: shifts into a human woman speaking in a gentle voice; smooth, dignified, warm",
+    "geminiVoice": "Callirrhoe",
+    "kokoroVoice": "bf_isabella",
+    "phononVoice": "Hadley",
+    "pitch": 0.99,
+    "speed": 0.97,
+    "lineCount": 236,
+    "lastSeenChapter": 871
+  },
+  {
+    "key": "gwak_am",
+    "canonicalName": "Gwak Am",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Clear, piercing, calm, incisive voice of a sharp observer",
+    "geminiVoice": "Rasalgethi",
+    "kokoroVoice": "bm_daniel",
+    "phononVoice": "Miles",
+    "pitch": 0.97,
+    "speed": 1.01,
+    "lineCount": 225,
+    "lastSeenChapter": 823
+  },
+  {
+    "key": "seo_gyeong",
+    "canonicalName": "Seo Gyeong",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "young"
+    },
+    "voiceDescription": "Canon: youthful, cold, trembling young speaker",
+    "geminiVoice": "Leda",
+    "kokoroVoice": "af_jessica",
+    "phononVoice": "Juniper",
+    "pitch": 1.03,
+    "speed": 0.99,
+    "lineCount": 221,
+    "lastSeenChapter": 802
+  },
+  {
+    "key": "kim_hae_sol",
+    "canonicalName": "Kim Hae-sol",
+    "aliases": [
+      "Hae-sol"
+    ],
     "traits": {
       "gender": "M",
       "age": "young"
     },
-    "voiceDescription": "Canon: his voice is so soft and kind; gentle, noble, calm young man",
-    "geminiVoice": "Enceladus",
+    "voiceDescription": "Canon: clear, soft, kind young man voice",
+    "geminiVoice": "Achird",
     "kokoroVoice": "am_liam",
-    "phononVoice": "Teddy",
-    "pitch": 0.99,
-    "speed": 0.95,
-    "lineCount": 58,
-    "lastSeenChapter": 824
+    "phononVoice": "Micah",
+    "pitch": 1.03,
+    "speed": 1,
+    "lineCount": 219,
+    "lastSeenChapter": 885
   },
   {
-    "key": "man_ho",
-    "canonicalName": "Man-ho",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Canon: shouted in a booming voice; fierce gruff martial senior",
-    "geminiVoice": "Fenrir",
-    "kokoroVoice": "am_fenrir",
-    "phononVoice": "Reuben",
-    "pitch": 0.9,
-    "speed": 1.03,
-    "lineCount": 56,
-    "lastSeenChapter": 831
-  },
-  {
-    "key": "blood_yin",
-    "canonicalName": "Blood Yin",
+    "key": "nether_crossing_ship",
+    "canonicalName": "Nether Crossing Ship",
     "aliases": [
-      "Blood Yin Realm Lord"
+      "ghost ship",
+      "the ship"
     ],
     "traits": {
       "gender": "M",
       "age": "elder"
     },
-    "voiceDescription": "Canon: grand and majestic voice spreading across the universe; booming deep sovereign",
-    "geminiVoice": "Charon",
-    "kokoroVoice": "am_adam",
+    "voiceDescription": "Haunted ancient vessel; hollow, echoing, metallic resonant voice",
+    "geminiVoice": "Rasalgethi",
+    "kokoroVoice": "bm_george",
+    "phononVoice": "Edwin",
+    "pitch": 0.84,
+    "speed": 0.9,
+    "lineCount": 210,
+    "lastSeenChapter": 872
+  },
+  {
+    "key": "ji_hwa",
+    "canonicalName": "Ji Hwa",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "young"
+    },
+    "voiceDescription": "Charming, youthful, soft-yet-playful female voice",
+    "geminiVoice": "Leda",
+    "kokoroVoice": "bf_lily",
+    "phononVoice": "Pippa",
+    "pitch": 1.05,
+    "speed": 1.03,
+    "lineCount": 209,
+    "lastSeenChapter": 886
+  },
+  {
+    "key": "gyu_baek",
+    "canonicalName": "Gyu-baek",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Cold, expressionless, calm restrained female tone",
+    "geminiVoice": "Erinome",
+    "kokoroVoice": "af_kore",
+    "phononVoice": "Imogen",
+    "pitch": 1,
+    "speed": 0.95,
+    "lineCount": 206,
+    "lastSeenChapter": 230
+  },
+  {
+    "key": "devil_fiend",
+    "canonicalName": "Devil / Fiend",
+    "aliases": [
+      "the devil",
+      "the demon"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Dark sinister fiend; deep, raspy, mocking demonic tone",
+    "geminiVoice": "Algieba",
+    "kokoroVoice": "am_onyx",
     "phononVoice": "Reuben",
     "pitch": 0.85,
+    "speed": 0.94,
+    "lineCount": 199,
+    "lastSeenChapter": 850
+  },
+  {
+    "key": "azure_tiger_saint",
+    "canonicalName": "Azure Tiger Saint",
+    "aliases": [
+      "Azure Tiger"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Majestic, thunderous, ancient saintly beast lord; deep resonant rumble",
+    "geminiVoice": "Algenib",
+    "kokoroVoice": "am_fenrir",
+    "phononVoice": "Russell",
+    "pitch": 0.84,
     "speed": 0.92,
-    "lineCount": 55,
-    "lastSeenChapter": 682
+    "lineCount": 194,
+    "lastSeenChapter": 789
   },
   {
-    "key": "future_king",
-    "canonicalName": "Future King",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "elder"
-    },
-    "voiceDescription": "Canon: jade voice engraving through reality; serene, resonant, transcendent male",
-    "geminiVoice": "Algieba",
-    "kokoroVoice": "bm_lewis",
-    "phononVoice": "Edwin",
-    "pitch": 0.92,
-    "speed": 0.91,
-    "lineCount": 53,
-    "lastSeenChapter": 835
-  },
-  {
-    "key": "zhengli",
-    "canonicalName": "Zhengli",
+    "key": "yu_hwa",
+    "canonicalName": "Yu Hwa",
     "aliases": [],
     "traits": {
       "gender": "F",
-      "age": "adult"
+      "age": "young"
     },
-    "voiceDescription": "Canon: bewitching, sinister, seductive whisper; silky alluring dark female voice",
-    "geminiVoice": "Despina",
-    "kokoroVoice": "af_nicole",
-    "phononVoice": "Hadley",
-    "pitch": 0.93,
-    "speed": 0.94,
-    "lineCount": 52,
-    "lastSeenChapter": 714
+    "voiceDescription": "Canon: asks in a bright voice; cheerful, energetic, youthful maiden",
+    "geminiVoice": "Laomedeia",
+    "kokoroVoice": "af_sky",
+    "phononVoice": "Zoey",
+    "pitch": 1.06,
+    "speed": 1.05,
+    "lineCount": 187,
+    "lastSeenChapter": 830
   },
   {
-    "key": "jin_jin_chan",
-    "canonicalName": "Jin Jin-chan",
+    "key": "demon_beast",
+    "canonicalName": "Demon Beast",
+    "aliases": [
+      "immortal beast",
+      "demonic beast",
+      "spirit beast",
+      "the beast",
+      "the monster"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Fierce monstrous beast; rough, gravelly, snarling primal voice",
+    "geminiVoice": "Fenrir",
+    "kokoroVoice": "am_fenrir",
+    "phononVoice": "Trevor",
+    "pitch": 0.82,
+    "speed": 0.92,
+    "lineCount": 183,
+    "lastSeenChapter": 885
+  },
+  {
+    "key": "yuk_rin",
+    "canonicalName": "Yuk Rin",
     "aliases": [],
     "traits": {
       "gender": "M",
       "age": "elder"
     },
-    "voiceDescription": "Canon: trembling murmur; aged anxious scholar-elder",
+    "voiceDescription": "Ancient, cold, unsettling veteran male voice",
     "geminiVoice": "Sadaltager",
-    "kokoroVoice": "bm_lewis",
+    "kokoroVoice": "bm_george",
     "phononVoice": "Edwin",
-    "pitch": 0.98,
+    "pitch": 0.87,
     "speed": 0.94,
-    "lineCount": 52,
-    "lastSeenChapter": 264
+    "lineCount": 178,
+    "lastSeenChapter": 527
   },
   {
-    "key": "baek_geom",
-    "canonicalName": "Baek Geom",
+    "key": "makli_hweol",
+    "canonicalName": "Makli Hweol",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Deep, ancient, mocking, serious male voice",
+    "geminiVoice": "Algieba",
+    "kokoroVoice": "am_onyx",
+    "phononVoice": "Spencer",
+    "pitch": 0.89,
+    "speed": 0.95,
+    "lineCount": 178,
+    "lastSeenChapter": 871
+  },
+  {
+    "key": "yeo_hwi",
+    "canonicalName": "Yeo Hwi",
     "aliases": [],
     "traits": {
       "gender": "F",
       "age": "adult"
     },
-    "voiceDescription": "Fierce, harsh yet kind sharp swordswoman",
-    "geminiVoice": "Pulcherrima",
+    "voiceDescription": "Canon: refined, deep, restrained voice with subtle tension",
+    "geminiVoice": "Despina",
+    "kokoroVoice": "bf_isabella",
+    "phononVoice": "Freya",
+    "pitch": 0.96,
+    "speed": 0.95,
+    "lineCount": 167,
+    "lastSeenChapter": 836
+  },
+  {
+    "key": "ho_woon",
+    "canonicalName": "Ho Woon",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: ice-cold intent in voice; crisp, calm, chilling male tone",
+    "geminiVoice": "Schedar",
+    "kokoroVoice": "bm_daniel",
+    "phononVoice": "Miles",
+    "pitch": 0.93,
+    "speed": 0.96,
+    "lineCount": 166,
+    "lastSeenChapter": 652
+  },
+  {
+    "key": "jin_ma_yeol",
+    "canonicalName": "Jin Ma-yeol",
+    "aliases": [
+      "Ma-yeol"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: dragon roar domain; powerful, commanding deep elder",
+    "geminiVoice": "Algenib",
+    "kokoroVoice": "am_fenrir",
+    "phononVoice": "Russell",
+    "pitch": 0.86,
+    "speed": 0.96,
+    "lineCount": 162,
+    "lastSeenChapter": 413
+  },
+  {
+    "key": "sword_spear_heavenly_lord",
+    "canonicalName": "Sword Spear Heavenly Lord",
+    "aliases": [
+      "Sword Spear Heavenly"
+    ],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: cold, mad, fierce cutting tone; bold commanding warrior-empress voice",
+    "geminiVoice": "Kore",
     "kokoroVoice": "af_kore",
     "phononVoice": "Everly",
-    "pitch": 0.97,
-    "speed": 1.04,
-    "lineCount": 50,
-    "lastSeenChapter": 793
+    "pitch": 0.95,
+    "speed": 1.03,
+    "lineCount": 159,
+    "lastSeenChapter": 788
   },
   {
     "key": "silver_basket",
@@ -1141,8 +988,369 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Miles",
     "pitch": 0.92,
     "speed": 0.97,
-    "lineCount": 49,
-    "lastSeenChapter": 826
+    "lineCount": 155,
+    "lastSeenChapter": 827
+  },
+  {
+    "key": "zhengli",
+    "canonicalName": "Zhengli",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: bewitching, sinister, seductive whisper; silky alluring dark female voice",
+    "geminiVoice": "Despina",
+    "kokoroVoice": "af_nicole",
+    "phononVoice": "Hadley",
+    "pitch": 0.93,
+    "speed": 0.94,
+    "lineCount": 140,
+    "lastSeenChapter": 714
+  },
+  {
+    "key": "yu_oh",
+    "canonicalName": "Yu Oh",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "child"
+    },
+    "voiceDescription": "Clear, eerie, childlike delicate female voice",
+    "geminiVoice": "Leda",
+    "kokoroVoice": "af_sky",
+    "phononVoice": "Zoey",
+    "pitch": 1.11,
+    "speed": 0.99,
+    "lineCount": 133,
+    "lastSeenChapter": 581
+  },
+  {
+    "key": "bong_myeong",
+    "canonicalName": "Bong Myeong",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Cold, calm, understated female voice",
+    "geminiVoice": "Callirrhoe",
+    "kokoroVoice": "af_aoede",
+    "phononVoice": "Delia",
+    "pitch": 0.96,
+    "speed": 0.97,
+    "lineCount": 123,
+    "lastSeenChapter": 800
+  },
+  {
+    "key": "ha_eun",
+    "canonicalName": "Ha-eun",
+    "aliases": [
+      "Wol Ha-eun"
+    ],
+    "traits": {
+      "gender": "F",
+      "age": "young"
+    },
+    "voiceDescription": "Canon: muttered in a voice barely above a whisper; shy, gentle, soft young woman",
+    "geminiVoice": "Achernar",
+    "kokoroVoice": "af_sky",
+    "phononVoice": "Elodie-Rose",
+    "pitch": 1.04,
+    "speed": 0.96,
+    "lineCount": 122,
+    "lastSeenChapter": 872
+  },
+  {
+    "key": "jin_so_hae",
+    "canonicalName": "Jin So-hae",
+    "aliases": [
+      "So-hae"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Quiet, sharp, whispering strategist male voice",
+    "geminiVoice": "Rasalgethi",
+    "kokoroVoice": "am_echo",
+    "phononVoice": "Teddy",
+    "pitch": 0.95,
+    "speed": 0.97,
+    "lineCount": 122,
+    "lastSeenChapter": 707
+  },
+  {
+    "key": "blood_yin",
+    "canonicalName": "Blood Yin",
+    "aliases": [
+      "Blood Yin Realm Lord"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: grand and majestic voice spreading across the universe; booming deep sovereign",
+    "geminiVoice": "Charon",
+    "kokoroVoice": "am_adam",
+    "phononVoice": "Reuben",
+    "pitch": 0.85,
+    "speed": 0.92,
+    "lineCount": 120,
+    "lastSeenChapter": 682
+  },
+  {
+    "key": "vast_cold",
+    "canonicalName": "Vast Cold Heavenly Lord",
+    "aliases": [
+      "Vast Cold"
+    ],
+    "traits": {
+      "gender": "F",
+      "age": "elder"
+    },
+    "voiceDescription": "Ancient, glacial, awe-inspiring celestial empress; deep icy calm",
+    "geminiVoice": "Gacrux",
+    "kokoroVoice": "bf_alice",
+    "phononVoice": "Maeve",
+    "pitch": 0.89,
+    "speed": 0.91,
+    "lineCount": 88,
+    "lastSeenChapter": 828
+  },
+  {
+    "key": "great_mountain",
+    "canonicalName": "Great Mountain",
+    "aliases": [
+      "Great Mountain Supreme Deity",
+      "mountain lord"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Primordial mountain sovereign; vast, tectonic, slow grinding bass",
+    "geminiVoice": "Umbriel",
+    "kokoroVoice": "am_onyx",
+    "phononVoice": "Russell",
+    "pitch": 0.79,
+    "speed": 0.89,
+    "lineCount": 84,
+    "lastSeenChapter": 802
+  },
+  {
+    "key": "makli_cheon_sa",
+    "canonicalName": "Makli Cheon-sa",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: cold, deep, clear female voice with calm command",
+    "geminiVoice": "Gacrux",
+    "kokoroVoice": "bf_emma",
+    "phononVoice": "Maeve",
+    "pitch": 0.94,
+    "speed": 0.98,
+    "lineCount": 79,
+    "lastSeenChapter": 861
+  },
+  {
+    "key": "tae_yeol_jeon",
+    "canonicalName": "Tae Yeol-jeon",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: clear, confident authoritative voice",
+    "geminiVoice": "Aoede",
+    "kokoroVoice": "bf_emma",
+    "phononVoice": "Harper",
+    "pitch": 0.98,
+    "speed": 1,
+    "lineCount": 78,
+    "lastSeenChapter": 867
+  },
+  {
+    "key": "future_king",
+    "canonicalName": "Future King",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: jade voice engraving through reality; serene, resonant, transcendent male",
+    "geminiVoice": "Algieba",
+    "kokoroVoice": "bm_lewis",
+    "phononVoice": "Edwin",
+    "pitch": 0.92,
+    "speed": 0.91,
+    "lineCount": 76,
+    "lastSeenChapter": 835
+  },
+  {
+    "key": "kim_runi",
+    "canonicalName": "Kim Runi",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: calm voice with a subtle sinister edge",
+    "geminiVoice": "Algieba",
+    "kokoroVoice": "am_onyx",
+    "phononVoice": "Spencer",
+    "pitch": 0.94,
+    "speed": 0.97,
+    "lineCount": 74,
+    "lastSeenChapter": 885
+  },
+  {
+    "key": "jin_jin_chan",
+    "canonicalName": "Jin Jin-chan",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Canon: trembling murmur; aged anxious scholar-elder",
+    "geminiVoice": "Sadaltager",
+    "kokoroVoice": "bm_lewis",
+    "phononVoice": "Edwin",
+    "pitch": 0.98,
+    "speed": 0.94,
+    "lineCount": 72,
+    "lastSeenChapter": 264
+  },
+  {
+    "key": "bong_hwa",
+    "canonicalName": "Bong Hwa",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: clear voice ringing out like golden flames; radiant confident female",
+    "geminiVoice": "Autonoe",
+    "kokoroVoice": "af_bella",
+    "phononVoice": "Harper",
+    "pitch": 1,
+    "speed": 1.02,
+    "lineCount": 70,
+    "lastSeenChapter": 838
+  },
+  {
+    "key": "do_gon",
+    "canonicalName": "Do Gon",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Quiet, cold, tense lower male voice",
+    "geminiVoice": "Zubenelgenubi",
+    "kokoroVoice": "am_adam",
+    "phononVoice": "Easton",
+    "pitch": 0.92,
+    "speed": 0.95,
+    "lineCount": 65,
+    "lastSeenChapter": 713
+  },
+  {
+    "key": "three_tailed_fox",
+    "canonicalName": "Three-Tailed Fox",
+    "aliases": [
+      "monstrous fox",
+      "giant fox",
+      "owner of the forest",
+      "the fox"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Towering monstrous spirit fox; rough, deep, gravelly, menacing beast rumble",
+    "geminiVoice": "Algenib",
+    "kokoroVoice": "am_santa",
+    "phononVoice": "Russell",
+    "pitch": 0.8,
+    "speed": 0.9,
+    "lineCount": 65,
+    "lastSeenChapter": 395
+  },
+  {
+    "key": "heuk_sa",
+    "canonicalName": "Heuk Sa",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "young"
+    },
+    "voiceDescription": "Canon: his voice is so soft and kind; gentle, noble, calm young man",
+    "geminiVoice": "Enceladus",
+    "kokoroVoice": "am_liam",
+    "phononVoice": "Teddy",
+    "pitch": 0.99,
+    "speed": 0.95,
+    "lineCount": 60,
+    "lastSeenChapter": 824
+  },
+  {
+    "key": "man_ho",
+    "canonicalName": "Man-ho",
+    "aliases": [],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Canon: shouted in a booming voice; fierce gruff martial senior",
+    "geminiVoice": "Fenrir",
+    "kokoroVoice": "am_fenrir",
+    "phononVoice": "Reuben",
+    "pitch": 0.9,
+    "speed": 1.03,
+    "lineCount": 57,
+    "lastSeenChapter": 831
+  },
+  {
+    "key": "baek_geom",
+    "canonicalName": "Baek Geom",
+    "aliases": [],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Fierce, harsh yet kind sharp swordswoman",
+    "geminiVoice": "Pulcherrima",
+    "kokoroVoice": "af_kore",
+    "phononVoice": "Everly",
+    "pitch": 0.97,
+    "speed": 1.04,
+    "lineCount": 57,
+    "lastSeenChapter": 793
+  },
+  {
+    "key": "red_scaled_snake",
+    "canonicalName": "Red-Scaled Snake",
+    "aliases": [
+      "two-headed red-scaled snake",
+      "two-headed snake",
+      "giant snake",
+      "the snake"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Giant two-headed red-scaled serpent; cold, raspy, sibilant, sly low tone",
+    "geminiVoice": "Schedar",
+    "kokoroVoice": "bm_lewis",
+    "phononVoice": "Edwin",
+    "pitch": 0.85,
+    "speed": 0.92,
+    "lineCount": 43,
+    "lastSeenChapter": 833
   },
   {
     "key": "lee_seo_ah",
@@ -1160,25 +1368,8 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Lottie",
     "pitch": 1.04,
     "speed": 1.01,
-    "lineCount": 43,
+    "lineCount": 32,
     "lastSeenChapter": 873
-  },
-  {
-    "key": "do_gon",
-    "canonicalName": "Do Gon",
-    "aliases": [],
-    "traits": {
-      "gender": "M",
-      "age": "adult"
-    },
-    "voiceDescription": "Quiet, cold, tense lower male voice",
-    "geminiVoice": "Zubenelgenubi",
-    "kokoroVoice": "am_adam",
-    "phononVoice": "Easton",
-    "pitch": 0.92,
-    "speed": 0.95,
-    "lineCount": 31,
-    "lastSeenChapter": 710
   },
   {
     "key": "wol_ah",
@@ -1194,8 +1385,28 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "phononVoice": "Zoey",
     "pitch": 1.08,
     "speed": 1.04,
-    "lineCount": 20,
+    "lineCount": 19,
     "lastSeenChapter": 763
+  },
+  {
+    "key": "hunchbacked_old_man",
+    "canonicalName": "Hunchbacked Old Man",
+    "aliases": [
+      "old man with a hunchback",
+      "hunchbacked elder"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "elder"
+    },
+    "voiceDescription": "Sinister ancient puppet-master elder; raspy, cackling, hoarse menacing voice",
+    "geminiVoice": "Algenib",
+    "kokoroVoice": "am_santa",
+    "phononVoice": "Reuben",
+    "pitch": 0.86,
+    "speed": 0.94,
+    "lineCount": 10,
+    "lastSeenChapter": 7
   }
 ]
 };

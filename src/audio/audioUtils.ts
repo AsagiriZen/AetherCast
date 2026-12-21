@@ -195,19 +195,123 @@ export function autoAssignVoices(
   return result;
 }
 
-// Convert base64 16-bit signed mono PCM (Gemini TTS) directly to Float32Array
-export function pcm16Base64ToFloat32(base64: string): Float32Array {
+// Smooth micro fade-in/out + hard clamp to prevent clicks, pops, or full-scale spikes between paragraphs
+export function sanitizeAndFadePcm(samples: Float32Array, sampleRate = 24000): Float32Array {
+  const len = samples.length;
+  if (len === 0) return samples;
+  const out = new Float32Array(len);
+  const fadeIn = Math.min(len, Math.max(16, Math.round(sampleRate * 0.008)));   // 8 ms
+  const fadeOut = Math.min(len, Math.max(24, Math.round(sampleRate * 0.014)));  // 14 ms
+  for (let i = 0; i < len; i++) {
+    let v = samples[i];
+    if (!Number.isFinite(v)) v = 0;
+    if (i < fadeIn) v *= i / fadeIn;
+    else if (i >= len - fadeOut) v *= (len - 1 - i) / fadeOut;
+    out[i] = v > 0.98 ? 0.98 : v < -0.98 ? -0.98 : v;
+  }
+  return out;
+}
+
+// Parse base64 audio returned by Gemini TTS (`audio/wav` with RIFF header + optional trailing chunks,
+// OR raw `audio/L16;rate=24000`). Properly parsing ONLY the WAV `data` chunk completely eliminates
+// the ear-splitting buzzing/static blast at the end of every Gemini TTS paragraph!
+export function decodeGeminiAudioBase64(
+  base64: string,
+  mimeType = ''
+): { pcm: Float32Array; sampleRate: number } | { compressedBytes: ArrayBuffer } {
   const bin = atob(base64);
   const len = bin.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
-  const sampleCount = Math.floor(len / 2);
-  const out = new Float32Array(sampleCount);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  const readFourCC = (off: number) =>
+    off + 4 <= len
+      ? String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3])
+      : '';
+
+  const lowerMime = (mimeType || '').toLowerCase();
+
+  // Case 1: Full WAV container (`RIFF....WAVE`) — parse `fmt ` + `data` chunk ONLY (strips header & trailing metadata!)
+  if (len >= 12 && readFourCC(0) === 'RIFF' && readFourCC(8) === 'WAVE') {
+    let audioFormat = 1; // 1 = PCM, 3 = IEEE float
+    let numChannels = 1;
+    let sampleRate = 24000;
+    let bitsPerSample = 16;
+    let dataStart = -1;
+    let dataSize = 0;
+
+    let offset = 12;
+    while (offset + 8 <= len) {
+      const chunkId = readFourCC(offset);
+      const chunkSize = view.getUint32(offset + 4, true);
+      const payloadStart = offset + 8;
+      const safeSize = Math.min(chunkSize, len - payloadStart);
+
+      if (chunkId === 'fmt ' && safeSize >= 16) {
+        audioFormat = view.getUint16(payloadStart, true);
+        numChannels = Math.max(1, view.getUint16(payloadStart + 2, true));
+        sampleRate = view.getUint32(payloadStart + 4, true) || 24000;
+        bitsPerSample = view.getUint16(payloadStart + 14, true) || 16;
+      } else if (chunkId === 'data') {
+        dataStart = payloadStart;
+        dataSize = safeSize;
+        break;
+      }
+      // Chunks in RIFF are word-aligned (padded to even byte boundary)
+      offset = payloadStart + chunkSize + (chunkSize & 1);
+    }
+
+    if (dataStart >= 0 && dataSize > 0) {
+      const bytesPerSample = Math.max(1, Math.floor(bitsPerSample / 8));
+      const frameSize = bytesPerSample * numChannels;
+      const frameCount = Math.floor(dataSize / frameSize);
+      const out = new Float32Array(frameCount);
+
+      if (audioFormat === 3 && bitsPerSample === 32) {
+        for (let f = 0; f < frameCount; f++) {
+          let sum = 0;
+          const base = dataStart + f * frameSize;
+          for (let ch = 0; ch < numChannels; ch++) sum += view.getFloat32(base + ch * 4, true);
+          out[f] = sum / numChannels;
+        }
+      } else if (audioFormat === 1 && bitsPerSample === 16) {
+        for (let f = 0; f < frameCount; f++) {
+          let sum = 0;
+          const base = dataStart + f * frameSize;
+          for (let ch = 0; ch < numChannels; ch++) sum += view.getInt16(base + ch * 2, true) / 32768;
+          out[f] = sum / numChannels;
+        }
+      } else {
+        // Unsupported WAV encoding — let Web Audio decode it natively
+        return { compressedBytes: bytes.buffer.slice(0) };
+      }
+      return { pcm: sanitizeAndFadePcm(out, sampleRate), sampleRate };
+    }
+    return { compressedBytes: bytes.buffer.slice(0) };
+  }
+
+  // Case 2: Non-PCM compressed container (MP3 / OGG / MP4 / WebM / FLAC)
+  if (/(mpeg|mp3|ogg|opus|webm|mp4|aac|flac)/.test(lowerMime)) {
+    return { compressedBytes: bytes.buffer.slice(0) };
+  }
+
+  // Case 3: Headerless raw Linear PCM (`audio/L16;rate=24000`)
+  const rateMatch = lowerMime.match(/rate\s*=\s*(\d{4,6})/);
+  const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+  const alignedLen = len & ~1;
+  const sampleCount = alignedLen / 2;
+  const out = new Float32Array(sampleCount);
   for (let i = 0; i < sampleCount; i++) {
     out[i] = view.getInt16(i * 2, true) / 32768;
   }
-  return out;
+  return { pcm: sanitizeAndFadePcm(out, sampleRate), sampleRate };
+}
+
+// Legacy helper kept for compatibility — delegates cleanly to container-aware decoder
+export function pcm16Base64ToFloat32(base64: string): Float32Array {
+  const res = decodeGeminiAudioBase64(base64);
+  return 'pcm' in res ? res.pcm : new Float32Array(0);
 }
 
 // Encode Float32Array mono PCM into a playable WAV Blob (for OPFS stitched chapter cache)
@@ -253,9 +357,17 @@ export interface MergedSubSegment {
   endRatio: number;   // 0..1
 }
 
+export interface MergedTurn {
+  speakerId: string;
+  mode: TextSegment['mode'];
+  text: string;
+}
+
 export interface MergedPlaybackGroup {
   groupIndex: number;
   speakerId: string;
+  secondarySpeakerId?: string; // Present when 2 speakers are packed into 1 Gemini multiSpeakerVoiceConfig call!
+  turns?: MergedTurn[];
   mode: TextSegment['mode'];
   text: string;
   segmentIndices: number[]; // indices in chapterSegments
@@ -284,11 +396,13 @@ function computeSubSegments(indices: number[], segments: TextSegment[]): MergedS
 }
 
 // Merge consecutive segments spoken by the same speaker + mode (up to maxChars) to minimize API calls & switch lag.
-// Sub-segment ratios preserve line-by-line highlight tracking inside merged blocks!
+// When allowMultiSpeaker is true (Gemini TTS), packs up to 2 distinct speakers into one multiSpeakerVoiceConfig
+// request — cutting API calls by 2x-3x while preserving line-by-line highlight tracking via subSegments!
 export function buildMergedPlaybackGroups(
   segments: TextSegment[],
   enabled: boolean,
-  maxChars = 420
+  maxChars = 420,
+  allowMultiSpeaker = false
 ): MergedPlaybackGroup[] {
   if (!enabled) {
     return segments.map((s, idx) => ({
@@ -308,28 +422,58 @@ export function buildMergedPlaybackGroups(
   for (let idx = 0; idx < segments.length; idx++) {
     const seg = segments[idx];
     const prev = groups[groups.length - 1];
-    if (
-      prev &&
-      prev.speakerId === seg.speakerId &&
-      prev.mode === seg.mode &&
-      prev.text.length + seg.text.length + 1 <= maxChars
-    ) {
+    const sameSpeakerMode = prev && prev.speakerId === seg.speakerId && prev.mode === seg.mode;
+    const fits = prev && prev.text.length + seg.text.length + 1 <= maxChars;
+
+    if (prev && fits && sameSpeakerMode && !prev.secondarySpeakerId) {
       prev.text = `${prev.text} ${seg.text}`;
       prev.segmentIndices.push(idx);
       prev.endBlockIndex = seg.blockIndex;
-    } else {
-      groups.push({
-        groupIndex: groups.length,
-        speakerId: seg.speakerId,
-        mode: seg.mode,
-        text: seg.text,
-        segmentIndices: [idx],
-        subSegments: [],
-        primarySegmentIndex: idx,
-        blockIndex: seg.blockIndex,
-        endBlockIndex: seg.blockIndex
-      });
+      if (prev.turns?.length) {
+        const lastTurn = prev.turns[prev.turns.length - 1];
+        if (lastTurn.speakerId === seg.speakerId && lastTurn.mode === seg.mode) {
+          lastTurn.text = `${lastTurn.text} ${seg.text}`;
+        } else {
+          prev.turns.push({ speakerId: seg.speakerId, mode: seg.mode, text: seg.text });
+        }
+      }
+      continue;
     }
+
+    if (allowMultiSpeaker && prev && fits) {
+      const speakers = new Set<string>([prev.speakerId]);
+      if (prev.secondarySpeakerId) speakers.add(prev.secondarySpeakerId);
+      if (speakers.has(seg.speakerId) || speakers.size < 2) {
+        if (!prev.turns) {
+          prev.turns = [{ speakerId: prev.speakerId, mode: prev.mode, text: prev.text }];
+        }
+        if (seg.speakerId !== prev.speakerId && !prev.secondarySpeakerId) {
+          prev.secondarySpeakerId = seg.speakerId;
+        }
+        const lastTurn = prev.turns[prev.turns.length - 1];
+        if (lastTurn && lastTurn.speakerId === seg.speakerId && lastTurn.mode === seg.mode) {
+          lastTurn.text = `${lastTurn.text} ${seg.text}`;
+        } else {
+          prev.turns.push({ speakerId: seg.speakerId, mode: seg.mode, text: seg.text });
+        }
+        prev.text = `${prev.text} ${seg.text}`;
+        prev.segmentIndices.push(idx);
+        prev.endBlockIndex = seg.blockIndex;
+        continue;
+      }
+    }
+
+    groups.push({
+      groupIndex: groups.length,
+      speakerId: seg.speakerId,
+      mode: seg.mode,
+      text: seg.text,
+      segmentIndices: [idx],
+      subSegments: [],
+      primarySegmentIndex: idx,
+      blockIndex: seg.blockIndex,
+      endBlockIndex: seg.blockIndex
+    });
   }
   for (const g of groups) {
     g.subSegments = computeSubSegments(g.segmentIndices, segments);
