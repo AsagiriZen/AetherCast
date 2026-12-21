@@ -81,3 +81,9 @@ All audio clips in this directory are sourced from [Robj1925/free-sfx-library](h
 | `coin_1.ogg` | `sounds/lavender-cc0-sounds/80-CC0-RPG-SFX/item_coins_01.ogg` | 18.5 KB |
 | `flap_1.ogg` | `sounds/plinkfx/creature/bat-flap-1.ogg` | 7.7 KB |
 | `flap_2.ogg` | `sounds/plinkfx/creature/bat-flap-2.ogg` | 7.5 KB |
+| `scream_1.ogg` | `sounds/lavender-cc0-sounds/80-CC0-creature-SFX/scream_01.ogg` | 37.5 KB |
+| `scream_2.ogg` | `sounds/lavender-cc0-sounds/80-CC0-creature-SFX/scream_02.ogg` | 36.2 KB |
+| `hurt_1.ogg` | `sounds/plinkfx/hit/hurt-1.ogg` | 6.2 KB |
+| `hurt_2.ogg` | `sounds/plinkfx/hit/hurt-2.ogg` | 6.2 KB |
+| `hurt_3.ogg` | `sounds/plinkfx/hit/hurt-3.ogg` | 6.1 KB |
+| `gasp_1.ogg` | `sounds/lavender-cc0-sounds/warfork-cc0/sounds/players/female/gasp.ogg` | 47.1 KB |

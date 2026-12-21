@@ -1,7 +1,8 @@
-// Local browser tracker for daily Gemini TTS API calls & estimated tokens (zero backend).
-// Resets automatically each calendar day (UTC/local date key) so users can see remaining free-tier quota.
+// Local browser tracker for daily Gemini TTS API calls, estimated tokens,
+// and per-key rate-limit / daily-exhaustion cooldowns (100% browser localStorage, zero backend).
 
 const STORAGE_KEY = 'aether_gemini_tts_usage_v1';
+const COOLDOWN_KEY = 'aether_gemini_key_cooldowns_v1';
 
 export interface ModelUsageEntry {
   requests: number;
@@ -19,9 +20,93 @@ export interface GeminiTtsDailyUsage {
   byModel: Record<string, ModelUsageEntry>;
 }
 
+interface KeyCooldownEntry {
+  rpmUntil: number;
+  dailyExhausted: boolean;
+}
+
+interface StoredCooldowns {
+  dateKey: string;
+  keys: Record<string, KeyCooldownEntry>;
+}
+
 function todayKey(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Short non-secret fingerprint so raw API keys are never written into the cooldown tracker
+function keyFingerprint(rawKey: string): string {
+  const clean = (rawKey || '').trim();
+  if (clean.length <= 10) return `k_${clean.length}`;
+  let h = 5381;
+  for (let i = 0; i < clean.length; i++) {
+    h = ((h << 5) + h) ^ clean.charCodeAt(i);
+  }
+  return `k_${(h >>> 0).toString(36)}_${clean.slice(-4)}`;
+}
+
+export function parseGeminiKeyList(primaryKey?: string, backupKeys?: string): string[] {
+  const raw = [
+    (primaryKey || '').trim(),
+    ...(backupKeys || '').split(/[\r\n,;]+/).map((k) => k.trim())
+  ].filter(Boolean);
+  return Array.from(new Set(raw));
+}
+
+function readCooldowns(): StoredCooldowns {
+  const key = todayKey();
+  try {
+    const raw = localStorage.getItem(COOLDOWN_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as StoredCooldowns;
+      if (parsed?.dateKey === key && parsed.keys) return parsed;
+    }
+  } catch {
+    // Ignore
+  }
+  return { dateKey: key, keys: {} };
+}
+
+function saveCooldowns(data: StoredCooldowns) {
+  try {
+    localStorage.setItem(COOLDOWN_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore
+  }
+}
+
+export function isGeminiKeyReady(rawKey: string, modelId: string): boolean {
+  const cd = readCooldowns();
+  const entry = cd.keys[`${keyFingerprint(rawKey)}::${modelId}`];
+  if (!entry) return true;
+  if (entry.dailyExhausted) return false;
+  return Date.now() >= (entry.rpmUntil || 0);
+}
+
+export function isGeminiKeyDailyExhausted(rawKey: string, modelId: string): boolean {
+  const cd = readCooldowns();
+  return !!cd.keys[`${keyFingerprint(rawKey)}::${modelId}`]?.dailyExhausted;
+}
+
+export function markGeminiKeyCooldown(
+  rawKey: string,
+  modelId: string,
+  mode: 'rpm' | 'daily',
+  cooldownMs = 15000
+) {
+  const cd = readCooldowns();
+  const id = `${keyFingerprint(rawKey)}::${modelId}`;
+  const prev = cd.keys[id] || { rpmUntil: 0, dailyExhausted: false };
+  cd.keys[id] = {
+    rpmUntil: mode === 'rpm' ? Date.now() + cooldownMs : prev.rpmUntil,
+    dailyExhausted: mode === 'daily' ? true : prev.dailyExhausted
+  };
+  saveCooldowns(cd);
+}
+
+export function clearGeminiKeyCooldowns() {
+  saveCooldowns({ dateKey: todayKey(), keys: {} });
 }
 
 export function getGeminiTtsUsage(): GeminiTtsDailyUsage {
@@ -78,12 +163,12 @@ export function resetGeminiTtsUsage(): GeminiTtsDailyUsage {
   } catch {
     // Ignore
   }
+  clearGeminiKeyCooldowns();
   return fresh;
 }
 
-export function getEstimatedDailyCap(modelId: string): number {
+export function getEstimatedDailyCap(modelId: string, keyCount = 1): number {
   const id = (modelId || '').toLowerCase();
-  if (id.includes('flash-lite')) return 100; // Note: Tier 1 / shared pools can cap at 100 RPD; free varies 100-500 RPD
-  if (id.includes('flash')) return 20;
-  return 100;
+  const perKey = id.includes('flash-lite') ? 100 : id.includes('flash') ? 20 : 100;
+  return perKey * Math.max(1, keyCount);
 }

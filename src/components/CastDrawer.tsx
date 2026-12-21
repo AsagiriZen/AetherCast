@@ -880,6 +880,8 @@ export default function CastDrawer({
                   <option value={5}>Next 5 ch.</option>
                   <option value={10}>Next 10 ch.</option>
                   <option value={25}>Next 25 ch.</option>
+                  <option value={50}>Next 50 ch.</option>
+                  <option value={100}>Fill Quota (up to 100 ch.)</option>
                 </select>
                 <button
                   onClick={() => onDownloadAudioBatch(chapterIndex, dlCount)}

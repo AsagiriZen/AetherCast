@@ -737,11 +737,19 @@ export default function App() {
       });
 
       let savedCount = 0;
+      let skippedCount = 0;
       let workingChars = await db.characters.where('bookId').equals(book.bookId).toArray();
+      const existingAudio = await listBookAudioCache(book.bookId);
+      const cachedChSet = new Set(existingAudio.filter((e) => e.pinned).map((e) => e.chapterIndex));
 
       for (let i = startCh; i <= endCh; i++) {
         if (controller.signal.aborted) break;
         const step = i - startCh + 1;
+        // Skip chapters already pinned offline so "Fill Quota" resumes seamlessly where yesterday stopped!
+        if (cachedChSet.has(i)) {
+          skippedCount++;
+          continue;
+        }
         setAudioDownloadStatus({
           running: true,
           current: step,
@@ -798,7 +806,12 @@ export default function App() {
       audioDownloadAbortRef.current = null;
       setAudioDownloadStatus({ running: false, current: 0, total: 0, chunkDone: 0, chunkTotal: 0, message: '' });
       if (savedCount > 0) {
-        showToast(`Saved ${savedCount} chapter(s) for offline listening!`, 'success');
+        showToast(
+          `Saved ${savedCount} chapter(s) offline${skippedCount > 0 ? ` (skipped ${skippedCount} cached)` : ''}!`,
+          'success'
+        );
+      } else if (skippedCount > 0 && !controller.signal.aborted) {
+        showToast(`All ${skippedCount} selected chapter(s) are already saved offline.`, 'info');
       }
     },
     [analyzeSingleChapter, audioDownloadStatus.running, refreshAudioCacheEntries, showToast, voiceSettings.engine]

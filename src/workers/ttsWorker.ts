@@ -189,6 +189,8 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
           self.postMessage({ type: 'error', requestId, error: 'Empty text' });
           return;
         }
+        // Tell main thread model download/init finished and actual WASM inference is starting now
+        self.postMessage({ type: 'generating', requestId });
         const result = await tts.generate(safeText, {
           voice: voice || 'am_michael',
           speed: speed || 1.0

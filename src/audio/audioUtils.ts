@@ -1,4 +1,5 @@
 import type { CharacterRecord, TextSegment } from '../types';
+import { detectContextualSfx } from './sfxEngine';
 import {
   GEMINI_VOICE_CATALOG,
   KOKORO_VOICE_CATALOG,
@@ -402,7 +403,8 @@ export function buildMergedPlaybackGroups(
   segments: TextSegment[],
   enabled: boolean,
   maxChars = 420,
-  allowMultiSpeaker = false
+  allowMultiSpeaker = false,
+  isolateSfx = false
 ): MergedPlaybackGroup[] {
   if (!enabled) {
     return segments.map((s, idx) => ({
@@ -418,14 +420,32 @@ export function buildMergedPlaybackGroups(
     }));
   }
 
+  const isStandaloneSfx = (idx: number): boolean => {
+    if (!isolateSfx) return false;
+    const prev = segments.slice(Math.max(0, idx - 2), idx).map((s) => s.text).join(' ');
+    const next = segments.slice(idx + 1, Math.min(segments.length, idx + 3)).map((s) => s.text).join(' ');
+    return !!detectContextualSfx(segments[idx].text, `${prev} ${next}`);
+  };
+
+  const isIgnorableSeparator = (rawText: string): boolean => {
+    const t = (rawText || '').trim();
+    if (!t) return true;
+    // Skip pure scene dividers / empty ellipsis quotes ("***", "---", "◇◇◇", "“…”") so Gemini never wastes API calls!
+    return /^(\*{2,}|[-–—]{2,}|~{2,}|#{2,}|◇+|◆+|◈+|○+|●+|※+|…+|\.{2,}|[“"']\s*(?:…+|\.{2,})\s*[”"'])$/.test(t);
+  };
+
   const groups: MergedPlaybackGroup[] = [];
   for (let idx = 0; idx < segments.length; idx++) {
     const seg = segments[idx];
+    if (isIgnorableSeparator(seg.text)) continue;
+    const segIsSfx = isStandaloneSfx(idx);
     const prev = groups[groups.length - 1];
+    const prevIsSfx = prev && prev.segmentIndices.length === 1 && isStandaloneSfx(prev.primarySegmentIndex);
     const sameSpeakerMode = prev && prev.speakerId === seg.speakerId && prev.mode === seg.mode;
     const fits = prev && prev.text.length + seg.text.length + 1 <= maxChars;
 
-    if (prev && fits && sameSpeakerMode && !prev.secondarySpeakerId) {
+    // Never swallow a standalone SFX cue (Crunch!, Snap!, Rip!, Clang!, Clack!, screams) into an adjacent prose/dialogue group!
+    if (!segIsSfx && !prevIsSfx && prev && fits && sameSpeakerMode && !prev.secondarySpeakerId) {
       prev.text = `${prev.text} ${seg.text}`;
       prev.segmentIndices.push(idx);
       prev.endBlockIndex = seg.blockIndex;
@@ -440,7 +460,7 @@ export function buildMergedPlaybackGroups(
       continue;
     }
 
-    if (allowMultiSpeaker && prev && fits) {
+    if (!segIsSfx && !prevIsSfx && allowMultiSpeaker && prev && fits) {
       const speakers = new Set<string>([prev.speakerId]);
       if (prev.secondarySpeakerId) speakers.add(prev.secondarySpeakerId);
       if (speakers.has(seg.speakerId) || speakers.size < 2) {
@@ -481,9 +501,35 @@ export function buildMergedPlaybackGroups(
   return groups;
 }
 
-export function modeToGeminiStyle(mode: TextSegment['mode']): string {
-  if (mode === 'w') return 'whispering softly and quietly';
-  if (mode === 'y') return 'shouting urgently with high energy';
-  if (mode === 't') return 'calm, soft internal monologue';
-  return 'natural literary narration';
+// Context-aware expressive acting direction for Gemini Native AI TTS (zero extra API calls!)
+export function modeToGeminiStyle(
+  mode: TextSegment['mode'],
+  text = '',
+  surrounding = ''
+): string {
+  const sample = `${text}`.toLowerCase();
+  const ctx = `${text} ${surrounding}`.toLowerCase();
+
+  if (/\b(ah+h*|aargh|argh|urgh|gah|agony|writhe in pain|unbearable)\b/.test(sample) || /writhe in pain|screamed in pain|excruciating/i.test(ctx)) {
+    return mode === 'w' ? 'strained, trembling whisper of intense pain' : 'strained, breathless voice filled with pain and agony';
+  }
+  if (/\b(sob|sobs|sobbing|wept|weeping|tears|crying|cried)\b/.test(ctx) && mode !== 'y') {
+    return 'emotional, trembling voice holding back tears';
+  }
+  if (/\b(cackle|evil laugh|laughed madly|burst into laughter|chuckle|grin)\b/.test(ctx) && /\b(haha|hehe|kuku|keke|hoho|laugh)/i.test(sample)) {
+    return 'mocking, theatrical, chilling laugh';
+  }
+  if (/\b(snarled|furious|enraged|rage|roared|bellowed)\b/.test(ctx) || /!{2,}/.test(text)) {
+    return 'fierce, urgent, angry, high-intensity delivery';
+  }
+  if (/\b(panting|out of breath|exhausted|gasped|wheezed|breathless)\b/.test(ctx)) {
+    return 'exhausted, breathless, slightly strained voice';
+  }
+  if (/\b(ice[- ]cold|expressionless|hollow|coldly|indifferent|monotone)\b/.test(ctx)) {
+    return 'cold, detached, calm, restrained delivery';
+  }
+  if (mode === 'w') return 'whispering softly, hushed and intimate';
+  if (mode === 'y') return 'shouting urgently with sharp energy';
+  if (mode === 't') return 'quiet, intimate, reflective internal monologue';
+  return 'expressive, natural literary narration with clear emotional pacing';
 }

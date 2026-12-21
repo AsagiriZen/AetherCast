@@ -15,6 +15,9 @@
 
 export type SfxKind =
   | 'cough'
+  | 'scream'
+  | 'hurt'
+  | 'gasp'
   | 'sword_clash'
   | 'sword_draw'
   | 'slash'
@@ -66,6 +69,9 @@ export interface SfxMatch {
 
 const SAMPLE_POOLS: Record<SfxKind, string[]> = {
   cough: ['cough_2.ogg', 'cough_1.ogg', 'cough_3.ogg'],
+  scream: ['scream_1.ogg', 'scream_2.ogg'],
+  hurt: ['hurt_1.ogg', 'hurt_2.ogg', 'hurt_3.ogg'],
+  gasp: ['gasp_1.ogg'],
   sword_clash: ['sword_clash_1.ogg', 'sword_clash_2.ogg', 'blade_1.ogg', 'blade_2.ogg', 'blade_3.ogg', 'metal_1.ogg', 'metal_2.ogg', 'metal_hit_1.ogg'],
   sword_draw: ['sword_draw_1.ogg', 'sword_draw_2.ogg'],
   slash: ['slash.wav', 'swish_hard.wav'],
@@ -121,26 +127,44 @@ const ICE_CTX_RE = /\b(?:ice|icy|frost|freeze|freezing|frozen|glacier|crystal|co
 const WET_CTX_RE = /\b(?:water|puddle|rain|wet|mud|swamp|river|lake|ocean|sea|blood|pool)\b/i;
 const CHAIN_CTX_RE = /\b(?:chain|chains|shackle|shackles|fetter|fetters|iron|armor|armour|metal|collar)\b/i;
 
+const PAIN_WORD_RE = /^(?:a+h+|a+r+g+h+|u+r+g+h+|g+a+h+|o+w+|o+u+c+h+|k+u+a+h*|k+e+u+k+|g+u+h+|h+n+g+h+|n+o+)$/i;
+
 // Context-aware detector for standalone SFX-only lines ("Cough! Cough!", "Clang! Clang!", "Kugugugugu!", etc.)
+// Also recognizes pure pain/scream quotes with NO ordinary words ("!!! Ahhhhhhh! Aaargh!", "Ah... Argh... Ahh...").
 export function detectContextualSfx(rawText: string, surroundingContext = ''): SfxMatch | null {
   const cleaned = (rawText || '').trim();
-  if (!cleaned || cleaned.length > 52) return null;
-  if (/^[“"\[]/.test(cleaned)) return null;
+  if (!cleaned || cleaned.length > 56) return null;
+  if (/^\[/.test(cleaned)) return null;
 
-  const words = cleaned
+  const isQuoted = /^[“"]/.test(cleaned);
+  const inner = cleaned.replace(/^[“"]+|[”"]+$/g, '').trim();
+  const words = inner
     .toLowerCase()
     .replace(/[^a-z\s]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
-  if (words.length === 0 || words.length > 5) return null;
+  if (words.length === 0 || words.length > 6) return null;
+
+  const ctx = surroundingContext || '';
+  const allMatch = (re: RegExp) => words.every((w) => re.test(w));
+
+  // Pure pain / scream vocalizations (allowed even inside quotes if EVERY word is a scream/groan!)
+  if (allMatch(PAIN_WORD_RE) && !words.every((w) => w === 'no' || w === 'ah')) {
+    const hasLongScream = words.some((w) => w.length >= 5) || /!/.test(inner);
+    if (hasLongScream && words.some((w) => /^(?:a{3,}h+|a+r+g+h+|k+u+a+h*)$/i.test(w))) {
+      return { kind: 'scream', repeats: 1 };
+    }
+    return { kind: 'hurt', repeats: Math.min(3, words.length) };
+  }
+
+  // Ordinary quoted dialogue never triggers Foley SFX (only inline cues handle coughs inside quotes)
+  if (isQuoted) return null;
 
   // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash")
-  const hasSfxPunct = /[!…~]|\.{2,}/.test(cleaned);
+  const hasSfxPunct = /[!…~]|\.{2,}/.test(inner);
   if (words.length === 1 && !hasSfxPunct) return null;
 
   const repeats = Math.min(4, Math.max(1, words.length));
-  const ctx = surroundingContext || '';
-  const allMatch = (re: RegExp) => words.every((w) => re.test(w));
 
   // Body / vocal cues
   if (allMatch(/^(?:cough(?:s|ed|ing)?|hack|ahem|koff)$/i)) {
@@ -148,8 +172,9 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   }
   if (allMatch(/^(?:roar(?:s|ed|ing)?|raaa*r)$/i)) return { kind: 'roar', repeats: 1 };
   if (allMatch(/^(?:growl(?:s|ed|ing)?|grr+|snarl)$/i)) return { kind: 'growl', repeats: 1 };
-  if (allMatch(/^(?:huff|pant|gasp|wheeze|inhale|exhale)$/i)) return { kind: 'breath', repeats: Math.min(2, repeats) };
-  if (allMatch(/^(?:grunt|ugh|hngh)$/i)) return { kind: 'grunt', repeats: 1 };
+  if (allMatch(/^(?:gasp|gasps)$/i)) return { kind: 'gasp', repeats: 1 };
+  if (allMatch(/^(?:huff|pant|wheeze|inhale|exhale)$/i)) return { kind: 'breath', repeats: Math.min(2, repeats) };
+  if (allMatch(/^(?:grunt|ugh|hngh|argh|aargh|urgh|gah)$/i)) return { kind: 'hurt', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:badump|ba-dump|dugeun|throb)$/i)) return { kind: 'heartbeat', repeats: Math.min(3, Math.max(2, repeats)) };
 
   // Korean "kugugugu" / "kururung" — SKIP if evil laugh context so TTS performs the laugh!

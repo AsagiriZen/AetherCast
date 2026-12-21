@@ -233,6 +233,7 @@ export type AiProviderId = 'local' | 'gemini' | 'groq' | 'openrouter';
 export interface AiSettings {
   provider: AiProviderId;
   apiKey: string;
+  backupApiKeys?: string; // Optional extra API keys (one per line / comma-separated) rotated automatically on HTTP 429
   customModel: string;
   batchSize: number;     // Rolling LLM batch size (default 10; 1–100)
   batchDelaySec: number; // Delay between LLM API calls (default 5s; 4–15s)

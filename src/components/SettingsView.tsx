@@ -21,6 +21,7 @@ import {
 import {
   getEstimatedDailyCap,
   getGeminiTtsUsage,
+  parseGeminiKeyList,
   resetGeminiTtsUsage,
   type GeminiTtsDailyUsage
 } from '../audio/geminiUsage';
@@ -306,19 +307,22 @@ export default function SettingsView({
                   </label>
                 </div>
                 <p className="text-[10px] text-white/50 leading-snug">
-                  <strong>Tip:</strong> <strong>Lock 3.8 Lite</strong> packs 2-speaker turns into 1 request (~3,000 chars/call) so each RToC chapter takes only ~7 calls instead of ~12–25. Legacy 2.5 TTS is blocked unless you opt in.
+                  <strong>Tip:</strong> <strong>Lock 3.8 Lite</strong> packs 2-speaker turns up to <strong>3,800 chars/call</strong> (~5.5 calls per RToC chapter!), caches played chunks in memory, skips SFX/separators, and auto-rotates any backup API keys below on HTTP 429.
                 </p>
 
                 {/* Daily Gemini TTS Quota / Token Meter */}
                 {(() => {
                   const activeId = voiceSettings.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
-                  const estCap = getEstimatedDailyCap(activeId);
+                  const keyCount = Math.max(1, parseGeminiKeyList(aiSettings.apiKey, aiSettings.backupApiKeys).length);
+                  const estCap = getEstimatedDailyCap(activeId, keyCount);
                   const remaining = Math.max(0, estCap - ttsUsage.requests);
                   const pct = Math.min(100, Math.round((ttsUsage.requests / Math.max(1, estCap)) * 100));
                   return (
                     <div className="p-2.5 rounded-lg bg-[#2B2B2B] border border-white/10 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-white/85">Today&apos;s Gemini TTS Usage (local est.)</span>
+                        <span className="font-medium text-white/85">
+                          Today&apos;s Gemini TTS Usage ({keyCount} {keyCount === 1 ? 'key' : 'keys'})
+                        </span>
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => setTtsUsage(getGeminiTtsUsage())}
@@ -566,7 +570,7 @@ export default function SettingsView({
             {aiSettings.provider !== 'local' && (
               <>
                 <label className="block">
-                  <span className="text-xs text-white/60">API Key</span>
+                  <span className="text-xs text-white/60">Primary API Key</span>
                   <input
                     type="password"
                     value={aiSettings.apiKey}
@@ -575,6 +579,29 @@ export default function SettingsView({
                     className="mt-1 w-full px-3 py-2 rounded-lg bg-[#212121] border border-white/10 text-sm outline-none"
                   />
                 </label>
+
+                {aiSettings.provider === 'gemini' && (
+                  <label className="block">
+                    <div className="flex items-center justify-between text-xs text-white/60">
+                      <span>Backup Gemini API Keys (one per line — auto-rotates on 429)</span>
+                      <span className="font-mono text-[10px] text-emerald-300/90">
+                        {parseGeminiKeyList(aiSettings.apiKey, aiSettings.backupApiKeys).length} active
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={aiSettings.backupApiKeys || ''}
+                      onChange={(e) => setAiSettings((s) => ({ ...s, backupApiKeys: e.target.value }))}
+                      placeholder={'AIza... (Key #2)\nAIza... (Key #3)'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-[#212121] border border-white/10 text-xs font-mono outline-none focus:border-[#F07178] resize-y"
+                    />
+                    <p className="text-[10px] text-white/45 mt-1">
+                      Stored strictly in this browser&apos;s localStorage. Each key&apos;s daily exhaustion is tracked separately and resets automatically each day.
+                    </p>
+                  </label>
+                )}
 
                 {aiSettings.provider === 'gemini' ? (
                   <div className="space-y-2.5">
