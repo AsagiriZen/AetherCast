@@ -53,6 +53,7 @@ export interface CharacterRecord {
   canonicalName: string;
   aliases: string[];
   traits: CharacterTraits;
+  voiceDescription?: string; // Short vocal/personality cue (e.g. "29yo calm, warm, slightly weary baritone")
   voiceId: string;       // Browser Web Speech voiceURI or Edge neural voice
   geminiVoice: string;   // Gemini Native TTS voice name
   phononVoice: string;   // Phonon 31M voice name
@@ -62,6 +63,50 @@ export interface CharacterRecord {
   isUserLocked: boolean;
   lastSeenChapter: number;
   lineCount: number;
+}
+
+export interface VoiceRecommendation {
+  geminiVoice: string;
+  kokoroVoice: string;
+  phononVoice: string;
+  browserVoiceUri: string;
+  browserVoiceName: string;
+  pitch: number;
+  speed: number;
+  inferredGender: 'M' | 'F' | 'U';
+  inferredAge: 'child' | 'young' | 'adult' | 'elder';
+  matchScore: number; // 0-100
+  reason: string;
+  source: 'gemini' | 'groq' | 'openrouter' | 'local';
+}
+
+export interface CastPresetCharacter {
+  key: string; // Stable short key referenced by compact speaker maps (e.g., "seo_eun_hyun")
+  canonicalName: string;
+  aliases: string[];
+  traits: CharacterTraits;
+  voiceDescription: string;
+  geminiVoice: string;
+  kokoroVoice: string;
+  phononVoice: string;
+  pitch: number;
+  speed: number;
+  lineCount: number;
+  lastSeenChapter: number;
+}
+
+export interface CastPreset {
+  presetId: string;
+  titleMatch: string; // Normalized lowercase substring/title match
+  authorMatch: string;
+  expectedChapters?: number;
+  narrator?: {
+    geminiVoice: string;
+    kokoroVoice: string;
+    phononVoice: string;
+  };
+  characters: CastPresetCharacter[];
+  compactScriptsUrl?: string; // Optional zero-text speaker-tag index URL under /presets/
 }
 
 export interface TextSegment {
@@ -202,6 +247,9 @@ export interface VoiceSettings {
   narratorGeminiVoice: string;
   narratorPhononVoice: string;
   narratorKokoroVoice: string;
+  geminiTtsModel: string;          // '' = Auto (3.x best), or explicit model ID e.g. 'gemini-3.8-flash-tts'
+  geminiTtsLockModel: boolean;     // When true, never fail over to a different Gemini TTS model
+  geminiTtsAllow25Fallback: boolean; // Default false: prevent silent downgrade to retiring 2.5 TTS
   globalRate: number;
   autoPageTurn: boolean;
   prefetchCount: number;

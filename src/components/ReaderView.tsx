@@ -13,18 +13,21 @@ import type {
   AudioCacheIndexRecord,
   BookmarkRecord,
   BookRecord,
+  CastPreset,
   ChapterBlock,
   ChapterMeta,
   CharacterRecord,
   DisplaySettings,
   FootnoteItem,
   HighlightRecord,
+  ModelEntry,
   PendingMerge,
   ReaderFlow,
   TextSegment,
   VoiceSettings,
   WorkerModelStatus
 } from '../types';
+import { memo } from 'react';
 import { type SpeakerVoiceInfo } from '../audio/ttsEngine';
 import CastDrawer from './CastDrawer';
 
@@ -49,7 +52,25 @@ interface ReaderViewProps {
   activeTtsModel: string;
   availableVoices: SpeechSynthesisVoice[];
   phononVoices: string[];
+  geminiTextPool: ModelEntry[];
+  setGeminiTextPool: (updater: ModelEntry[] | ((prev: ModelEntry[]) => ModelEntry[])) => void;
+  geminiTtsPool: ModelEntry[];
+  scanningModels: boolean;
+  onScanGeminiModels: () => void;
   workerStatus: WorkerModelStatus;
+  matchingPreset?: CastPreset | null;
+  onApplyPreset?: () => void;
+  onPreviewVoice: (
+    text: string,
+    override: {
+      voiceId?: string;
+      geminiVoice?: string;
+      phononVoice?: string;
+      kokoroVoice?: string;
+      pitch?: number;
+      speed?: number;
+    }
+  ) => void;
   batchStatus: { running: boolean; current: number; total: number; message: string };
   audioCacheEntries: AudioCacheIndexRecord[];
   audioDownloadStatus: {
@@ -120,6 +141,323 @@ function renderTextWithHighlights(text: string, chapterHighlights: HighlightReco
   return nodes;
 }
 
+interface IndexedSegment extends TextSegment {
+  flatIdx: number;
+}
+
+interface ChapterBlockViewProps {
+  blk: ChapterBlock;
+  segs: IndexedSegment[];
+  chapterHighlights: HighlightRecord[];
+  isSpreadMode: boolean;
+  isLightTheme: boolean;
+  ttsActive: boolean;
+  activeSegmentIdx: number; // -1 unless this block contains the active segment!
+  spreadMaxImgHeight?: number;
+  onImageLoad: () => void;
+  onImageClick: (src: string, alt: string) => void;
+  onSegmentClick: (seg: IndexedSegment, rect: DOMRect) => void;
+  onFootnoteClick: (fn: FootnoteItem) => void;
+}
+
+const ChapterBlockView = memo(function ChapterBlockView({
+  blk,
+  segs,
+  chapterHighlights,
+  isSpreadMode,
+  isLightTheme,
+  ttsActive,
+  activeSegmentIdx,
+  spreadMaxImgHeight,
+  onImageLoad,
+  onImageClick,
+  onSegmentClick,
+  onFootnoteClick
+}: ChapterBlockViewProps) {
+  if (blk.type === 'image') {
+    return (
+      <figure className="my-5 text-center" data-interactive="true">
+        <img
+          src={blk.src}
+          alt={blk.alt}
+          loading="lazy"
+          decoding="async"
+          onLoad={onImageLoad}
+          onClick={() => onImageClick(blk.src || '', blk.alt || 'Illustration')}
+          style={spreadMaxImgHeight ? { maxHeight: `${spreadMaxImgHeight}px` } : undefined}
+          className="max-w-full max-h-[72vh] mx-auto rounded-md shadow-sm cursor-zoom-in object-contain"
+        />
+      </figure>
+    );
+  }
+  if (blk.type === 'hr') {
+    return <hr className="my-6 border-current opacity-20 w-1/3 mx-auto" />;
+  }
+  if (blk.type === 'heading') {
+    return (
+      <h2
+        className="text-center font-semibold tracking-wide my-3"
+        style={{ fontSize: blk.level === 1 || blk.level === 2 ? '1.22em' : '1.02em' }}
+      >
+        {blk.text}
+      </h2>
+    );
+  }
+  if (blk.type === 'blockquote') {
+    return (
+      <blockquote className="my-3 pl-4 border-l-2 border-current/30 italic opacity-90">
+        {renderTextWithHighlights(blk.text || '', chapterHighlights)}
+      </blockquote>
+    );
+  }
+
+  return (
+    <p className={isSpreadMode ? 'mb-2 indent-6' : 'mb-3.5 indent-6 scroll-para-cv'}>
+      {segs.map((seg) => {
+        const isCur = ttsActive && seg.flatIdx === activeSegmentIdx;
+        const isSys = seg.speakerId === 'SYS';
+        const isThought = seg.mode === 't';
+        return (
+          <span
+            key={seg.segmentId}
+            id={`seg_${seg.segmentId}`}
+            data-interactive={ttsActive && seg.isDialogue ? 'true' : undefined}
+            onClick={
+              ttsActive && seg.isDialogue
+                ? (e) => {
+                    e.stopPropagation();
+                    onSegmentClick(seg, e.currentTarget.getBoundingClientRect());
+                  }
+                : undefined
+            }
+            className={`${
+              isCur
+                ? isLightTheme
+                  ? 'bg-[#5C9CE6]/25 rounded px-0.5'
+                  : 'bg-[#5C9CE6]/35 rounded px-0.5'
+                : ''
+            } ${
+              isSys
+                ? 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] bg-current/5 border border-current/20'
+                : ''
+            } ${isThought ? 'italic' : ''} ${
+              ttsActive && seg.isDialogue ? 'cursor-pointer hover:underline decoration-dotted' : ''
+            }`}
+          >
+            {renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
+          </span>
+        );
+      })}
+      {blk.footnotes?.map((fn, i) => (
+        <button
+          key={i}
+          data-interactive="true"
+          aria-label={`Footnote ${fn.label}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onFootnoteClick(fn);
+          }}
+          className="inline-block align-super text-[0.7em] font-bold text-[#4A78C2] hover:underline ml-0.5 px-0.5"
+        >
+          {fn.label}
+        </button>
+      ))}
+    </p>
+  );
+});
+
+interface ChapterContentProps {
+  chapterBlocks: ChapterBlock[];
+  segmentsByBlock: Map<number, IndexedSegment[]>;
+  chapterHighlights: HighlightRecord[];
+  isSpreadMode: boolean;
+  isLightTheme: boolean;
+  ttsActive: boolean;
+  activeSegmentIdx: number;
+  activeBlockIndex: number;
+  spreadMaxImgHeight?: number;
+  chapterIndex: number;
+  totalChapters: number;
+  onPrevChapter: () => void;
+  onNextChapter: () => void;
+  onImageLoad: () => void;
+  onImageClick: (src: string, alt: string) => void;
+  onSegmentClick: (seg: IndexedSegment, rect: DOMRect) => void;
+  onFootnoteClick: (fn: FootnoteItem) => void;
+}
+
+const EMPTY_SEGS: IndexedSegment[] = [];
+
+const ChapterContent = memo(function ChapterContent({
+  chapterBlocks,
+  segmentsByBlock,
+  chapterHighlights,
+  isSpreadMode,
+  isLightTheme,
+  ttsActive,
+  activeSegmentIdx,
+  activeBlockIndex,
+  spreadMaxImgHeight,
+  chapterIndex,
+  totalChapters,
+  onPrevChapter,
+  onNextChapter,
+  onImageLoad,
+  onImageClick,
+  onSegmentClick,
+  onFootnoteClick
+}: ChapterContentProps) {
+  return (
+    <>
+      {chapterBlocks.map((blk) => (
+        <ChapterBlockView
+          key={blk.blockIndex}
+          blk={blk}
+          segs={segmentsByBlock.get(blk.blockIndex) || EMPTY_SEGS}
+          chapterHighlights={chapterHighlights}
+          isSpreadMode={isSpreadMode}
+          isLightTheme={isLightTheme}
+          ttsActive={ttsActive}
+          activeSegmentIdx={ttsActive && blk.blockIndex === activeBlockIndex ? activeSegmentIdx : -1}
+          spreadMaxImgHeight={spreadMaxImgHeight}
+          onImageLoad={onImageLoad}
+          onImageClick={onImageClick}
+          onSegmentClick={onSegmentClick}
+          onFootnoteClick={onFootnoteClick}
+        />
+      ))}
+
+      {/* Chapter End Navigation */}
+      <div
+        className="chapter-end-nav mt-10 pt-5 border-t border-current/15 flex items-center justify-between gap-2"
+        data-interactive="true"
+      >
+        <button
+          disabled={chapterIndex === 0}
+          onClick={onPrevChapter}
+          className="px-4 py-2.5 rounded-lg border border-current/20 text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-current/5 active:scale-95"
+        >
+          <ChevronLeft className="w-4 h-4" /> Prev Ch.
+        </button>
+        <button
+          disabled={chapterIndex >= totalChapters - 1}
+          onClick={onNextChapter}
+          className="px-4 py-2.5 rounded-lg bg-[#212121] text-white text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-[#333] active:scale-95"
+        >
+          Next Ch. <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+    </>
+  );
+});
+
+const TOC_ROW_HEIGHT = 48;
+
+interface VirtualTocListProps {
+  chapters: ChapterMeta[];
+  activeChapterIndex: number;
+  onSelectChapter: (idx: number) => void;
+}
+
+const VirtualTocList = memo(function VirtualTocList({
+  chapters,
+  activeChapterIndex,
+  onSelectChapter
+}: VirtualTocListProps) {
+  const [query, setQuery] = useState('');
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(520);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return chapters;
+    return chapters.filter(
+      (c) => c.title.toLowerCase().includes(q) || String(c.index + 1).includes(q)
+    );
+  }, [chapters, query]);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    setViewportH(el.clientHeight || 520);
+    if (!query.trim()) {
+      const pos = filtered.findIndex((c) => c.index === activeChapterIndex);
+      if (pos >= 0) {
+        const targetTop = Math.max(0, pos * TOC_ROW_HEIGHT - (el.clientHeight || 520) / 2 + TOC_ROW_HEIGHT / 2);
+        el.scrollTop = targetTop;
+        setScrollTop(targetTop);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const totalHeight = filtered.length * TOC_ROW_HEIGHT;
+  const overscan = 6;
+  const startIdx = Math.max(0, Math.floor(scrollTop / TOC_ROW_HEIGHT) - overscan);
+  const endIdx = Math.min(filtered.length, Math.ceil((scrollTop + viewportH) / TOC_ROW_HEIGHT) + overscan);
+  const slice = filtered.slice(startIdx, endIdx);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      {chapters.length > 15 && (
+        <div className="p-2 border-b border-white/10 flex-shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40" />
+            <input
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setScrollTop(0);
+                if (containerRef.current) containerRef.current.scrollTop = 0;
+              }}
+              placeholder={`Jump to chapter (1–${chapters.length})...`}
+              aria-label="Filter chapters"
+              className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-[#303030] border border-white/10 text-xs outline-none focus:border-[#5C9CE6]"
+            />
+          </div>
+        </div>
+      )}
+      <div
+        ref={containerRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-y-auto overscroll-contain relative p-1"
+      >
+        {filtered.length === 0 ? (
+          <p className="text-xs text-white/50 text-center py-8">No matching chapters.</p>
+        ) : (
+          <div style={{ height: totalHeight, position: 'relative' }}>
+            {slice.map((c, offset) => {
+              const rowIndex = startIdx + offset;
+              const isActive = c.index === activeChapterIndex;
+              return (
+                <button
+                  key={c.index}
+                  onClick={() => onSelectChapter(c.index)}
+                  style={{
+                    position: 'absolute',
+                    top: rowIndex * TOC_ROW_HEIGHT,
+                    left: 0,
+                    right: 0,
+                    height: TOC_ROW_HEIGHT
+                  }}
+                  className={`px-3.5 text-left rounded-lg text-sm border-b border-white/5 truncate flex items-center ${
+                    isActive
+                      ? 'text-[#5C9CE6] font-semibold bg-[#5C9CE6]/10'
+                      : 'text-white/85 hover:bg-white/5 active:bg-white/10'
+                  }`}
+                >
+                  <span className="truncate">{c.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export default function ReaderView({
   activeBook,
   chapterIndex,
@@ -141,7 +479,15 @@ export default function ReaderView({
   activeTtsModel,
   availableVoices,
   phononVoices,
+  geminiTextPool,
+  setGeminiTextPool,
+  geminiTtsPool,
+  scanningModels,
+  onScanGeminiModels,
   workerStatus,
+  matchingPreset,
+  onApplyPreset,
+  onPreviewVoice,
   batchStatus,
   audioCacheEntries,
   audioDownloadStatus,
@@ -190,7 +536,9 @@ export default function ReaderView({
   const [addingNoteMode, setAddingNoteMode] = useState(false);
   const [highlightNoteDraft, setHighlightNoteDraft] = useState('');
   const [editingSegment, setEditingSegment] = useState<{ segment: TextSegment; x: number; y: number } | null>(null);
+  const [speakerFilter, setSpeakerFilter] = useState('');
   const [scrubValue, setScrubValue] = useState<number | null>(null);
+  const [snapSpreadTransition, setSnapSpreadTransition] = useState(false);
 
   // Viewport size for Auto flow & two-column spread calculation
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
@@ -211,6 +559,8 @@ export default function ReaderView({
     height: 600
   });
   const [currentSpread, setCurrentSpread] = useState(0);
+  const currentSpreadRef = useRef(0);
+  currentSpreadRef.current = currentSpread;
   const [totalSpreads, setTotalSpreads] = useState(1);
   const pendingJumpToEndRef = useRef(false);
 
@@ -224,14 +574,33 @@ export default function ReaderView({
   const idleTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
   const scrollSaveTimerRef = useRef<number | null>(null);
-  const activeTocRef = useRef<HTMLButtonElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const prevSwipeKeyRef = useRef<string>('');
   const [swipeHint, setSwipeHint] = useState<{ dir: 'next' | 'prev'; label: string } | null>(null);
+  const resizeRafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    let raf: number | null = null;
+    const onResize = () => {
+      if (raf !== null) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        setViewportWidth((prev) => (prev === window.innerWidth ? prev : window.innerWidth));
+      });
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (raf !== null) cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scrollSaveTimerRef.current !== null) clearTimeout(scrollSaveTimerRef.current);
+      if (idleTimerRef.current !== null) clearTimeout(idleTimerRef.current);
+      if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -259,15 +628,35 @@ export default function ReaderView({
     const frameWidth = columnCount === 2 ? colW * 2 + columnGap : colW;
     const stepWidth = frameWidth + columnGap;
 
-    setSpreadMetrics({ frameWidth, columnWidth: colW, columnGap, stepWidth, height: availH });
+    setSpreadMetrics((prev) =>
+      prev.frameWidth === frameWidth &&
+      prev.columnWidth === colW &&
+      prev.columnGap === columnGap &&
+      prev.stepWidth === stepWidth &&
+      prev.height === availH
+        ? prev
+        : { frameWidth, columnWidth: colW, columnGap, stepWidth, height: availH }
+    );
   }, [isSpreadMode, isWideDesktop, columnCount, displaySettings.marginPct]);
 
   useLayoutEffect(() => {
     recomputeSpreadLayout();
     if (!isSpreadMode || !spreadViewportRef.current) return;
-    const ro = new ResizeObserver(() => recomputeSpreadLayout());
+    const ro = new ResizeObserver(() => {
+      if (resizeRafRef.current !== null) return;
+      resizeRafRef.current = requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        recomputeSpreadLayout();
+      });
+    });
     ro.observe(spreadViewportRef.current);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
   }, [isSpreadMode, recomputeSpreadLayout]);
 
   // Measure totalSpreads whenever content/metrics change
@@ -293,15 +682,19 @@ export default function ReaderView({
     return () => cancelAnimationFrame(id);
   }, [recomputeTotalSpreads, chapterBlocks, displaySettings.textSizePct, displaySettings.lineSpacing, displaySettings.fontFamily, displaySettings.textAlign]);
 
-  // Reset or restore spread index when changing chapters
+  // Reset or restore spread index without animated slide sweep across pages
   useEffect(() => {
     if (!isSpreadMode) return;
-    if (pendingJumpToEndRef.current) return;
-    if (activeBook.currentChapterIndex === chapterIndex && (activeBook.currentSpreadIndex || 0) > 0) {
-      setCurrentSpread(activeBook.currentSpreadIndex || 0);
-    } else {
-      setCurrentSpread(0);
+    setSnapSpreadTransition(true);
+    if (!pendingJumpToEndRef.current) {
+      if (activeBook.currentChapterIndex === chapterIndex && (activeBook.currentSpreadIndex || 0) > 0) {
+        setCurrentSpread(activeBook.currentSpreadIndex || 0);
+      } else {
+        setCurrentSpread(0);
+      }
     }
+    const raf = requestAnimationFrame(() => setSnapSpreadTransition(false));
+    return () => cancelAnimationFrame(raf);
   }, [chapterIndex, activeBook.bookId, isSpreadMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save spread position whenever user turns pages
@@ -331,13 +724,13 @@ export default function ReaderView({
         0,
         Math.min(totalSpreads - 1, Math.floor(Math.max(0, untransformedX) / spreadMetrics.stepWidth))
       );
-      if (targetSpread !== currentSpread) {
+      if (targetSpread !== currentSpreadRef.current) {
         setCurrentSpread(targetSpread);
       }
     } else if (!isSpreadMode) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads, currentSpread]);
+  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads]);
 
   // Turn page / chapter helpers
   const goNextPageOrChapter = useCallback(() => {
@@ -460,13 +853,6 @@ export default function ReaderView({
       }
     });
   }, [chapterIndex, chapterLoading, isSpreadMode, activeBook.currentChapterIndex, activeBook.scrollRatio]);
-
-  // Auto-scroll active chapter in TOC when drawer opens
-  useEffect(() => {
-    if (navDrawerOpen && navTab === 'toc' && activeTocRef.current) {
-      activeTocRef.current.scrollIntoView({ block: 'center' });
-    }
-  }, [navDrawerOpen, navTab]);
 
   // Full Reader Keyboard Navigation
   useEffect(() => {
@@ -650,41 +1036,58 @@ export default function ReaderView({
     setVoiceSettings, toggleFullscreen, totalSpreads, ttsActive, ttsPlaying
   ]);
 
-  // Swipe gestures (angle-locked)
+  // Swipe gestures (angle-locked, ignored inside overlays/controls, zero per-pixel React state churn)
+  const overlayOpen =
+    navDrawerOpen || castDrawerOpen || aaOpen || customThemeModalOpen || inBookSearchOpen || !!lightboxImg || overflowMenuOpen;
+
   const handleTouchStart = (e: React.TouchEvent) => {
     handleManualScrollOverride();
-    if (!appSettings.swipeToSwitchChapter || e.touches.length !== 1) return;
+    if (!appSettings.swipeToSwitchChapter || overlayOpen || e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, select, textarea, button, a, [role="dialog"], [data-interactive], [data-no-swipe]')) {
+      touchStartRef.current = null;
+      return;
+    }
     touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    prevSwipeKeyRef.current = '';
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
     if (!touchStartRef.current || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - touchStartRef.current.x;
     const dy = e.touches[0].clientY - touchStartRef.current.y;
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.8) {
-      if (dx < 0 && (isSpreadMode ? currentSpread < totalSpreads - 1 || chapterIndex < activeBook.totalChapters - 1 : chapterIndex < activeBook.totalChapters - 1)) {
-        setSwipeHint({
+    let nextHint: { dir: 'next' | 'prev'; label: string } | null = null;
+    if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.9) {
+      if (dx < 0 && (isSpreadMode ? currentSpreadRef.current < totalSpreads - 1 || chapterIndex < activeBook.totalChapters - 1 : chapterIndex < activeBook.totalChapters - 1)) {
+        nextHint = {
           dir: 'next',
-          label: isSpreadMode && currentSpread < totalSpreads - 1 ? 'Next Page →' : `Next: Ch. ${chapterIndex + 2} →`
-        });
-      } else if (dx > 0 && (isSpreadMode ? currentSpread > 0 || chapterIndex > 0 : chapterIndex > 0)) {
-        setSwipeHint({
+          label: isSpreadMode && currentSpreadRef.current < totalSpreads - 1 ? 'Next Page →' : `Next: Ch. ${chapterIndex + 2} →`
+        };
+      } else if (dx > 0 && (isSpreadMode ? currentSpreadRef.current > 0 || chapterIndex > 0 : chapterIndex > 0)) {
+        nextHint = {
           dir: 'prev',
-          label: isSpreadMode && currentSpread > 0 ? '← Prev Page' : `← Prev: Ch. ${chapterIndex}`
-        });
+          label: isSpreadMode && currentSpreadRef.current > 0 ? '← Prev Page' : `← Prev: Ch. ${chapterIndex}`
+        };
       }
-    } else {
-      setSwipeHint(null);
+    }
+    const key = nextHint ? `${nextHint.dir}:${nextHint.label}` : '';
+    if (key !== prevSwipeKeyRef.current) {
+      prevSwipeKeyRef.current = key;
+      setSwipeHint(nextHint);
     }
   };
 
   const handleTouchEnd = () => {
-    if (swipeHint) {
-      if (swipeHint.dir === 'next') goNextPageOrChapter();
-      else goPrevPageOrChapter();
-    }
+    if (prevSwipeKeyRef.current.startsWith('next:')) goNextPageOrChapter();
+    else if (prevSwipeKeyRef.current.startsWith('prev:')) goPrevPageOrChapter();
     touchStartRef.current = null;
-    setSwipeHint(null);
+    if (prevSwipeKeyRef.current !== '') {
+      prevSwipeKeyRef.current = '';
+      setSwipeHint(null);
+    }
   };
 
   // Surface Theme & Light/Dark Chrome Detection (matches screenshot on light themes!)
@@ -734,126 +1137,69 @@ export default function ReaderView({
     return found;
   }, [scrubValue, activeBook.chapters]);
 
-  // Render chapter blocks (shared between Paginated Spread and Infinite Scroll)
-  const renderBlocks = () => (
-    <>
-      {chapterBlocks.map((blk) => {
-        if (blk.type === 'image') {
-          return (
-            <figure key={blk.blockIndex} className="my-5 text-center" data-interactive="true">
-              <img
-                src={blk.src}
-                alt={blk.alt}
-                onLoad={recomputeTotalSpreads}
-                onClick={() => setLightboxImg({ src: blk.src || '', alt: blk.alt || 'Illustration', zoom: 1 })}
-                style={isSpreadMode ? { maxHeight: `${Math.max(180, spreadMetrics.height - 90)}px` } : undefined}
-                className="max-w-full max-h-[72vh] mx-auto rounded-md shadow-sm cursor-zoom-in object-contain"
-              />
-            </figure>
-          );
-        }
-        if (blk.type === 'hr') {
-          return <hr key={blk.blockIndex} className="my-6 border-current opacity-20 w-1/3 mx-auto" />;
-        }
-        if (blk.type === 'heading') {
-          return (
-            <h2
-              key={blk.blockIndex}
-              className="text-center font-semibold tracking-wide my-3"
-              style={{ fontSize: blk.level === 1 || blk.level === 2 ? '1.22em' : '1.02em' }}
-            >
-              {blk.text}
-            </h2>
-          );
-        }
-        if (blk.type === 'blockquote') {
-          return (
-            <blockquote key={blk.blockIndex} className="my-3 pl-4 border-l-2 border-current/30 italic opacity-90">
-              {renderTextWithHighlights(blk.text || '', chapterHighlights)}
-            </blockquote>
-          );
-        }
+  // Pre-index segments by blockIndex ONCE per chapter load (replaces O(blocks * segments) render loop!)
+  const segmentsByBlock = useMemo(() => {
+    const map = new Map<number, IndexedSegment[]>();
+    for (let idx = 0; idx < chapterSegments.length; idx++) {
+      const s = chapterSegments[idx];
+      let arr = map.get(s.blockIndex);
+      if (!arr) {
+        arr = [];
+        map.set(s.blockIndex, arr);
+      }
+      arr.push({ ...s, flatIdx: idx });
+    }
+    return map;
+  }, [chapterSegments]);
 
-        const segs = chapterSegments
-          .map((s, idx) => ({ ...s, flatIdx: idx }))
-          .filter((s) => s.blockIndex === blk.blockIndex);
+  const activeBlockIndex = ttsActive ? (chapterSegments[activeSegmentIdx]?.blockIndex ?? -1) : -1;
+  const spreadMaxImgHeight = isSpreadMode ? Math.max(180, spreadMetrics.height - 90) : undefined;
 
-        return (
-          <p key={blk.blockIndex} className={isSpreadMode ? 'mb-2 indent-6' : 'mb-3.5 indent-6'}>
-            {segs.map((seg) => {
-              const isCur = ttsActive && seg.flatIdx === activeSegmentIdx;
-              const isSys = seg.speakerId === 'SYS';
-              const isThought = seg.mode === 't';
-              return (
-                <span
-                  key={seg.segmentId}
-                  id={`seg_${seg.segmentId}`}
-                  data-interactive={ttsActive && seg.isDialogue ? 'true' : undefined}
-                  onClick={(e) => {
-                    if (ttsActive && seg.isDialogue) {
-                      e.stopPropagation();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setEditingSegment({
-                        segment: seg,
-                        x: Math.min(window.innerWidth - 220, Math.max(12, r.left)),
-                        y: Math.min(window.innerHeight - 200, r.bottom + 6)
-                      });
-                    }
-                  }}
-                  className={`${
-                    isCur
-                      ? isLightTheme
-                        ? 'bg-[#5C9CE6]/25 rounded px-0.5'
-                        : 'bg-[#5C9CE6]/35 rounded px-0.5'
-                      : ''
-                  } ${
-                    isSys
-                      ? 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] bg-current/5 border border-current/20'
-                      : ''
-                  } ${isThought ? 'italic' : ''} ${
-                    ttsActive && seg.isDialogue ? 'cursor-pointer hover:underline decoration-dotted' : ''
-                  }`}
-                >
-                  {renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
-                </span>
-              );
-            })}
-            {blk.footnotes?.map((fn, i) => (
-              <button
-                key={i}
-                data-interactive="true"
-                aria-label={`Footnote ${fn.label}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveFootnote(fn);
-                }}
-                className="inline-block align-super text-[0.7em] font-bold text-[#4A78C2] hover:underline ml-0.5 px-0.5"
-              >
-                {fn.label}
-              </button>
-            ))}
-          </p>
-        );
-      })}
+  const handlePrevChapter = useCallback(() => {
+    setChapterIndex((c) => Math.max(0, c - 1));
+  }, [setChapterIndex]);
 
-      {/* Chapter End Navigation */}
-      <div className="chapter-end-nav mt-10 pt-5 border-t border-current/15 flex items-center justify-between gap-2" data-interactive="true">
-        <button
-          disabled={chapterIndex === 0}
-          onClick={() => setChapterIndex((c) => Math.max(0, c - 1))}
-          className="px-4 py-2 rounded-lg border border-current/20 text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-current/5"
-        >
-          <ChevronLeft className="w-4 h-4" /> Prev Ch.
-        </button>
-        <button
-          disabled={chapterIndex >= activeBook.totalChapters - 1}
-          onClick={() => setChapterIndex((c) => Math.min(activeBook.totalChapters - 1, c + 1))}
-          className="px-4 py-2 rounded-lg bg-[#212121] text-white text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-[#333]"
-        >
-          Next Ch. <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-    </>
+  const handleNextChapter = useCallback(() => {
+    setChapterIndex((c) => Math.min(activeBook.totalChapters - 1, c + 1));
+  }, [setChapterIndex, activeBook.totalChapters]);
+
+  const handleImageClick = useCallback((src: string, alt: string) => {
+    setLightboxImg({ src, alt, zoom: 1 });
+  }, []);
+
+  const handleSegmentClick = useCallback((seg: IndexedSegment, r: DOMRect) => {
+    setSpeakerFilter('');
+    setEditingSegment({
+      segment: seg,
+      x: Math.min(window.innerWidth - 224, Math.max(12, r.left)),
+      y: Math.min(window.innerHeight - 240, Math.max(12, r.bottom + 6))
+    });
+  }, []);
+
+  const handleFootnoteClick = useCallback((fn: FootnoteItem) => {
+    setActiveFootnote(fn);
+  }, []);
+
+  const chapterContentEl = (
+    <ChapterContent
+      chapterBlocks={chapterBlocks}
+      segmentsByBlock={segmentsByBlock}
+      chapterHighlights={chapterHighlights}
+      isSpreadMode={isSpreadMode}
+      isLightTheme={isLightTheme}
+      ttsActive={ttsActive}
+      activeSegmentIdx={ttsActive ? activeSegmentIdx : -1}
+      activeBlockIndex={activeBlockIndex}
+      spreadMaxImgHeight={spreadMaxImgHeight}
+      chapterIndex={chapterIndex}
+      totalChapters={activeBook.totalChapters}
+      onPrevChapter={handlePrevChapter}
+      onNextChapter={handleNextChapter}
+      onImageLoad={recomputeTotalSpreads}
+      onImageClick={handleImageClick}
+      onSegmentClick={handleSegmentClick}
+      onFootnoteClick={handleFootnoteClick}
+    />
   );
 
   // Header icon button helper
@@ -905,11 +1251,18 @@ export default function ReaderView({
 
   return (
     <div
-      className={`h-screen w-full flex flex-col relative overflow-hidden ${isLightTheme ? 'reader-light' : ''}`}
+      className={`h-[100dvh] w-full flex flex-col relative overflow-hidden ${isLightTheme ? 'reader-light' : ''}`}
       style={readerSurfaceStyle}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => {
+        touchStartRef.current = null;
+        if (prevSwipeKeyRef.current !== '') {
+          prevSwipeKeyRef.current = '';
+          setSwipeHint(null);
+        }
+      }}
     >
       {/* Brightness Dimmer Overlay */}
       {displaySettings.brightness < 100 && (
@@ -930,9 +1283,9 @@ export default function ReaderView({
         </div>
       )}
 
-      {/* Top Bar — Minimal screenshot-accurate single row in Spread mode, Material bar in Infinite Scroll */}
+      {/* Top Bar — Minimal single row in Spread mode, Material bar in Infinite Scroll */}
       <header
-        className={`fixed top-0 inset-x-0 z-30 h-12 sm:h-13 px-3 sm:px-4 flex items-center justify-between gap-2 transition-transform duration-200 ${headerClass} ${
+        className={`fixed top-0 inset-x-0 z-30 pt-[env(safe-area-inset-top)] min-h-[3rem] sm:min-h-[3.25rem] px-2.5 sm:px-4 flex items-center justify-between gap-2 transition-transform duration-200 will-change-transform ${headerClass} ${
           chromeVisible ? 'translate-y-0' : '-translate-y-full pointer-events-none'
         }`}
         style={isSpreadMode ? { backgroundColor: readerSurfaceStyle.backgroundColor } : undefined}
@@ -1136,7 +1489,8 @@ export default function ReaderView({
       {aaOpen && chromeVisible && (
         <div
           data-interactive="true"
-          className="fixed top-12 left-3 sm:left-24 z-40 w-[312px] rounded-xl bg-[#383838] text-[#ECECEC] shadow-2xl border border-white/10 overflow-hidden text-sm"
+          data-no-swipe="true"
+          className="fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-3 sm:left-24 z-40 w-[312px] max-w-[calc(100vw-24px)] rounded-xl bg-[#383838] text-[#ECECEC] shadow-2xl border border-white/10 overflow-hidden text-sm"
         >
           {/* Flow Selector: Auto / Book Spread (Screenshot UI) / Infinite Scroll */}
           <div className="p-3.5 border-b border-white/10">
@@ -1350,7 +1704,7 @@ export default function ReaderView({
       {/* ================================================================= */}
       {isSpreadMode ? (
         <div
-          className="flex-1 relative flex items-center justify-center pt-14 pb-9 overflow-hidden select-text"
+          className="flex-1 relative flex items-center justify-center pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))] overflow-hidden select-text touch-pan-y"
           onMouseUp={handleTextMouseUp}
           onClick={handleSurfaceClick}
         >
@@ -1380,20 +1734,20 @@ export default function ReaderView({
               >
                 <article
                   ref={spreadArticleRef}
-                  className="spread-content transition-transform duration-300 ease-out"
+                  className={`spread-content ${snapSpreadTransition ? '' : 'transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
                   style={{
                     columnWidth: `${spreadMetrics.columnWidth}px`,
                     columnCount,
                     columnGap: `${spreadMetrics.columnGap}px`,
                     height: `${spreadMetrics.height}px`,
-                    transform: `translateX(-${currentSpread * spreadMetrics.stepWidth}px)`,
+                    transform: `translate3d(-${currentSpread * spreadMetrics.stepWidth}px, 0, 0)`,
                     fontFamily: activeFontFamily,
                     fontSize: `${Math.round(18 * (displaySettings.textSizePct / 100))}px`,
                     lineHeight: displaySettings.lineSpacing,
                     textAlign: displaySettings.textAlign === 'original' ? 'justify' : displaySettings.textAlign
                   }}
                 >
-                  {renderBlocks()}
+                  {chapterContentEl}
                 </article>
               </div>
             )}
@@ -1425,7 +1779,7 @@ export default function ReaderView({
           onWheel={handleManualScrollOverride}
           onMouseUp={handleTextMouseUp}
           onClick={handleSurfaceClick}
-          className="flex-1 overflow-y-auto pt-14 pb-28"
+          className="flex-1 overflow-y-auto overscroll-y-contain pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]"
         >
           {chapterLoading ? (
             <div className="h-[75vh] flex items-center justify-center">
@@ -1443,7 +1797,7 @@ export default function ReaderView({
                 textAlign: displaySettings.textAlign === 'original' ? 'left' : displaySettings.textAlign
               }}
             >
-              {renderBlocks()}
+              {chapterContentEl}
             </article>
           )}
         </main>
@@ -1452,13 +1806,14 @@ export default function ReaderView({
       {/* Subtle Bottom Indicator in Paginated Spread Mode / Material Scrubber in Scroll Mode */}
       {isSpreadMode ? (
         <footer
-          className={`fixed bottom-0 inset-x-0 z-20 h-9 px-6 flex items-center justify-between text-[11px] opacity-55 hover:opacity-95 transition-opacity ${
+          data-no-swipe="true"
+          className={`fixed bottom-0 inset-x-0 z-20 pb-[env(safe-area-inset-bottom)] min-h-[2.5rem] px-4 sm:px-6 flex items-center justify-between text-[11px] opacity-65 hover:opacity-95 transition-opacity ${
             chromeVisible ? '' : 'opacity-0 pointer-events-none'
           }`}
           style={{ backgroundColor: readerSurfaceStyle.backgroundColor }}
         >
-          <span className="truncate max-w-[40%]">{currentChMeta?.title || `Chapter ${chapterIndex + 1}`}</span>
-          <div className="flex items-center gap-3 flex-1 max-w-xs mx-4">
+          <span className="truncate max-w-[35%]">{currentChMeta?.title || `Chapter ${chapterIndex + 1}`}</span>
+          <div className="flex items-center gap-3 flex-1 max-w-xs mx-3 py-2">
             <input
               type="range"
               aria-label="Jump to chapter"
@@ -1474,20 +1829,21 @@ export default function ReaderView({
                 if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
                 setScrubValue(null);
               }}
-              className="w-full h-1 accent-current cursor-pointer opacity-70"
+              className="w-full h-1.5 accent-current cursor-pointer opacity-75"
             />
           </div>
           <span className="font-mono whitespace-nowrap">
-            {spreadPageLabel} · Ch. {chapterIndex + 1}/{activeBook.totalChapters}
+            {spreadPageLabel} · {chapterIndex + 1}/{activeBook.totalChapters}
           </span>
         </footer>
       ) : (
         <footer
-          className={`fixed bottom-0 inset-x-0 z-30 px-4 py-2.5 bg-[#212121] text-[#ECECEC] border-t border-white/10 transition-transform duration-200 ${
-            chromeVisible ? 'translate-y-0' : 'translate-y-full'
+          data-no-swipe="true"
+          className={`fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[#212121] text-[#ECECEC] border-t border-white/10 transition-transform duration-200 will-change-transform ${
+            chromeVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'
           }`}
         >
-          <div className="flex items-center justify-between text-xs mb-1.5">
+          <div className="flex items-center justify-between text-xs mb-1">
             <span className="truncate pr-4 font-medium">
               {scrubPreviewChapter ? scrubPreviewChapter.title : currentChMeta?.title || `Chapter ${chapterIndex + 1}`}
             </span>
@@ -1497,31 +1853,40 @@ export default function ReaderView({
                 : `Ch. ${chapterIndex + 1}/${activeBook.totalChapters}`}
             </span>
           </div>
-          <input
-            type="range"
-            aria-label="Book progress scrubber"
-            min="1"
-            max={totalVirtualPages}
-            value={scrubValue !== null ? scrubValue : currentVirtualPage}
-            onChange={(e) => setScrubValue(Number(e.target.value))}
-            onMouseUp={() => {
-              if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-              setScrubValue(null);
-            }}
-            onTouchEnd={() => {
-              if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-              setScrubValue(null);
-            }}
-            className="w-full accent-white h-1.5 cursor-pointer"
-          />
+          <div className="py-1.5">
+            <input
+              type="range"
+              aria-label="Book progress scrubber"
+              min="1"
+              max={totalVirtualPages}
+              value={scrubValue !== null ? scrubValue : currentVirtualPage}
+              onChange={(e) => setScrubValue(Number(e.target.value))}
+              onMouseUp={() => {
+                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                setScrubValue(null);
+              }}
+              onTouchEnd={() => {
+                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                setScrubValue(null);
+              }}
+              className="w-full accent-white h-1.5 cursor-pointer block"
+            />
+          </div>
         </footer>
       )}
 
-      {/* Full-Cast TTS Mini-Player (with Phonon 31M / Gemini Flash indicator & Auto Page Turn toggle) */}
+      {/* Full-Cast TTS Mini-Player (positioned cleanly above footer + safe area on mobile!) */}
       {ttsActive && (
         <div
           data-interactive="true"
-          className="fixed bottom-12 sm:bottom-11 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 px-3.5 py-2 rounded-xl bg-[#212121]/95 text-white shadow-2xl border border-white/10 flex items-center justify-between gap-2 backdrop-blur-sm"
+          data-no-swipe="true"
+          className={`fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 px-3.5 py-2 rounded-xl bg-[#212121]/96 text-white shadow-2xl border border-white/10 flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
+            !chromeVisible
+              ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
+              : isSpreadMode
+                ? 'bottom-[calc(2.9rem+env(safe-area-inset-bottom))]'
+                : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
+          }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             {(() => {
@@ -1632,6 +1997,8 @@ export default function ReaderView({
       {/* Highlight Selection Popover */}
       {selectionPopover && (
         <div
+          data-interactive="true"
+          data-no-swipe="true"
           style={{ left: selectionPopover.x, top: selectionPopover.y }}
           className="fixed z-50 p-2 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 flex flex-col gap-2"
         >
@@ -1702,32 +2069,45 @@ export default function ReaderView({
       {/* Inline Speaker Reassignment Popover */}
       {editingSegment && (
         <div
+          data-interactive="true"
+          data-no-swipe="true"
           style={{ left: editingSegment.x, top: editingSegment.y }}
-          className="fixed z-50 w-52 p-2.5 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 text-xs"
+          className="fixed z-50 w-56 p-2.5 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 text-xs"
         >
           <div className="flex justify-between items-center mb-1.5">
             <span className="font-semibold">Reassign Speaker</span>
             <button onClick={() => setEditingSegment(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
           </div>
-          <div className="max-h-40 overflow-y-auto space-y-1">
+          {characters.length > 10 && (
+            <input
+              value={speakerFilter}
+              onChange={(e) => setSpeakerFilter(e.target.value)}
+              placeholder="Filter cast..."
+              className="w-full px-2 py-1 mb-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+            />
+          )}
+          <div className="max-h-44 overflow-y-auto overscroll-contain space-y-1">
             {[
               { id: 'N', name: 'Narrator' },
               { id: 'SYS', name: 'System' },
               ...characters.map((c) => ({ id: c.characterId, name: c.canonicalName }))
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => {
-                  onReassignSpeaker(editingSegment.segment.segmentId, opt.id);
-                  setEditingSegment(null);
-                }}
-                className={`w-full text-left px-2 py-1.5 rounded-lg ${
-                  editingSegment.segment.speakerId === opt.id ? 'bg-[#F07178] text-white' : 'hover:bg-white/10'
-                }`}
-              >
-                {opt.name}
-              </button>
-            ))}
+            ]
+              .filter((opt) => !speakerFilter.trim() || opt.name.toLowerCase().includes(speakerFilter.toLowerCase()))
+              .slice(0, 60)
+              .map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => {
+                    onReassignSpeaker(editingSegment.segment.segmentId, opt.id);
+                    setEditingSegment(null);
+                  }}
+                  className={`w-full text-left px-2 py-1.5 rounded-lg ${
+                    editingSegment.segment.speakerId === opt.id ? 'bg-[#F07178] text-white' : 'hover:bg-white/10'
+                  }`}
+                >
+                  {opt.name}
+                </button>
+              ))}
           </div>
         </div>
       )}
@@ -1756,12 +2136,12 @@ export default function ReaderView({
         </div>
       )}
 
-      {/* 3-Tab Right Navigation Drawer */}
+      {/* 3-Tab Right Navigation Drawer (Virtualized TOC handles 1,000+ chapters effortlessly on mobile!) */}
       {navDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Book Navigation">
+        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Book Navigation" data-no-swipe="true">
           <div className="fixed inset-0 bg-black/50" onClick={() => setNavDrawerOpen(false)} />
-          <aside className="relative z-10 w-80 sm:w-96 max-w-[90vw] h-full bg-[#212121] text-[#ECECEC] flex flex-col shadow-2xl">
-            <div className="grid grid-cols-3 border-b border-white/10">
+          <aside className="relative z-10 w-80 sm:w-96 max-w-[90vw] h-[100dvh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#212121] text-[#ECECEC] flex flex-col shadow-2xl will-change-transform">
+            <div className="grid grid-cols-3 border-b border-white/10 flex-shrink-0">
               {[
                 { id: 'toc' as const, icon: List, label: 'TOC (1)' },
                 { id: 'highlights' as const, icon: Highlighter, label: 'Highlights (2)' },
@@ -1779,23 +2159,19 @@ export default function ReaderView({
                 </button>
               ))}
             </div>
-            <div className="flex-1 overflow-y-auto p-2">
-              {navTab === 'toc' &&
-                activeBook.chapters.map((c) => (
-                  <button
-                    key={c.index}
-                    ref={c.index === chapterIndex ? activeTocRef : null}
-                    onClick={() => {
-                      setChapterIndex(c.index);
-                      setNavDrawerOpen(false);
-                    }}
-                    className={`w-full text-left px-3.5 py-3 rounded-lg text-sm border-b border-white/5 truncate ${
-                      c.index === chapterIndex ? 'text-[#5C9CE6] font-semibold bg-[#5C9CE6]/10' : 'text-white/85 hover:bg-white/5'
-                    }`}
-                  >
-                    {c.title}
-                  </button>
-                ))}
+            {navTab === 'toc' ? (
+              <div className="flex-1 min-h-0">
+                <VirtualTocList
+                  chapters={activeBook.chapters}
+                  activeChapterIndex={chapterIndex}
+                  onSelectChapter={(idx) => {
+                    setChapterIndex(idx);
+                    setNavDrawerOpen(false);
+                  }}
+                />
+              </div>
+            ) : (
+            <div className="flex-1 overflow-y-auto overscroll-contain p-2">
               {navTab === 'highlights' && (
                 <div className="space-y-2 p-2">
                   {highlights.length === 0 && (
@@ -1856,6 +2232,7 @@ export default function ReaderView({
                 </div>
               )}
             </div>
+            )}
           </aside>
         </div>
       )}
@@ -1870,12 +2247,21 @@ export default function ReaderView({
         pendingMerges={pendingMerges}
         aiSettings={aiSettings}
         voiceSettings={voiceSettings}
+        setVoiceSettings={setVoiceSettings}
         activeModelId={activeModelId}
         availableVoices={availableVoices}
         phononVoices={phononVoices}
+        geminiTextPool={geminiTextPool}
+        setGeminiTextPool={setGeminiTextPool}
+        geminiTtsPool={geminiTtsPool}
+        scanningModels={scanningModels}
+        onScanGeminiModels={onScanGeminiModels}
         batchStatus={batchStatus}
         audioCacheEntries={audioCacheEntries}
         audioDownloadStatus={audioDownloadStatus}
+        matchingPreset={matchingPreset}
+        onApplyPreset={onApplyPreset}
+        onPreviewVoice={onPreviewVoice}
         onRunBatch={onRunBatch}
         onPauseBatch={onPauseBatch}
         onDownloadAudioBatch={onDownloadAudioBatch}

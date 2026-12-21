@@ -60,12 +60,55 @@ export function supportsSpeechMetadata(modelId: string): boolean {
   return s.includes('gemini-3.8') || s.includes('gemini-3.');
 }
 
-// Known safe defaults used only before/if live discovery has not run yet
+// Known safe 3.x defaults used only before/if live discovery has not run yet.
+// Legacy 2.5 TTS is intentionally excluded from defaults so audio never silently downgrades.
 export const DEFAULT_GEMINI_TTS_FALLBACKS = [
   'gemini-3.8-flash-lite-tts',
-  'gemini-3.8-flash-tts',
-  'gemini-2.5-flash-preview-tts'
+  'gemini-3.8-flash-tts'
 ];
+
+export const KNOWN_GEMINI_TTS_PRESETS = [
+  { id: 'gemini-3.8-flash-tts', label: 'Gemini 3.8 Flash TTS (Best quality)' },
+  { id: 'gemini-3.8-flash-lite-tts', label: 'Gemini 3.8 Flash-Lite TTS (Fastest 3.x)' },
+  { id: 'gemini-2.5-flash-preview-tts', label: 'Gemini 2.5 Flash Preview TTS (Legacy · Retires Jan 30, 2027)' }
+];
+
+export function isLegacy25TtsModel(modelId: string): boolean {
+  return modelId.toLowerCase().includes('2.5') && modelId.toLowerCase().includes('tts');
+}
+
+export function buildGeminiTtsCandidateList(
+  discoveredPool: ModelEntry[],
+  options: {
+    preferredModel?: string;
+    lockModel?: boolean;
+    allow25Fallback?: boolean;
+  }
+): string[] {
+  const preferred = (options.preferredModel || '').trim();
+  const lock = !!options.lockModel && !!preferred;
+  if (lock) return [preferred];
+
+  const discoveredIds = rankGeminiModels(
+    discoveredPool.filter((m) => m.status !== 'unavailable')
+  ).map((m) => m.id);
+
+  const basePool = discoveredIds.length > 0 ? discoveredIds : [...DEFAULT_GEMINI_TTS_FALLBACKS];
+  const filtered = options.allow25Fallback
+    ? basePool
+    : basePool.filter((id) => !isLegacy25TtsModel(id));
+
+  const out: string[] = [];
+  if (preferred) out.push(preferred);
+  for (const id of filtered) {
+    if (!out.includes(id)) out.push(id);
+  }
+  // If user enabled 2.5 fallback or everything else was filtered out and 2.5 exists in discovered pool
+  if (out.length === 0) {
+    return options.allow25Fallback ? basePool : [...DEFAULT_GEMINI_TTS_FALLBACKS];
+  }
+  return out;
+}
 
 export const DEFAULT_GEMINI_TEXT_FALLBACKS = [
   'gemini-3.8-flash-lite',

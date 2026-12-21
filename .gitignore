@@ -24,3 +24,7 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Generated local EPUB processing reports & scratch outputs
+processed/
+scripts/out/

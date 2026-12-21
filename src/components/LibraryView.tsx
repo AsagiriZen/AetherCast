@@ -112,9 +112,7 @@ export default function LibraryView({
     return items;
   }, [filteredBooks, groupBySeries, activeSeriesId, libViewMode, seriesList]);
 
-  useEffect(() => {
-    setFocusedIdx((cur) => Math.max(0, Math.min(cur, Math.max(0, libraryDisplayItems.length - 1))));
-  }, [libraryDisplayItems.length]);
+  const safeFocusedIdx = Math.max(0, Math.min(focusedIdx, Math.max(0, libraryDisplayItems.length - 1)));
 
   // Measure actual grid column count for accurate ArrowUp/ArrowDown navigation
   const getColCount = () => {
@@ -174,15 +172,15 @@ export default function LibraryView({
       } else if (total > 0 && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
         e.preventDefault();
         const cols = getColCount();
-        let next = focusedIdx;
-        if (e.key === 'ArrowRight') next = Math.min(total - 1, focusedIdx + 1);
-        else if (e.key === 'ArrowLeft') next = Math.max(0, focusedIdx - 1);
-        else if (e.key === 'ArrowDown') next = Math.min(total - 1, focusedIdx + cols);
-        else if (e.key === 'ArrowUp') next = Math.max(0, focusedIdx - cols);
+        let next = safeFocusedIdx;
+        if (e.key === 'ArrowRight') next = Math.min(total - 1, safeFocusedIdx + 1);
+        else if (e.key === 'ArrowLeft') next = Math.max(0, safeFocusedIdx - 1);
+        else if (e.key === 'ArrowDown') next = Math.min(total - 1, safeFocusedIdx + cols);
+        else if (e.key === 'ArrowUp') next = Math.max(0, safeFocusedIdx - cols);
         setFocusedIdx(next);
         itemRefs.current[next]?.focus();
       } else if (e.key === 'Enter' && total > 0 && document.activeElement === document.body) {
-        const it = libraryDisplayItems[focusedIdx];
+        const it = libraryDisplayItems[safeFocusedIdx];
         if (it?.kind === 'series') setActiveSeriesId(it.series.id);
         else if (it?.kind === 'book') onOpenBook(it.book);
       }
@@ -193,7 +191,7 @@ export default function LibraryView({
     activeSeriesId,
     assignSeriesBook,
     books,
-    focusedIdx,
+    safeFocusedIdx,
     libDrawerOpen,
     libMenuOpen,
     libSearchOpen,
@@ -212,9 +210,9 @@ export default function LibraryView({
       : 'All Books';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#212121] text-[#ECECEC]">
+    <div className="min-h-[100dvh] flex flex-col bg-[#212121] text-[#ECECEC] overflow-x-hidden">
       {/* Material Top App Bar */}
-      <header className="sticky top-0 z-30 h-14 px-3 sm:px-5 bg-[#212121] border-b border-white/5 flex items-center justify-between gap-2 shadow-sm">
+      <header className="sticky top-0 z-30 min-h-[3.5rem] pt-[env(safe-area-inset-top)] px-3 sm:px-5 bg-[#212121] border-b border-white/5 flex items-center justify-between gap-2 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           {activeSeriesId ? (
             <button
@@ -398,6 +396,8 @@ export default function LibraryView({
             <img
               src={books[0].coverDataUrl}
               alt={books[0].title}
+              loading="lazy"
+              decoding="async"
               className="w-11 h-16 rounded object-cover shadow flex-shrink-0"
             />
             <div className="flex-1 min-w-0">
@@ -465,6 +465,8 @@ export default function LibraryView({
                         <img
                           src={topBook.coverDataUrl}
                           alt={item.series.name}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                         <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold backdrop-blur-sm">
@@ -507,7 +509,7 @@ export default function LibraryView({
                     className="w-full text-left block rounded-md"
                   >
                     <div className="aspect-[2/3] relative overflow-hidden bg-[#1A1A1A]">
-                      <img src={b.coverDataUrl} alt={b.title} className="w-full h-full object-cover" />
+                      <img src={b.coverDataUrl} alt={b.title} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       {b.volumeNumber && (
                         <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
                           Vol. {b.volumeNumber}
@@ -536,7 +538,7 @@ export default function LibraryView({
                       setAssignVolDraft(b.volumeNumber ? String(b.volumeNumber) : '');
                     }}
                     aria-label={`Series & options for ${b.title}`}
-                    className="absolute top-1.5 right-1.5 p-1.5 rounded-full bg-black/60 text-white/85 hover:bg-black/85 opacity-0 group-hover:opacity-100 focus:opacity-100 transition"
+                    className="absolute top-1.5 right-1.5 p-2 rounded-full bg-black/65 text-white/90 hover:bg-black/85 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition active:scale-95"
                   >
                     <MoreVertical className="w-3.5 h-3.5" />
                   </button>
@@ -557,7 +559,7 @@ export default function LibraryView({
                   onClick={() => onOpenBook(b)}
                   className="flex-1 flex items-center gap-3.5 text-left min-w-0 rounded-lg"
                 >
-                  <img src={b.coverDataUrl} alt={b.title} className="w-11 h-16 rounded object-cover flex-shrink-0" />
+                  <img src={b.coverDataUrl} alt={b.title} loading="lazy" decoding="async" className="w-11 h-16 rounded object-cover flex-shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium truncate">{b.title}</p>
                     <p className="text-xs text-white/55 truncate">{b.author}</p>
@@ -587,7 +589,7 @@ export default function LibraryView({
       <button
         onClick={onImportClick}
         aria-label="Import EPUB file"
-        className="fixed bottom-6 right-6 z-30 w-14 h-14 rounded-full bg-[#F07178] hover:bg-[#e56068] text-white shadow-xl flex items-center justify-center transition transform hover:scale-105"
+        className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-5 sm:right-6 z-30 w-14 h-14 rounded-full bg-[#F07178] hover:bg-[#e56068] active:scale-95 text-white shadow-xl flex items-center justify-center transition transform hover:scale-105"
         title="Import EPUB (I)"
       >
         <Plus className="w-6 h-6" />
@@ -597,7 +599,7 @@ export default function LibraryView({
       {libDrawerOpen && (
         <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Library Navigation">
           <div className="fixed inset-0 bg-black/50" onClick={() => setLibDrawerOpen(false)} />
-          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-[#212121] text-[#ECECEC] p-4 flex flex-col shadow-2xl">
+          <aside className="relative z-10 w-72 max-w-[85vw] h-[100dvh] bg-[#212121] text-[#ECECEC] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col shadow-2xl overscroll-contain">
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
               <span className="font-semibold text-base flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-[#F07178]" /> AetherRead

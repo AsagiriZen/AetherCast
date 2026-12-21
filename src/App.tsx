@@ -30,11 +30,20 @@ import {
 import { createDemoSeed, generateCoverSvg } from './data/demoBooks';
 import {
   disposeFoliateHandle,
+  getCachedParsedChapter,
   getRawChapterSource,
+  loadAndParseChapter,
   parseChapterToRichBlocks,
   parseEpubWithFoliate,
+  prefetchChapter,
   registerFoliateHandle
 } from './epub/epubEngine';
+import {
+  applyCompactScriptToSegments,
+  buildCharactersFromPreset,
+  findMatchingCastPreset,
+  loadPresetCompactScripts
+} from './data/castPresets';
 import { discoverGeminiModels } from './ai/geminiModels';
 import {
   buildCompactLlmInput,
@@ -93,6 +102,9 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   narratorGeminiVoice: 'Charon',
   narratorPhononVoice: 'Hugh',
   narratorKokoroVoice: 'am_michael',
+  geminiTtsModel: '',
+  geminiTtsLockModel: false,
+  geminiTtsAllow25Fallback: false,
   globalRate: 1.0,
   autoPageTurn: true,
   prefetchCount: 3,
@@ -185,9 +197,40 @@ export default function App() {
   const ttsEngineRef = useRef<FullCastAudioEngine | null>(null);
   const activeBookRef = useRef<BookRecord | null>(null);
   const chapterIndexRef = useRef(0);
+  const pendingSaveBookRef = useRef<BookRecord | null>(null);
+  const savePositionTimerRef = useRef<number | null>(null);
 
   activeBookRef.current = activeBook;
   chapterIndexRef.current = chapterIndex;
+
+  // Flush any deferred reading position write to IndexedDB (never triggers mid-scroll React re-renders!)
+  const flushPendingPositionSave = useCallback(async () => {
+    if (savePositionTimerRef.current !== null) {
+      clearTimeout(savePositionTimerRef.current);
+      savePositionTimerRef.current = null;
+    }
+    const pending = pendingSaveBookRef.current;
+    if (!pending) return;
+    pendingSaveBookRef.current = null;
+    try {
+      await db.books.put(pending);
+    } catch {
+      // Ignore transient IDB errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flushPendingPositionSave();
+    };
+    window.addEventListener('pagehide', flushPendingPositionSave);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingPositionSave);
+      document.removeEventListener('visibilitychange', onHide);
+      flushPendingPositionSave();
+    };
+  }, [flushPendingPositionSave]);
 
   const showToast = useCallback((msg: string, type: 'info' | 'success' | 'error' = 'info') => {
     setToast({ msg, type });
@@ -433,8 +476,23 @@ export default function App() {
           storageBackend: saved.storage
         };
         await db.books.put(newBook);
+
+        // Auto-apply curated cast preset (e.g. A Regressor's Tale of Cultivation) with unique canon-matched voices
+        const matchedPreset = findMatchingCastPreset(newBook);
+        if (matchedPreset) {
+          const presetChars = buildCharactersFromPreset(matchedPreset, bookId);
+          await db.characters.bulkPut(presetChars);
+          newBook.highestAnalyzedChapter = Math.max(0, newBook.totalChapters - 1);
+          await db.books.put(newBook);
+          loadPresetCompactScripts(matchedPreset).catch(() => {});
+          showToast(
+            `Imported "${meta.title}" + ${presetChars.length} unique canon-matched voices!`,
+            'success'
+          );
+        } else {
+          showToast(`Imported "${meta.title}" (${meta.chapters.length} ch. · ${saved.storage.toUpperCase()})`, 'success');
+        }
         setBooks((prev) => [newBook, ...prev]);
-        showToast(`Imported "${meta.title}" (${meta.chapters.length} ch. · ${saved.storage.toUpperCase()})`, 'success');
       } catch (err: any) {
         showToast(`Import failed: ${err?.message || 'Invalid EPUB'}`, 'error');
       }
@@ -444,14 +502,15 @@ export default function App() {
   // Rolling 10-Chapter Speaker Attribution Engine (1 ch/call, 4.5s pacing, mega-chapter splitting)
   const analyzeSingleChapter = useCallback(
     async (book: BookRecord, chIdx: number, currentChars: CharacterRecord[]) => {
-      const { html, chapterPath, loadBlobFn } = await getRawChapterSource(book, chIdx);
+      const { html, chapterPath, loadBlobFn, italicClasses } = await getRawChapterSource(book, chIdx);
       // Do NOT cache images during background attribution!
       const { segments: baseSegs } = await parseChapterToRichBlocks(
         html,
         chapterPath,
         loadBlobFn,
         blobUrlCacheRef.current,
-        false
+        false,
+        italicClasses
       );
       const hasDialogue = baseSegs.some((s) => s.isDialogue && s.speakerId !== 'SYS');
 
@@ -723,8 +782,9 @@ export default function App() {
     [showToast]
   );
 
-  // Open Book
+  // Open Book (auto-applies matching curated cast preset if cast is empty)
   const openBook = async (book: BookRecord) => {
+    await flushPendingPositionSave();
     ttsEngineRef.current?.stop(true);
     setTtsActive(false);
     setTtsPlaying(false);
@@ -739,57 +799,187 @@ export default function App() {
     setPendingMerges([]);
     setView('reader');
 
-    const [chars, bms, hls, audioList] = await Promise.all([
+    let [chars, bms, hls, audioList] = await Promise.all([
       db.characters.where('bookId').equals(book.bookId).toArray(),
       db.bookmarks.where('bookId').equals(book.bookId).toArray(),
       db.highlights.where('bookId').equals(book.bookId).toArray(),
       listBookAudioCache(book.bookId)
     ]);
+
+    const preset = findMatchingCastPreset(book);
+    if (preset && chars.length === 0) {
+      chars = buildCharactersFromPreset(preset, book.bookId);
+      await db.characters.bulkPut(chars);
+      const updatedBook = { ...book, highestAnalyzedChapter: Math.max(book.highestAnalyzedChapter ?? -1, book.totalChapters - 1) };
+      await db.books.put(updatedBook);
+      activeBookRef.current = updatedBook;
+      setActiveBook(updatedBook);
+      setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
+      showToast(`Applied ${chars.length} unique canon-matched voices for "${book.title}"!`, 'success');
+    }
+    if (preset) loadPresetCompactScripts(preset).catch(() => {});
+
     setCharacters(chars);
     setBookmarks(bms);
     setHighlights(hls);
     setAudioCacheEntries(audioList);
   };
 
-  // Load Active Chapter lazily via foliate-js + Trigger rolling 10-chapter analysis around Ch. 7–8
+  const handleApplyPreset = useCallback(async () => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    const preset = findMatchingCastPreset(book);
+    if (!preset) return;
+    const presetChars = buildCharactersFromPreset(preset, book.bookId);
+    // Replace stale pre-preset characters & cached scripts so every chapter uses the curated voices/speakers
+    await Promise.all([
+      db.characters.where('bookId').equals(book.bookId).delete(),
+      db.chapterScripts.where('bookId').equals(book.bookId).delete()
+    ]);
+    await db.characters.bulkPut(presetChars);
+    setCharacters(presetChars);
+
+    // Immediately re-tag the currently open chapter from the compact speaker-tag preset
+    const curCh = chapterIndexRef.current;
+    const payload = await loadPresetCompactScripts(preset);
+    if (payload?.chapters?.[String(curCh)]) {
+      try {
+        const { segments } = await loadAndParseChapter(book, curCh, blobUrlCacheRef.current, true);
+        const retagged = applyCompactScriptToSegments(
+          segments,
+          payload.chapters[String(curCh)],
+          payload.keys,
+          preset.presetId
+        );
+        await db.chapterScripts.put({
+          id: `${book.bookId}::${curCh}`,
+          bookId: book.bookId,
+          chapterIndex: curCh,
+          segments: retagged,
+          analyzedAt: Date.now(),
+          provider: 'preset-rtoc'
+        });
+        setChapterSegments(retagged);
+      } catch {
+        // Chapter will still re-tag automatically on next open
+      }
+    }
+
+    const updatedBook = { ...book, highestAnalyzedChapter: Math.max(book.highestAnalyzedChapter ?? -1, book.totalChapters - 1) };
+    await db.books.put(updatedBook);
+    activeBookRef.current = updatedBook;
+    setActiveBook(updatedBook);
+    setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
+    if (preset.narrator) {
+      setVoiceSettings((v) => ({
+        ...v,
+        narratorGeminiVoice: preset.narrator!.geminiVoice,
+        narratorKokoroVoice: preset.narrator!.kokoroVoice,
+        narratorPhononVoice: preset.narrator!.phononVoice
+      }));
+    }
+    showToast(`Applied ${presetChars.length} unique voices & refreshed all chapter tags!`, 'success');
+  }, [showToast]);
+
+  const handlePreviewVoice = useCallback(
+    (
+      text: string,
+      override: {
+        voiceId?: string;
+        geminiVoice?: string;
+        phononVoice?: string;
+        kokoroVoice?: string;
+        pitch?: number;
+        speed?: number;
+      }
+    ) => {
+      ttsEngineRef.current?.previewVoice(text, override);
+    },
+    []
+  );
+
+  // Load Active Chapter lazily via foliate-js (LRU cached + idle prefetch of adjacent chapters for zero stutter!)
   useEffect(() => {
     if (view !== 'reader' || !activeBook) return;
     let cancelled = false;
+    const bookSnapshot = activeBook;
 
     async function load() {
-      setChapterLoading(true);
+      // Only flash spinner if the chapter isn't already warm in our LRU parsed cache
+      const warm = getCachedParsedChapter(bookSnapshot.bookId, chapterIndex);
+      if (!warm) setChapterLoading(true);
       try {
-        const { html, chapterPath, loadBlobFn } = await getRawChapterSource(activeBook!, chapterIndex);
-        if (cancelled) return;
-        const { blocks, segments } = await parseChapterToRichBlocks(
-          html,
-          chapterPath,
-          loadBlobFn,
+        const { blocks, segments } = await loadAndParseChapter(
+          bookSnapshot,
+          chapterIndex,
           blobUrlCacheRef.current,
           true
         );
         if (cancelled) return;
         setChapterBlocks(blocks);
 
-        const saved = await db.chapterScripts.get(`${activeBook!.bookId}::${chapterIndex}`);
-        const effectiveSegs = saved?.segments || segments;
+        let effectiveSegs = segments;
+        const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
+        if (saved?.segments) {
+          effectiveSegs = saved.segments;
+        } else {
+          // Lazily apply compact zero-text speaker-tag index from built-in preset if available
+          const preset = findMatchingCastPreset(bookSnapshot);
+          if (preset) {
+            const payload = await loadPresetCompactScripts(preset);
+            if (!cancelled && payload?.chapters?.[String(chapterIndex)]) {
+              effectiveSegs = applyCompactScriptToSegments(
+                segments,
+                payload.chapters[String(chapterIndex)],
+                payload.keys,
+                preset.presetId
+              );
+              db.chapterScripts
+                .put({
+                  id: `${bookSnapshot.bookId}::${chapterIndex}`,
+                  bookId: bookSnapshot.bookId,
+                  chapterIndex,
+                  segments: effectiveSegs,
+                  analyzedAt: Date.now(),
+                  provider: 'preset-rtoc'
+                })
+                .catch(() => {});
+            }
+          }
+        }
+        if (cancelled) return;
         setChapterSegments(effectiveSegs);
 
-        // Auto-continue TTS across chapters seamlessly (no setTimeout so background tabs don't stall)
+        // Auto-continue TTS across chapters seamlessly
         if (pendingAutoPlayOnChapterRef.current) {
           pendingAutoPlayOnChapterRef.current = false;
           setActiveSegmentIdx(0);
           setTtsActive(true);
-          ttsEngineRef.current?.start(activeBook!.bookId, chapterIndex, effectiveSegs, 0);
+          ttsEngineRef.current?.start(bookSnapshot.bookId, chapterIndex, effectiveSegs, 0);
         }
 
-        const highest = activeBook!.highestAnalyzedChapter ?? -1;
-        const bSize = Math.max(1, Math.min(100, aiSettings.batchSize || 10));
-        const leadThreshold = Math.min(4, Math.max(2, Math.floor(bSize * 0.3)));
-        if (highest < 0) runBatchAnalysis(activeBook!, chapterIndex, bSize);
-        else if (chapterIndex >= highest - leadThreshold && highest < activeBook!.totalChapters - 1) {
-          runBatchAnalysis(activeBook!, highest + 1, bSize);
+        const presetMatch = findMatchingCastPreset(bookSnapshot);
+        if (!presetMatch) {
+          const highest = bookSnapshot.highestAnalyzedChapter ?? -1;
+          const bSize = Math.max(1, Math.min(100, aiSettings.batchSize || 10));
+          const leadThreshold = Math.min(4, Math.max(2, Math.floor(bSize * 0.3)));
+          if (highest < 0) runBatchAnalysis(bookSnapshot, chapterIndex, bSize);
+          else if (chapterIndex >= highest - leadThreshold && highest < bookSnapshot.totalChapters - 1) {
+            runBatchAnalysis(bookSnapshot, highest + 1, bSize);
+          }
         }
+
+        // Prefetch next & previous chapters during browser idle time so switching feels instant!
+        const scheduleIdle = (fn: () => void) => {
+          const ric = (window as any).requestIdleCallback;
+          if (typeof ric === 'function') return ric(fn, { timeout: 1200 });
+          return window.setTimeout(fn, 250);
+        };
+        scheduleIdle(() => {
+          if (cancelled) return;
+          prefetchChapter(bookSnapshot, chapterIndex + 1, blobUrlCacheRef.current);
+          prefetchChapter(bookSnapshot, chapterIndex - 1, blobUrlCacheRef.current);
+        });
       } catch (err: any) {
         showToast(`Failed to load chapter: ${err?.message || 'error'}`, 'error');
       } finally {
@@ -804,9 +994,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, activeBook?.bookId, chapterIndex]);
 
-  // Save Reading Position (both scrollRatio and spreadIndex)
+  // Save Reading Position WITHOUT triggering full App/ReaderView re-renders during scroll or page turns!
   const handleSavePosition = useCallback(
-    async (chIdx: number, scrollTop: number, scrollHeight: number, clientHeight: number, spreadIdx?: number) => {
+    (chIdx: number, scrollTop: number, scrollHeight: number, clientHeight: number, spreadIdx?: number) => {
       const book = activeBookRef.current;
       if (!book) return;
       const maxScroll = Math.max(1, scrollHeight - clientHeight);
@@ -822,11 +1012,14 @@ export default function App() {
         status,
         lastReadAt: Date.now()
       };
-      await db.books.put(updated);
-      setActiveBook(updated);
-      setBooks((prev) => prev.map((b) => (b.bookId === updated.bookId ? updated : b)));
+      activeBookRef.current = updated;
+      pendingSaveBookRef.current = updated;
+      if (savePositionTimerRef.current !== null) clearTimeout(savePositionTimerRef.current);
+      savePositionTimerRef.current = window.setTimeout(() => {
+        flushPendingPositionSave();
+      }, 900);
     },
-    []
+    [flushPendingPositionSave]
   );
 
   // TTS Controls + Media Session API
@@ -884,13 +1077,15 @@ export default function App() {
   }, [ttsActive, ttsPlaying, activeBook, chapterIndex, activeSegmentIdx, handleStartTts, handleStopTts]);
 
   // Cast, Merge, Highlights, Bookmarks & Library Mutations
-  const handleUpdateCharacter = async (charId: string, patch: Partial<CharacterRecord>) => {
-    const t = characters.find((c) => c.characterId === charId);
-    if (!t) return;
-    const u = { ...t, ...patch };
-    await db.characters.put(u);
-    setCharacters((prev) => prev.map((c) => (c.characterId === charId ? u : c)));
-  };
+  const handleUpdateCharacter = useCallback(async (charId: string, patch: Partial<CharacterRecord>) => {
+    setCharacters((prev) => {
+      const t = prev.find((c) => c.characterId === charId);
+      if (!t) return prev;
+      const u = { ...t, ...patch };
+      db.characters.put(u).catch(() => {});
+      return prev.map((c) => (c.characterId === charId ? u : c));
+    });
+  }, []);
 
   const handleMergeCharacters = async (fromId: string, toId: string) => {
     if (!fromId || !toId || fromId === toId || !activeBook) return;
@@ -1088,9 +1283,60 @@ export default function App() {
     []
   );
 
+  const handleReaderChapterChange = useCallback((val: number | ((prev: number) => number)) => {
+    flushPendingPositionSave();
+    setChapterIndex((prev) => {
+      const next = typeof val === 'function' ? val(prev) : val;
+      if (next !== prev && ttsPlaying) {
+        pendingAutoPlayOnChapterRef.current = true;
+        ttsEngineRef.current?.stop(false, true);
+      }
+      return next;
+    });
+  }, [ttsPlaying, flushPendingPositionSave]);
+
+  const handleBackToLibrary = useCallback(async () => {
+    handleStopTts(true);
+    await flushPendingPositionSave();
+    const latest = activeBookRef.current;
+    if (latest) {
+      setBooks((prev) =>
+        prev
+          .map((b) => (b.bookId === latest.bookId ? latest : b))
+          .sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0))
+      );
+    }
+    setView('library');
+  }, [handleStopTts, flushPendingPositionSave]);
+
+  const handleOpenSettingsFromReader = useCallback(() => {
+    flushPendingPositionSave();
+    setPreviousView('reader');
+    setView('settings');
+  }, [flushPendingPositionSave]);
+
+  const handleOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
+
+  const handleRunBatchFromReader = useCallback(
+    (start: number, count: number, force?: boolean) => {
+      if (activeBookRef.current) runBatchAnalysis(activeBookRef.current, start, count, force);
+    },
+    [runBatchAnalysis]
+  );
+
+  const handlePauseBatch = useCallback(() => {
+    batchAbortRef.current = true;
+  }, []);
+
+  const handleDismissMerge = useCallback((m: PendingMerge) => {
+    setPendingMerges((p) => p.filter((x) => !(x.fromId === m.fromId && x.toId === m.toId)));
+  }, []);
+
+  const activeMatchingPreset = activeBook ? findMatchingCastPreset(activeBook) : null;
+
   return (
     <div
-      className="min-h-screen w-full bg-[#212121] text-[#ECECEC] font-sans"
+      className="min-h-[100dvh] w-full bg-[#212121] text-[#ECECEC] font-sans overflow-x-hidden"
       onDragOver={(e) => {
         e.preventDefault();
         if (view === 'library') setIsDraggingFile(true);
@@ -1131,13 +1377,13 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full bg-[#323232] text-white shadow-xl border border-white/10 text-xs font-medium flex items-center gap-2 pointer-events-none">
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] max-w-[calc(100vw-24px)] px-4 py-2 rounded-full bg-[#323232] text-white shadow-xl border border-white/10 text-xs font-medium flex items-center gap-2 pointer-events-none">
           {toast.type === 'error' ? (
-            <AlertCircle className="w-4 h-4 text-[#F07178]" />
+            <AlertCircle className="w-4 h-4 text-[#F07178] flex-shrink-0" />
           ) : (
-            <Check className="w-4 h-4 text-emerald-400" />
+            <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
           )}
-          <span>{toast.msg}</span>
+          <span className="truncate">{toast.msg}</span>
         </div>
       )}
 
@@ -1167,13 +1413,7 @@ export default function App() {
         <ReaderView
           activeBook={activeBook}
           chapterIndex={chapterIndex}
-          setChapterIndex={(val) => {
-            if (ttsPlaying) {
-              pendingAutoPlayOnChapterRef.current = true;
-              ttsEngineRef.current?.stop(false, true);
-            }
-            setChapterIndex(val);
-          }}
+          setChapterIndex={handleReaderChapterChange}
           chapterBlocks={chapterBlocks}
           chapterSegments={chapterSegments}
           chapterLoading={chapterLoading}
@@ -1191,7 +1431,15 @@ export default function App() {
           activeTtsModel={activeTtsModel}
           availableVoices={availableVoices}
           phononVoices={phononVoices}
+          geminiTextPool={geminiTextPool}
+          setGeminiTextPool={setGeminiTextPool}
+          geminiTtsPool={geminiTtsPool}
+          scanningModels={scanningModels}
+          onScanGeminiModels={scanGeminiModels}
           workerStatus={workerStatus}
+          matchingPreset={activeMatchingPreset}
+          onApplyPreset={handleApplyPreset}
+          onPreviewVoice={handlePreviewVoice}
           batchStatus={batchStatus}
           audioCacheEntries={audioCacheEntries}
           audioDownloadStatus={audioDownloadStatus}
@@ -1202,28 +1450,18 @@ export default function App() {
           getSpeakerInfo={getSpeakerInfo}
           onStartTts={handleStartTts}
           onStopTts={handleStopTts}
-          onBackToLibrary={() => {
-            handleStopTts(true);
-            setView('library');
-          }}
-          onOpenSettings={() => {
-            setPreviousView('reader');
-            setView('settings');
-          }}
-          onOpenShortcuts={() => setShortcutsOpen(true)}
+          onBackToLibrary={handleBackToLibrary}
+          onOpenSettings={handleOpenSettingsFromReader}
+          onOpenShortcuts={handleOpenShortcuts}
           onSavePosition={handleSavePosition}
-          onRunBatch={(start, count, force) => runBatchAnalysis(activeBook, start, count, force)}
-          onPauseBatch={() => {
-            batchAbortRef.current = true;
-          }}
+          onRunBatch={handleRunBatchFromReader}
+          onPauseBatch={handlePauseBatch}
           onDownloadAudioBatch={handleDownloadAudioBatch}
           onCancelAudioDownload={handleCancelAudioDownload}
           onExportChapterWav={handleExportChapterWav}
           onUpdateCharacter={handleUpdateCharacter}
           onMergeCharacters={handleMergeCharacters}
-          onDismissMerge={(m) =>
-            setPendingMerges((p) => p.filter((x) => !(x.fromId === m.fromId && x.toId === m.toId)))
-          }
+          onDismissMerge={handleDismissMerge}
           onReassignSpeaker={handleReassignSpeaker}
           onAddHighlight={handleAddHighlight}
           onDeleteHighlight={handleDeleteHighlight}

@@ -282,8 +282,23 @@ export async function importJsonBackupData(rawJson: string): Promise<{ restored:
     restored += data.shelves.length;
   }
   if (Array.isArray(data.characters) && data.characters.length) {
-    await db.characters.bulkPut(data.characters);
-    restored += data.characters.length;
+    // Support preset/cast JSONs that identify their book by title instead of bookId
+    let matchedBookId: string | null = null;
+    if (data.title) {
+      const targetTitle = String(data.title).toLowerCase().replace(/[’‘`]/g, "'");
+      const allBooks = await db.books.toArray();
+      const found = allBooks.find((b) =>
+        b.title.toLowerCase().replace(/[’‘`]/g, "'").includes(targetTitle.slice(0, 20))
+      );
+      if (found) matchedBookId = found.bookId;
+    }
+    const charsToPut = data.characters.map((c: CharacterRecord) =>
+      c.bookId === 'PLACEHOLDER_MATCH_BY_TITLE' && matchedBookId
+        ? { ...c, bookId: matchedBookId }
+        : c
+    );
+    await db.characters.bulkPut(charsToPut);
+    restored += charsToPut.length;
   }
   if (Array.isArray(data.bookmarks) && data.bookmarks.length) {
     await db.bookmarks.bulkPut(data.bookmarks);

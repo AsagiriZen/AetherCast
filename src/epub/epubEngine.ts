@@ -10,9 +10,45 @@ interface LoadedFoliateHandle {
   zipReader: zip.ZipReader<Blob>;
   entriesByPath: Map<string, zip.Entry>;
   entriesByLower: Map<string, zip.Entry>;
+  italicClasses: Set<string>;
 }
 
 const handleCache = new Map<string, LoadedFoliateHandle>();
+
+// Bounded in-memory LRU cache of recently parsed chapters so Next/Prev switches are instant (<5ms)
+const MAX_PARSED_CACHE = 6;
+const parsedChapterCache = new Map<string, { blocks: ChapterBlock[]; segments: TextSegment[] }>();
+
+function cacheParsedChapter(key: string, val: { blocks: ChapterBlock[]; segments: TextSegment[] }) {
+  if (parsedChapterCache.has(key)) parsedChapterCache.delete(key);
+  parsedChapterCache.set(key, val);
+  if (parsedChapterCache.size > MAX_PARSED_CACHE) {
+    const oldest = parsedChapterCache.keys().next().value;
+    if (oldest !== undefined) parsedChapterCache.delete(oldest);
+  }
+}
+
+export function getCachedParsedChapter(bookId: string, chIdx: number) {
+  const key = `${bookId}::${chIdx}`;
+  const hit = parsedChapterCache.get(key);
+  if (hit) {
+    // Refresh LRU order
+    parsedChapterCache.delete(key);
+    parsedChapterCache.set(key, hit);
+  }
+  return hit || null;
+}
+
+export function clearParsedChapterCache(bookId?: string) {
+  if (!bookId) {
+    parsedChapterCache.clear();
+    return;
+  }
+  const prefix = `${bookId}::`;
+  for (const k of Array.from(parsedChapterCache.keys())) {
+    if (k.startsWith(prefix)) parsedChapterCache.delete(k);
+  }
+}
 
 function inferMimeType(path: string): string {
   const ext = (path || '').split('.').pop()?.toLowerCase() || '';
@@ -111,7 +147,25 @@ async function buildFoliateHandle(blob: Blob): Promise<LoadedFoliateHandle> {
   const epub = new EPUB(loader);
   await epub.init();
 
-  return { epub, zipReader, entriesByPath, entriesByLower };
+  // Extract stylesheet italic classes once per book (e.g. .run_3 { font-style: italic })
+  const italicClasses = new Set<string>();
+  const cssEntries = entries.filter((e) => !e.directory && /\.css$/i.test(e.filename)).slice(0, 6);
+  for (const ce of cssEntries) {
+    if ('getData' in ce && ce.getData) {
+      try {
+        const cssText = await ce.getData(new zip.TextWriter());
+        const ruleRe = /\.([a-zA-Z0-9_-]+)\s*\{[^}]*font-style\s*:\s*italic/gi;
+        let rm: RegExpExecArray | null;
+        while ((rm = ruleRe.exec(cssText)) !== null) {
+          italicClasses.add(rm[1]);
+        }
+      } catch {
+        // Ignore unreadable CSS
+      }
+    }
+  }
+
+  return { epub, zipReader, entriesByPath, entriesByLower, italicClasses };
 }
 
 function flattenTocLabels(toc: any[] | undefined, epub: any, map: Map<string, string>) {
@@ -245,6 +299,7 @@ export function registerFoliateHandle(bookId: string, handle: LoadedFoliateHandl
 }
 
 export function disposeFoliateHandle(bookId: string): void {
+  clearParsedChapterCache(bookId);
   const handle = handleCache.get(bookId);
   if (handle) {
     try {
@@ -264,7 +319,12 @@ export function disposeFoliateHandle(bookId: string): void {
 export async function getRawChapterSource(
   book: BookRecord,
   chIdx: number
-): Promise<{ html: string; chapterPath: string; loadBlobFn: ((path: string) => Promise<Blob | null>) | null }> {
+): Promise<{
+  html: string;
+  chapterPath: string;
+  loadBlobFn: ((path: string) => Promise<Blob | null>) | null;
+  italicClasses?: Set<string>;
+}> {
   if (book.isDemo) {
     const src = book.demoKey === 2 ? DEMO_BOOK_2_CHAPTERS : DEMO_BOOK_1_CHAPTERS;
     return {
@@ -289,8 +349,41 @@ export async function getRawChapterSource(
   return {
     html,
     chapterPath: chPath,
-    loadBlobFn: (path: string) => handle!.epub.loadBlob(path)
+    loadBlobFn: (path: string) => handle!.epub.loadBlob(path),
+    italicClasses: handle.italicClasses
   };
+}
+
+// Fast cached chapter loader & background adjacent-chapter prefetcher
+export async function loadAndParseChapter(
+  book: BookRecord,
+  chIdx: number,
+  blobUrlCache: Map<string, string>,
+  cacheImages = true
+): Promise<{ blocks: ChapterBlock[]; segments: TextSegment[] }> {
+  if (cacheImages) {
+    const cached = getCachedParsedChapter(book.bookId, chIdx);
+    if (cached) return cached;
+  }
+  const { html, chapterPath, loadBlobFn, italicClasses } = await getRawChapterSource(book, chIdx);
+  const parsed = await parseChapterToRichBlocks(
+    html,
+    chapterPath,
+    loadBlobFn,
+    blobUrlCache,
+    cacheImages,
+    italicClasses
+  );
+  if (cacheImages) {
+    cacheParsedChapter(`${book.bookId}::${chIdx}`, parsed);
+  }
+  return parsed;
+}
+
+export function prefetchChapter(book: BookRecord, chIdx: number, blobUrlCache: Map<string, string>): void {
+  if (chIdx < 0 || chIdx >= book.totalChapters) return;
+  if (getCachedParsedChapter(book.bookId, chIdx)) return;
+  loadAndParseChapter(book, chIdx, blobUrlCache, true).catch(() => {});
 }
 
 // Safely extract inline runs (preserving italic, bold, and clickable superscript footnotes without XSS)
@@ -359,7 +452,8 @@ export async function parseChapterToRichBlocks(
   chapterPath: string,
   loadBlobFn: ((path: string) => Promise<Blob | null>) | null,
   blobUrlCache: Map<string, string>,
-  cacheImages = true
+  cacheImages = true,
+  italicClasses?: Set<string>
 ): Promise<{ blocks: ChapterBlock[]; segments: TextSegment[] }> {
   const parser = new DOMParser();
   const doc = parser.parseFromString(rawHtml || '', 'text/html');
@@ -398,9 +492,12 @@ export async function parseChapterToRichBlocks(
     }
   };
 
+  // Synchronous DOM walk (avoids thousands of microtask ticks per chapter!);
+  // collect image placeholders and resolve them in parallel only when present.
   const rawBlocks: Omit<ChapterBlock, 'blockIndex'>[] = [];
+  const pendingImages: Array<{ blockIdx: number; kind: 'img' | 'svg'; ref: string }> = [];
 
-  const processNode = async (node: Node) => {
+  const processNode = (node: Node) => {
     if (!node) return;
     if (node.nodeType === Node.TEXT_NODE) {
       const t = node.textContent?.trim();
@@ -412,20 +509,31 @@ export async function parseChapterToRichBlocks(
     const tag = elem.tagName.toLowerCase();
 
     if (tag === 'img') {
-      const src = await resolveImageSrc(elem.getAttribute('src'));
-      if (src) rawBlocks.push({ type: 'image', src, alt: elem.getAttribute('alt') || 'Illustration' });
+      if (cacheImages) {
+        const src = elem.getAttribute('src');
+        if (src) {
+          const idx = rawBlocks.length;
+          rawBlocks.push({ type: 'image', src: '', alt: elem.getAttribute('alt') || 'Illustration' });
+          pendingImages.push({ blockIdx: idx, kind: 'img', ref: src });
+        }
+      }
       return;
     }
 
     if (tag === 'svg') {
       const imgEl = elem.querySelector('image');
       if (imgEl) {
-        const href =
-          imgEl.getAttribute('xlink:href') ||
-          imgEl.getAttribute('href') ||
-          imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-        const src = await resolveImageSrc(href);
-        if (src) rawBlocks.push({ type: 'image', src, alt: elem.getAttribute('aria-label') || 'Illustration' });
+        if (cacheImages) {
+          const href =
+            imgEl.getAttribute('xlink:href') ||
+            imgEl.getAttribute('href') ||
+            imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+          if (href) {
+            const idx = rawBlocks.length;
+            rawBlocks.push({ type: 'image', src: '', alt: elem.getAttribute('aria-label') || 'Illustration' });
+            pendingImages.push({ blockIdx: idx, kind: 'img', ref: href });
+          }
+        }
         return;
       }
       if (cacheImages) {
@@ -454,17 +562,22 @@ export async function parseChapterToRichBlocks(
     }
 
     if (tag === 'p' || tag === 'li' || tag === 'figure') {
-      const imgs = elem.querySelectorAll('img, svg');
-      if (imgs.length > 0) {
-        for (const child of Array.from(elem.childNodes)) {
-          await processNode(child);
+      if (elem.querySelector('img, svg')) {
+        for (let i = 0; i < elem.childNodes.length; i++) {
+          processNode(elem.childNodes[i]);
         }
         return;
       }
       const { runs, footnotes } = extractInlineRunsFromElement(elem, footnoteMap);
-      const clone = elem.cloneNode(true) as Element;
-      clone.querySelectorAll('sup').forEach((s) => s.remove());
-      const text = clone.textContent?.trim();
+      const hasSup = !!elem.querySelector('sup');
+      let text: string;
+      if (hasSup) {
+        const clone = elem.cloneNode(true) as Element;
+        clone.querySelectorAll('sup').forEach((s) => s.remove());
+        text = (clone.textContent || '').trim();
+      } else {
+        text = (elem.textContent || '').trim();
+      }
       if (text) {
         rawBlocks.push({
           type: 'paragraph',
@@ -479,20 +592,43 @@ export async function parseChapterToRichBlocks(
 
     if (tag === 'aside' && elem.id && /^(fn|note|footnote|endnote)/i.test(elem.id)) return;
 
-    for (const child of Array.from(elem.childNodes)) {
-      await processNode(child);
+    for (let i = 0; i < elem.childNodes.length; i++) {
+      processNode(elem.childNodes[i]);
     }
   };
 
   if (doc.body) {
-    for (const child of Array.from(doc.body.childNodes)) {
-      await processNode(child);
+    for (let i = 0; i < doc.body.childNodes.length; i++) {
+      processNode(doc.body.childNodes[i]);
     }
   }
 
-  const blocks: ChapterBlock[] = rawBlocks.map((b, idx) => ({ ...b, blockIndex: idx }));
+  // Resolve all chapter images in parallel only if any exist
+  if (pendingImages.length > 0) {
+    await Promise.all(
+      pendingImages.map(async (item) => {
+        const resolved = await resolveImageSrc(item.ref);
+        rawBlocks[item.blockIdx].src = resolved || '';
+      })
+    );
+  }
+
+  const filteredRaw = rawBlocks.filter((b) => b.type !== 'image' || !!b.src);
+  const blocks: ChapterBlock[] = filteredRaw.map((b, idx) => ({ ...b, blockIndex: idx }));
   const segments: TextSegment[] = [];
   let speakIdx = 0;
+
+  // Build quick helper for italic detection without re-creating DOMParser
+  const checkPureItalic = (html: string | undefined, text: string): boolean => {
+    if (!html || /[“"]/.test(text)) return false;
+    const trimmed = html.trim();
+    if (/^<(em|i)>[\s\S]*<\/(em|i)>$/i.test(trimmed)) return true;
+    if (italicClasses && italicClasses.size > 0) {
+      const spanClass = trimmed.match(/^<span\s+class="([^"]+)"[^>]*>[\s\S]*<\/span>$/i)?.[1];
+      if (spanClass && spanClass.split(/\s+/).some((c) => italicClasses.has(c))) return true;
+    }
+    return false;
+  };
 
   blocks.forEach((blk) => {
     if (blk.type === 'image' || blk.type === 'hr') return;
@@ -527,10 +663,8 @@ export async function parseChapterToRichBlocks(
       return;
     }
 
-    // Pure italicized internal thought
-    const isPureItalic =
-      blk.html && /^<(em|i)>[\s\S]*<\/(em|i)>$/i.test(blk.html.trim()) && !/[“"]/.test(text);
-    if (isPureItalic) {
+    // Pure italicized internal thought (including stylesheet italic classes like .run_3)
+    if (checkPureItalic(blk.html, text)) {
       speakIdx += 1;
       segments.push({
         segmentId: `b${blk.blockIndex}_s0`,

@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'aetherread-shell-v2';
-const ASSET_CACHE = 'aetherread-assets-v2';
+const SHELL_CACHE = 'aetherread-shell-v3';
+const ASSET_CACHE = 'aetherread-assets-v3';
 const SHELL_URLS = [
   '/',
   '/index.html',
@@ -49,8 +49,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Immutable Vite hashed bundles (/assets/*) & icons: cache-first for fast offline launch
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
+  // Immutable Vite hashed bundles (/assets/*), icons, and compact preset speaker indexes: cache-first
+  if (
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.startsWith('/presets/')
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

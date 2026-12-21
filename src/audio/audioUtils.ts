@@ -1,66 +1,48 @@
 import type { CharacterRecord, TextSegment } from '../types';
+import {
+  GEMINI_VOICE_CATALOG,
+  KOKORO_VOICE_CATALOG,
+  PHONON_VOICE_CATALOG,
+  type VoiceProfile
+} from './voiceCatalog';
 
 export interface VoiceOption {
   id: string;
   gender: 'M' | 'F' | 'U';
   tone: string;
+  age?: VoiceProfile['age'];
+  accent?: VoiceProfile['accent'];
+  description?: string;
 }
 
-export const GEMINI_VOICE_POOL: VoiceOption[] = [
-  { id: 'Charon', gender: 'M', tone: 'Informative / Narrator' },
-  { id: 'Kore', gender: 'F', tone: 'Firm' },
-  { id: 'Aoede', gender: 'F', tone: 'Breezy' },
-  { id: 'Leda', gender: 'F', tone: 'Youthful' },
-  { id: 'Zephyr', gender: 'F', tone: 'Bright' },
-  { id: 'Autonoe', gender: 'F', tone: 'Warm' },
-  { id: 'Callirrhoe', gender: 'F', tone: 'Easy-going' },
-  { id: 'Puck', gender: 'M', tone: 'Upbeat' },
-  { id: 'Fenrir', gender: 'M', tone: 'Excitable' },
-  { id: 'Orus', gender: 'M', tone: 'Firm / System' },
-  { id: 'Enceladus', gender: 'M', tone: 'Breathy' },
-  { id: 'Iapetus', gender: 'M', tone: 'Clear' },
-  { id: 'Umbriel', gender: 'M', tone: 'Deep' },
-  { id: 'Algenib', gender: 'M', tone: 'Gravelly' },
-  { id: 'Algieba', gender: 'M', tone: 'Smooth' },
-  { id: 'Despina', gender: 'F', tone: 'Smooth' },
-  { id: 'Erinome', gender: 'F', tone: 'Clear' },
-  { id: 'Gacrux', gender: 'F', tone: 'Mature' },
-  { id: 'Pulcherrima', gender: 'F', tone: 'Forward' },
-  { id: 'Rasalgethi', gender: 'M', tone: 'Composed' },
-  { id: 'Sadachbia', gender: 'M', tone: 'Lively' },
-  { id: 'Sadaltager', gender: 'M', tone: 'Knowledgeable' },
-  { id: 'Schedar', gender: 'M', tone: 'Even' },
-  { id: 'Sulafat', gender: 'F', tone: 'Warm' },
-  { id: 'Vindemiatrix', gender: 'F', tone: 'Gentle' },
-  { id: 'Achernar', gender: 'F', tone: 'Soft' },
-  { id: 'Achird', gender: 'M', tone: 'Friendly' },
-  { id: 'Alnilam', gender: 'M', tone: 'Firm' },
-  { id: 'Laomedeia', gender: 'F', tone: 'Upbeat' },
-  { id: 'Zubenelgenubi', gender: 'M', tone: 'Casual' }
-];
+export const GEMINI_VOICE_POOL: VoiceOption[] = GEMINI_VOICE_CATALOG.map((v) => ({
+  id: v.id,
+  gender: v.gender,
+  tone: v.tone,
+  age: v.age,
+  accent: v.accent,
+  description: v.description
+}));
 
-// Default English catalog presets for Gradium Phonon 31M (live catalog replaces once worker loads)
-export const PHONON_DEFAULT_VOICES: VoiceOption[] = [
-  { id: 'Hugh', gender: 'M', tone: 'Warm Narrator' },
-  { id: 'Harper', gender: 'F', tone: 'Clear & Expressive' },
-  { id: 'Freya', gender: 'F', tone: 'Smooth' },
-  { id: 'Miles', gender: 'M', tone: 'Crisp' },
-  { id: 'Zoey', gender: 'F', tone: 'Bright' },
-  { id: 'Easton', gender: 'M', tone: 'Calm' },
-  { id: 'Delia', gender: 'F', tone: 'Gentle' }
-];
+// Full 26 English US/UK catalog presets for Gradium Phonon 31M (live catalog merges once worker loads)
+export const PHONON_DEFAULT_VOICES: VoiceOption[] = PHONON_VOICE_CATALOG.map((v) => ({
+  id: v.id,
+  gender: v.gender,
+  tone: v.tone,
+  age: v.age,
+  accent: v.accent,
+  description: v.description
+}));
 
-export const KOKORO_DEFAULT_VOICES: VoiceOption[] = [
-  { id: 'am_michael', gender: 'M', tone: 'American Male (Narrator)' },
-  { id: 'af_heart', gender: 'F', tone: 'American Female (Warm)' },
-  { id: 'af_bella', gender: 'F', tone: 'American Female (Clear)' },
-  { id: 'af_nicole', gender: 'F', tone: 'American Female (Soft)' },
-  { id: 'am_adam', gender: 'M', tone: 'American Male (Deep)' },
-  { id: 'am_fenrir', gender: 'M', tone: 'American Male (Bold)' },
-  { id: 'bf_emma', gender: 'F', tone: 'British Female' },
-  { id: 'bm_george', gender: 'M', tone: 'British Male' },
-  { id: 'bm_lewis', gender: 'M', tone: 'British Male (Rich)' }
-];
+// Full 28 English voices for Kokoro-82M
+export const KOKORO_DEFAULT_VOICES: VoiceOption[] = KOKORO_VOICE_CATALOG.map((v) => ({
+  id: v.id,
+  gender: v.gender,
+  tone: v.tone,
+  age: v.age,
+  accent: v.accent,
+  description: v.description
+}));
 
 export function rankBrowserVoices(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
   const score = (v: SpeechSynthesisVoice) => {
@@ -74,6 +56,33 @@ export function rankBrowserVoices(voices: SpeechSynthesisVoice[]): SpeechSynthes
   return [...voices].sort((a, b) => score(b) - score(a));
 }
 
+function scoreAutoVoice(
+  v: VoiceProfile,
+  char: CharacterRecord,
+  usageCount: number
+): number {
+  let s = 0;
+  const g = char.traits?.gender || 'U';
+  const a = char.traits?.age || 'adult';
+  if (g !== 'U') s += v.gender === g ? 35 : -50;
+  if (v.age === a) s += 16;
+  else if (a === 'child' && v.age === 'young') s += 8;
+  else if (a === 'young' && v.age === 'adult') s += 4;
+  else if (a === 'elder' && (v.pitchBand === 'very-low' || v.pitchBand === 'low')) s += 8;
+  else if ((a === 'child' && v.age === 'elder') || (a === 'elder' && v.age === 'child')) s -= 25;
+
+  const desc = (char.voiceDescription || '').toLowerCase();
+  if (desc) {
+    for (const tag of v.tags) {
+      if (desc.includes(tag)) s += 7;
+    }
+  }
+  s += (v.quality || 3) * 1.2;
+  // Strong penalty so every character gets a unique voice whenever possible
+  s -= usageCount * 42;
+  return s;
+}
+
 export function autoAssignVoices(
   characters: CharacterRecord[],
   rankedVoices: SpeechSynthesisVoice[],
@@ -81,24 +90,56 @@ export function autoAssignVoices(
   phononCatalog: string[] = []
 ): CharacterRecord[] {
   const pool = rankedVoices.filter((v) => v.voiceURI !== narratorVoiceId);
-  const fPool = pool.filter((v) => /female|aria|jenny|sonia|samantha|victoria|zira|karen/i.test(v.name));
-  const mPool = pool.filter((v) => /male|guy|ryan|daniel|alex|david|christopher/i.test(v.name));
+  const fPool = pool.filter((v) => /female|aria|jenny|sonia|samantha|victoria|zira|karen|ava|emma|libby|olivia/i.test(v.name));
+  const mPool = pool.filter((v) => /male|guy|ryan|daniel|alex|david|christopher|george|andrew|brian|eric/i.test(v.name));
   const usage = new Map<string, number>();
   const gUsage = new Map<string, number>();
   const pUsage = new Map<string, number>();
   const kUsage = new Map<string, number>();
 
-  const pSource: VoiceOption[] =
+  // Account for already-assigned voices so newly discovered characters pick unused voices first
+  for (const c of characters) {
+    if (c.voiceId) usage.set(c.voiceId, (usage.get(c.voiceId) || 0) + 1);
+    if (c.geminiVoice) gUsage.set(c.geminiVoice, (gUsage.get(c.geminiVoice) || 0) + 1);
+    if (c.phononVoice) pUsage.set(c.phononVoice, (pUsage.get(c.phononVoice) || 0) + 1);
+    if (c.kokoroVoice) kUsage.set(c.kokoroVoice, (kUsage.get(c.kokoroVoice) || 0) + 1);
+  }
+
+  const pSource: VoiceProfile[] =
     phononCatalog.length > 0
       ? phononCatalog.map((id) => {
-          const preset = PHONON_DEFAULT_VOICES.find((p) => p.id.toLowerCase() === id.toLowerCase());
-          return preset || { id, gender: 'U', tone: 'Catalog' };
+          const preset = PHONON_VOICE_CATALOG.find((p) => p.id.toLowerCase() === id.toLowerCase());
+          return (
+            preset || {
+              id,
+              gender: 'U',
+              age: 'adult',
+              pitchBand: 'mid',
+              accent: 'neutral',
+              tone: 'Catalog',
+              description: id,
+              tags: []
+            }
+          );
         })
-      : PHONON_DEFAULT_VOICES;
+      : PHONON_VOICE_CATALOG;
 
-  return characters.map((c) => {
+  const pitchSpread = [1.0, 0.94, 1.06, 0.89, 1.11, 0.97, 1.03];
+  const speedSpread = [1.0, 0.96, 1.04, 0.93, 1.07];
+
+  // Prioritize main characters (higher lineCount) so they claim the highest-fit unique voices first
+  const orderedIndices = characters
+    .map((c, idx) => ({ idx, lines: c.lineCount || 0, locked: c.isUserLocked ? 1 : 0 }))
+    .sort((a, b) => b.locked - a.locked || b.lines - a.lines);
+
+  const result = characters.map((c) => ({ ...c }));
+
+  for (const { idx } of orderedIndices) {
+    const c = result[idx];
     let voiceId = c.voiceId;
     let pitch = c.pitch || 1.0;
+    let speed = c.speed || 1.0;
+
     if (!(c.isUserLocked && voiceId) && !voiceId && pool.length > 0) {
       let cand =
         c.traits?.gender === 'F' && fPool.length
@@ -111,44 +152,47 @@ export function autoAssignVoices(
       const cnt = usage.get(chosen.voiceURI) || 0;
       usage.set(chosen.voiceURI, cnt + 1);
       voiceId = chosen.voiceURI;
-      if (cnt > 0) pitch = cnt % 2 === 1 ? 1.07 : 0.93;
+      if (cnt > 0 && pitch === 1.0) {
+        pitch = pitchSpread[cnt % pitchSpread.length];
+        speed = speedSpread[cnt % speedSpread.length];
+      }
     }
 
     let geminiVoice = c.geminiVoice;
     if (!geminiVoice) {
-      const gCand = GEMINI_VOICE_POOL.filter(
-        (g) => !c.traits?.gender || c.traits.gender === 'U' || g.gender === c.traits.gender
-      );
-      const list = gCand.length ? gCand : GEMINI_VOICE_POOL;
-      const chosen = [...list].sort((a, b) => (gUsage.get(a.id) || 0) - (gUsage.get(b.id) || 0))[0];
-      gUsage.set(chosen.id, (gUsage.get(chosen.id) || 0) + 1);
-      geminiVoice = chosen.id;
+      const best = [...GEMINI_VOICE_CATALOG].sort(
+        (a, b) => scoreAutoVoice(b, c, gUsage.get(b.id) || 0) - scoreAutoVoice(a, c, gUsage.get(a.id) || 0)
+      )[0];
+      const cnt = gUsage.get(best.id) || 0;
+      gUsage.set(best.id, cnt + 1);
+      geminiVoice = best.id;
+      if (cnt > 0 && pitch === 1.0 && !c.isUserLocked) {
+        pitch = pitchSpread[cnt % pitchSpread.length];
+      }
     }
 
     let phononVoice = c.phononVoice;
     if (!phononVoice) {
-      const pCand = pSource.filter(
-        (p) => !c.traits?.gender || c.traits.gender === 'U' || p.gender === 'U' || p.gender === c.traits.gender
-      );
-      const list = pCand.length ? pCand : pSource;
-      const chosen = [...list].sort((a, b) => (pUsage.get(a.id) || 0) - (pUsage.get(b.id) || 0))[0];
-      pUsage.set(chosen.id, (pUsage.get(chosen.id) || 0) + 1);
-      phononVoice = chosen.id;
+      const best = [...pSource].sort(
+        (a, b) => scoreAutoVoice(b, c, pUsage.get(b.id) || 0) - scoreAutoVoice(a, c, pUsage.get(a.id) || 0)
+      )[0];
+      pUsage.set(best.id, (pUsage.get(best.id) || 0) + 1);
+      phononVoice = best.id;
     }
 
     let kokoroVoice = c.kokoroVoice;
     if (!kokoroVoice) {
-      const kCand = KOKORO_DEFAULT_VOICES.filter(
-        (k) => !c.traits?.gender || c.traits.gender === 'U' || k.gender === c.traits.gender
-      );
-      const list = kCand.length ? kCand : KOKORO_DEFAULT_VOICES;
-      const chosen = [...list].sort((a, b) => (kUsage.get(a.id) || 0) - (kUsage.get(b.id) || 0))[0];
-      kUsage.set(chosen.id, (kUsage.get(chosen.id) || 0) + 1);
-      kokoroVoice = chosen.id;
+      const best = [...KOKORO_VOICE_CATALOG].sort(
+        (a, b) => scoreAutoVoice(b, c, kUsage.get(b.id) || 0) - scoreAutoVoice(a, c, kUsage.get(a.id) || 0)
+      )[0];
+      kUsage.set(best.id, (kUsage.get(best.id) || 0) + 1);
+      kokoroVoice = best.id;
     }
 
-    return { ...c, voiceId, geminiVoice, phononVoice, kokoroVoice, pitch, speed: c.speed || 1.0 };
-  });
+    result[idx] = { ...c, voiceId, geminiVoice, phononVoice, kokoroVoice, pitch, speed };
+  }
+
+  return result;
 }
 
 // Convert base64 16-bit signed mono PCM (Gemini TTS) directly to Float32Array

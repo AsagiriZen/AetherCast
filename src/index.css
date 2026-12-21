@@ -14,6 +14,16 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
 }
 
 /* Crisp keyboard focus rings across the entire app */
@@ -52,7 +62,7 @@ textarea:focus-visible,
   background: rgba(128, 128, 128, 0.55);
 }
 
-/* Literary two-column paginated spread styling */
+/* Literary two-column paginated spread styling (GPU-composited for silky mobile/desktop turns) */
 .spread-content {
   height: 100%;
   column-fill: auto;
@@ -60,6 +70,16 @@ textarea:focus-visible,
   hyphens: auto;
   -webkit-hyphens: auto;
   overflow-wrap: break-word;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  contain: layout style;
+}
+
+/* Speed up Infinite Scroll layout & painting on 300+ paragraph web novel chapters */
+.scroll-para-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 .spread-content figure,

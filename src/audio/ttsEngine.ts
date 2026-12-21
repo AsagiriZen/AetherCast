@@ -11,8 +11,7 @@ import type {
   WorkerModelStatus
 } from '../types';
 import {
-  DEFAULT_GEMINI_TTS_FALLBACKS,
-  rankGeminiModels,
+  buildGeminiTtsCandidateList,
   supportsSpeechMetadata
 } from '../ai/geminiModels';
 import {
@@ -427,66 +426,94 @@ export class FullCastAudioEngine {
     const apiKey = this.config.aiSettings.apiKey;
     if (!apiKey) return null;
 
-    // Sort Gemini TTS pool strictly prioritizing Flash-Lite > Flash > Pro
-    const discovered = this.config.geminiTtsPool.filter((m) => m.status !== 'unavailable');
-    const pool =
-      discovered.length > 0
-        ? rankGeminiModels(discovered).map((m) => m.id)
-        : DEFAULT_GEMINI_TTS_FALLBACKS;
-
+    const vs = this.config.voiceSettings;
+    const pool = buildGeminiTtsCandidateList(this.config.geminiTtsPool, {
+      preferredModel: vs.geminiTtsModel,
+      lockModel: vs.geminiTtsLockModel,
+      allow25Fallback: vs.geminiTtsAllow25Fallback
+    });
+    const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
     const style = modeToGeminiStyle(group.mode);
+    let lastError = '';
 
     for (const modelId of pool) {
-      try {
-        const useMeta = supportsSpeechMetadata(modelId);
-        const buildBody = (withMeta: boolean) => ({
-          contents: [
-            {
-              parts: [
-                withMeta
-                  ? { text: group.text, speech_metadata: { style } }
-                  : { text: group.text }
-              ]
-            }
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Puck' }
-              }
+      const useMeta = supportsSpeechMetadata(modelId);
+      const buildBody = (withMeta: boolean) => ({
+        contents: [
+          {
+            parts: [
+              withMeta
+                ? { text: group.text, speech_metadata: { style } }
+                : { text: group.text }
+            ]
+          }
+        ],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Puck' }
             }
           }
-        });
+        }
+      });
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        let res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildBody(useMeta))
-        });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const maxAttempts = isLocked ? 3 : 2;
 
-        // Gracefully retry without speech_metadata if endpoint rejects it
-        if (res.status === 400 && useMeta) {
-          res = await fetch(url, {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          let res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildBody(false))
+            body: JSON.stringify(buildBody(useMeta))
           });
-        }
 
-        if (res.ok) {
-          const data = await res.json();
-          const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-          if (b64) {
-            this.callbacks.onActiveTtsModel?.(modelId);
-            return { pcm: pcm16Base64ToFloat32(b64), sampleRate: 24000 };
+          // Gracefully retry without speech_metadata if endpoint rejects it
+          if (res.status === 400 && useMeta) {
+            res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(buildBody(false))
+            });
+          }
+
+          if (res.ok) {
+            const data = await res.json();
+            const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+            if (b64) {
+              this.callbacks.onActiveTtsModel?.(modelId);
+              return { pcm: pcm16Base64ToFloat32(b64), sampleRate: 24000 };
+            }
+            lastError = `${modelId}: empty audio response`;
+            break;
+          }
+
+          lastError = `${modelId}: HTTP ${res.status}`;
+          // Retry transient 429/503/500 with brief backoff before abandoning a 3.x model!
+          if ((res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxAttempts - 1) {
+            const delayMs = 1100 * Math.pow(2, attempt);
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+          break;
+        } catch (err: any) {
+          lastError = `${modelId}: ${err?.message || 'network error'}`;
+          if (attempt < maxAttempts - 1) {
+            await new Promise((r) => setTimeout(r, 900));
+            continue;
           }
         }
-        // Fail over to next Flash/Lite TTS model on 404/429/503
-      } catch {
-        // Try next model
       }
+    }
+
+    if (lastError) {
+      this.callbacks.onToast(
+        isLocked
+          ? `Locked Gemini TTS failed (${lastError}).`
+          : `Gemini TTS unavailable (${lastError}).`,
+        'error'
+      );
     }
     return null;
   }
@@ -1141,6 +1168,72 @@ export class FullCastAudioEngine {
     if (closeContext && this.ctx && this.ctx.state !== 'closed') {
       this.ctx.close().catch(() => {});
       this.ctx = null;
+    }
+  }
+
+  // Quick single-line voice preview for Cast Drawer & AI Voice Finder (falls back to Web Speech cleanly)
+  public async previewVoice(
+    sampleText: string,
+    override: Partial<Pick<SpeakerVoiceInfo, 'voiceId' | 'geminiVoice' | 'phononVoice' | 'kokoroVoice' | 'pitch' | 'speed'>>
+  ): Promise<void> {
+    const info: SpeakerVoiceInfo = {
+      name: 'Preview',
+      voiceId: override.voiceId || this.config.voiceSettings.narratorVoiceId || '',
+      geminiVoice: override.geminiVoice || 'Charon',
+      phononVoice: override.phononVoice || 'Hugh',
+      kokoroVoice: override.kokoroVoice || 'am_michael',
+      pitch: override.pitch || 1.0,
+      speed: override.speed || 1.0,
+      badgeColor: 'bg-slate-600'
+    };
+    const fakeGroup: MergedPlaybackGroup = {
+      groupIndex: 0,
+      speakerId: 'PREVIEW',
+      mode: 'd',
+      text: sampleText,
+      segmentIndices: [0],
+      primarySegmentIndex: 0,
+      blockIndex: 0,
+      endBlockIndex: 0
+    };
+    const engine = this.config.voiceSettings.engine;
+    try {
+      let synth: SynthesizedAudio | null = null;
+      if (engine === 'gemini_tts') synth = await this.synthGeminiGroup(fakeGroup, info);
+      else if (engine === 'phonon') {
+        const tts = await this.ensurePhonon();
+        const validVoice =
+          this.phononVoices.length === 0
+            ? undefined
+            : this.phononVoices.find((v) => v.toLowerCase() === info.phononVoice.toLowerCase()) || this.phononVoices[0];
+        const pcm = await tts.synth(sampleText, validVoice ? { voice: validVoice } : undefined);
+        synth = { pcm: pcm instanceof Float32Array ? pcm : new Float32Array(pcm), sampleRate: tts.sampleRate || 24000 };
+      } else if (engine === 'kokoro') synth = await this.synthKokoroGroup(fakeGroup, info);
+      else if (engine === 'edge') synth = await this.synthEdgeGroup(fakeGroup, info);
+
+      if (synth && synth.pcm.length > 0) {
+        const ctx = this.getAudioContext();
+        const buffer = ctx.createBuffer(1, synth.pcm.length, synth.sampleRate);
+        buffer.getChannelData(0).set(synth.pcm);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.playbackRate.value = Math.max(0.5, Math.min(2.0, info.speed || 1.0));
+        src.connect(ctx.destination);
+        src.start();
+        return;
+      }
+    } catch {
+      // Fall through to Web Speech preview
+    }
+
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(sampleText);
+      const v = this.config.availableVoices.find((x) => x.voiceURI === info.voiceId);
+      if (v) u.voice = v;
+      u.pitch = Math.max(0.5, Math.min(1.8, info.pitch || 1.0));
+      u.rate = Math.max(0.5, Math.min(2.0, (info.speed || 1.0) * (this.config.voiceSettings.globalRate || 1.0)));
+      window.speechSynthesis.speak(u);
     }
   }
 
