@@ -53,6 +53,7 @@ export interface CompactScriptsPayload {
   totalChapters: number;
   keys: string[];
   chapters: Record<string, [number, TextSegment['mode']][]>;
+  narration?: Record<string, [number, number][]>; // RLE [keyIdx, runCount] over !isDialogue segments (1st-person Seo vs 3rd-person N)
 }
 
 const scriptsCache = new Map<string, Promise<CompactScriptsPayload | null>>();
@@ -69,25 +70,46 @@ export function loadPresetCompactScripts(preset: CastPreset): Promise<CompactScr
   return p;
 }
 
-// Overlay compact zero-text speaker-tag index onto a chapter's locally parsed dialogue/thought segments
+// Overlay compact zero-text speaker-tag index + optional 1st/3rd-person narration POV runs onto a chapter
 export function applyCompactScriptToSegments(
   baseSegments: TextSegment[],
   chapterEntries: [number, TextSegment['mode']][] | undefined,
   keys: string[],
-  presetId: string
+  presetId: string,
+  narrationRle?: [number, number][]
 ): TextSegment[] {
-  if (!chapterEntries || !chapterEntries.length || !keys.length) return baseSegments;
-  let ptr = 0;
+  if ((!chapterEntries?.length && !narrationRle?.length) || !keys.length) return baseSegments;
+
+  const resolveSpeakerId = (keyIdx: number) => {
+    const rawKey = keys[keyIdx] || 'N';
+    return rawKey === 'N' || rawKey === 'SYS' || rawKey === 'U_M' || rawKey === 'U_F'
+      ? rawKey
+      : `preset_${presetId}_${rawKey}`;
+  };
+
+  // Expand compact RLE narration POV array once per chapter load (typically 1-4 tuples!)
+  const narrKeys: number[] = [];
+  if (narrationRle && narrationRle.length > 0) {
+    for (const [keyIdx, count] of narrationRle) {
+      for (let k = 0; k < count; k++) narrKeys.push(keyIdx);
+    }
+  }
+
+  let dlgPtr = 0;
+  let narrPtr = 0;
   return baseSegments.map((seg) => {
-    if (!seg.isDialogue) return seg;
-    const entry = chapterEntries[ptr++];
+    if (!seg.isDialogue) {
+      if (narrKeys.length === 0) return seg;
+      const nKeyIdx = narrKeys[narrPtr++];
+      if (nKeyIdx === undefined) return seg;
+      const speakerId = resolveSpeakerId(nKeyIdx);
+      return speakerId === seg.speakerId ? seg : { ...seg, speakerId };
+    }
+    if (!chapterEntries || !chapterEntries.length) return seg;
+    const entry = chapterEntries[dlgPtr++];
     if (!entry) return seg;
     const [keyIdx, mode] = entry;
-    const rawKey = keys[keyIdx] || 'N';
-    const speakerId =
-      rawKey === 'N' || rawKey === 'SYS' || rawKey === 'U_M' || rawKey === 'U_F'
-        ? rawKey
-        : `preset_${presetId}_${rawKey}`;
+    const speakerId = resolveSpeakerId(keyIdx);
     const validMode: TextSegment['mode'] =
       mode === 'd' || mode === 't' || mode === 'w' || mode === 'y' ? mode : seg.mode;
     return { ...seg, speakerId, mode: validMode };

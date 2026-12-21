@@ -854,22 +854,38 @@ function extractBlocks(xhtml, italicClasses) {
   const blockRe = /<(h[1-4]|p|li|blockquote|hr)\b([^>]*)>([\s\S]*?)<\/\1>|<hr\b[^>]*\/?>/gi;
   let m;
   let blockIndex = 0;
+  let gapBeforeNext = false;
   while ((m = blockRe.exec(body)) !== null) {
     const full = m[0];
     const tag = (m[1] || 'hr').toLowerCase();
+    const attrs = m[2] || '';
     const inner = m[3] || '';
     if (tag === 'hr' || full.toLowerCase().startsWith('<hr')) {
-      blocks.push({ blockIndex: blockIndex++, type: 'hr', text: '' });
+      blocks.push({ blockIndex: blockIndex++, type: 'hr', text: '', gapBefore: true });
+      gapBeforeNext = true;
       continue;
     }
     const text = stripTags(inner);
-    if (!text) continue;
+    // Empty <p></p> / <p>&nbsp;</p> or separator lines (*** / --- / ◇) signal real POV / scene breaks in RToC!
+    if (!text) {
+      gapBeforeNext = true;
+      continue;
+    }
+    const isSeparatorText =
+      /separator/i.test(attrs) || /^(\*{2,}|[-–—]{2,}|~{2,}|#{2,}|◇+|◆+|◈+|○+|●+|※+|\.{3,}|…+)$/.test(text);
+    if (isSeparatorText) {
+      gapBeforeNext = true;
+      blocks.push({ blockIndex: blockIndex++, type: 'paragraph', text, isPureItalic: false, isSeparator: true, gapBefore: true });
+      continue;
+    }
     if (/^h[1-4]$/.test(tag)) {
-      blocks.push({ blockIndex: blockIndex++, type: 'heading', text });
+      blocks.push({ blockIndex: blockIndex++, type: 'heading', text, gapBefore: gapBeforeNext });
+      gapBeforeNext = false;
       continue;
     }
     if (tag === 'blockquote') {
-      blocks.push({ blockIndex: blockIndex++, type: 'blockquote', text });
+      blocks.push({ blockIndex: blockIndex++, type: 'blockquote', text, gapBefore: gapBeforeNext });
+      gapBeforeNext = false;
       continue;
     }
     const trimmedInner = inner.trim();
@@ -880,8 +896,10 @@ function extractBlocks(xhtml, italicClasses) {
       blockIndex: blockIndex++,
       type: 'paragraph',
       text,
-      isPureItalic: (pureEm || pureItalicClass) && !/[“"]/.test(text)
+      isPureItalic: (pureEm || pureItalicClass) && !/[“"]/.test(text),
+      gapBefore: gapBeforeNext
     });
+    gapBeforeNext = false;
   }
   return blocks;
 }
@@ -893,35 +911,42 @@ function blocksToSegments(blocks) {
     if (blk.type === 'image' || blk.type === 'hr') continue;
     const text = blk.text || '';
     if (!text) continue;
-    if (blk.type === 'heading') {
-      segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text, isDialogue: false, speakerId: 'N', mode: 'd' });
+    const gapBefore = !!blk.gapBefore;
+    const isHeading = blk.type === 'heading';
+    if (isHeading) {
+      segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text, isDialogue: false, isHeading: true, gapBefore, speakerId: 'N', mode: 'd' });
       continue;
     }
     if (/^\[.+\]$/.test(text)) {
       speakIdx += 1;
-      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text, isDialogue: true, speakerId: 'SYS', mode: 'd' });
+      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text, isDialogue: true, gapBefore, speakerId: 'SYS', mode: 'd' });
       continue;
     }
     if (blk.isPureItalic) {
       speakIdx += 1;
-      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text, isDialogue: true, speakerId: 'N', mode: 't' });
+      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text, isDialogue: true, gapBefore, speakerId: 'N', mode: 't' });
       continue;
     }
     const quoteRegex = /([“"][^”"]+[”"])/g;
     let last = 0;
     let match;
     let found = false;
+    let firstInBlk = true;
     while ((match = quoteRegex.exec(text)) !== null) {
       found = true;
       const before = text.slice(last, match.index).trim();
-      if (before) segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text: before, isDialogue: false, speakerId: 'N', mode: 'd' });
+      if (before) {
+        segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text: before, isDialogue: false, gapBefore: firstInBlk && gapBefore, speakerId: 'N', mode: 'd' });
+        firstInBlk = false;
+      }
       speakIdx += 1;
-      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text: match[1].trim(), isDialogue: true, speakerId: 'N', mode: 'd' });
+      segments.push({ blockIndex: blk.blockIndex, speakIndex: speakIdx, text: match[1].trim(), isDialogue: true, gapBefore: firstInBlk && gapBefore, speakerId: 'N', mode: 'd' });
+      firstInBlk = false;
       last = quoteRegex.lastIndex;
     }
     const after = text.slice(last).trim();
-    if (after) segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text: after, isDialogue: false, speakerId: 'N', mode: 'd' });
-    else if (!found) segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text, isDialogue: false, speakerId: 'N', mode: 'd' });
+    if (after) segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text: after, isDialogue: false, gapBefore: firstInBlk && gapBefore, speakerId: 'N', mode: 'd' });
+    else if (!found) segments.push({ blockIndex: blk.blockIndex, speakIndex: null, text, isDialogue: false, gapBefore, isSeparator: !!blk.isSeparator, speakerId: 'N', mode: 'd' });
   }
   return segments;
 }
@@ -988,11 +1013,134 @@ const seoIdx = RTOC_CAST.findIndex((c) => c.key === 'seo_eun_hyun');
 // Compact speaker keys array: index 0 = 'N', 1 = 'SYS', 2.. = RTOC_CAST[i].key
 const speakerKeys = ['N', 'SYS', ...RTOC_CAST.map((c) => c.key)];
 const chapterScriptsCompact = {};
+const chapterNarrationRle = {}; // Run-length encoded [keyIdx, count][] over non-dialogue segments (routes 1st-person Seo vs 3rd-person Narrator!)
+
+// First-person vs Third-person POV detectors for RToC narration routing
+const firstPersonPronounRe = /\b(I|I['’]m|I['’]ve|I['’]d|I['’]ll|my|myself|mine)\b/;
+const seo3pNameRe = /\b(?:Seo Eun-hyun|Deputy Manager Seo|General Seo)\b/;
+const isStoryFile = (rel) => /(prologue|chapter_\d+|afterstory|side_story)/i.test(rel);
+
+function classifyNarrationPov(segs, rel) {
+  // Non-story pages (cover, foreword, TOC, author Q&A, notes) always stay 3rd-person Narrator ('N')
+  const nonDlgIndices = [];
+  for (let i = 0; i < segs.length; i++) {
+    if (!segs[i].isDialogue) nonDlgIndices.push(i);
+  }
+  if (!nonDlgIndices.length) return { rle: [], seoLines: 0, thirdLines: 0, scenes: 0 };
+  if (!isStoryFile(rel) || seoIdx < 0) {
+    return { rle: [[0, nonDlgIndices.length]], seoLines: 0, thirdLines: nonDlgIndices.length, scenes: 1 };
+  }
+
+  // Group non-dialogue segments into scenes separated by blank <p></p>, <hr>, or *** separator lines
+  const scenes = [];
+  let cur = [];
+  for (const si of nonDlgIndices) {
+    const seg = segs[si];
+    if (seg.gapBefore && cur.length > 0) {
+      scenes.push(cur);
+      cur = [];
+    }
+    cur.push(si);
+  }
+  if (cur.length > 0) scenes.push(cur);
+
+  // Classify each scene: 1st-person (Seo Eun-hyun) vs 3rd-person (Narrator 'N')
+  const perNonDlgKey = new Array(nonDlgIndices.length).fill(0);
+  const posBySegIdx = new Map();
+  nonDlgIndices.forEach((si, pos) => posBySegIdx.set(si, pos));
+
+  const seoKeyIdx = seoIdx + 2;
+  let seoLines = 0;
+  let thirdLines = 0;
+  let lastSceneWasSeo = true;
+
+  for (const scene of scenes) {
+    const proseSegs = scene.filter((si) => !segs[si].isHeading && !segs[si].isSeparator);
+    let iHits = 0;
+    let seo3pHits = 0;
+    let otherNameHits = 0;
+
+    for (const si of proseSegs) {
+      const t = segs[si].text;
+      if (firstPersonPronounRe.test(t)) iHits++;
+      if (seo3pNameRe.test(t)) seo3pHits++;
+      if (/\b(?:Cheongmun|Jeon Myeong-hoon|Kim Young-hoon|Kim Yeon|Kang Min-hee|Oh Hye-seo|Oh Hyun-seok|Seo Hweol|Seo Ran|Hong Fan|Makli|Yuan Li|Buk Hyang-hwa|Wol Ryeong|Hyeon Mu|Jo Yeon|Mad Lord)\b/.test(t)) {
+        otherNameHits++;
+      }
+    }
+
+    // Clear 1st-person scene: contains "I/my/myself" narration AND isn't dominated by 3rd-person "Seo Eun-hyun"
+    let sceneIsSeo = false;
+    if (proseSegs.length === 0) {
+      sceneIsSeo = false; // Pure heading / separator stays Narrator
+    } else if (iHits > 0 && (seo3pHits === 0 || iHits >= seo3pHits * 1.5)) {
+      sceneIsSeo = true;
+    } else if (seo3pHits > 0 && iHits === 0) {
+      sceneIsSeo = false;
+    } else if (proseSegs.length <= 2 && iHits === 0 && seo3pHits === 0 && otherNameHits === 0) {
+      // Very short bridge line ("The next morning.", "50 years.") inherits prior scene POV
+      sceneIsSeo = lastSceneWasSeo;
+    } else if (iHits === 0 && proseSegs.length >= 3) {
+      // Sustained scene with zero "I/my/myself" => 3rd-person narrator!
+      sceneIsSeo = false;
+    } else {
+      sceneIsSeo = iHits > seo3pHits;
+    }
+
+    // Inside very long scenes without an explicit blank gap, check if POV flips mid-scene
+    if (proseSegs.length >= 10 && iHits > 0 && seo3pHits >= 2) {
+      let rollingSeo = sceneIsSeo;
+      for (let k = 0; k < scene.length; k++) {
+        const si = scene[k];
+        const seg = segs[si];
+        if (seg.isHeading || seg.isSeparator) {
+          perNonDlgKey[posBySegIdx.get(si)] = 0;
+          continue;
+        }
+        // Look at 5-paragraph window centered here
+        const winStart = Math.max(0, k - 2);
+        const winEnd = Math.min(scene.length - 1, k + 2);
+        let wi = 0, ws = 0;
+        for (let j = winStart; j <= winEnd; j++) {
+          const wt = segs[scene[j]].text;
+          if (firstPersonPronounRe.test(wt)) wi++;
+          if (seo3pNameRe.test(wt)) ws++;
+        }
+        if (wi >= 2 && ws === 0) rollingSeo = true;
+        else if (ws >= 1 && wi === 0) rollingSeo = false;
+        const key = rollingSeo ? seoKeyIdx : 0;
+        perNonDlgKey[posBySegIdx.get(si)] = key;
+        if (key === seoKeyIdx) seoLines++;
+        else thirdLines++;
+      }
+      lastSceneWasSeo = rollingSeo;
+    } else {
+      lastSceneWasSeo = sceneIsSeo;
+      for (const si of scene) {
+        const seg = segs[si];
+        const key = seg.isHeading || seg.isSeparator ? 0 : sceneIsSeo ? seoKeyIdx : 0;
+        perNonDlgKey[posBySegIdx.get(si)] = key;
+        if (key === seoKeyIdx) seoLines++;
+        else thirdLines++;
+      }
+    }
+  }
+
+  // Run-length encode perNonDlgKey
+  const rle = [];
+  for (const key of perNonDlgKey) {
+    if (rle.length > 0 && rle[rle.length - 1][0] === key) rle[rle.length - 1][1]++;
+    else rle.push([key, 1]);
+  }
+  return { rle, seoLines, thirdLines, scenes: scenes.length };
+}
 
 let totalSpeakSegs = 0;
 let attributedNamed = 0;
-let attributedSys = 0;
 let attributedThought = 0;
+let attributedSys = 0;
+let totalSeoNarr = 0;
+let totalThirdNarr = 0;
 
 const findMentionedChar = (ctx, excludedCharIdx = -1, excludeObjects = false) => {
   if (!ctx) return -1;
@@ -1225,6 +1373,13 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
   if (speakList.length > 0) {
     chapterScriptsCompact[chIdx] = speakList;
   }
+
+  const pov = classifyNarrationPov(segs, rel);
+  if (pov.rle.length > 0) {
+    chapterNarrationRle[chIdx] = pov.rle;
+    totalSeoNarr += pov.seoLines;
+    totalThirdNarr += pov.thirdLines;
+  }
 }
 
 await reader.close();
@@ -1236,6 +1391,9 @@ console.log(`  Named character lines: ${attributedNamed.toLocaleString()} (${((a
 console.log(`  Internal thoughts (t): ${attributedThought.toLocaleString()} (${((attributedThought / totalSpeakSegs) * 100).toFixed(1)}%)`);
 console.log(`  System/Title boxes:    ${attributedSys.toLocaleString()} (${((attributedSys / totalSpeakSegs) * 100).toFixed(1)}%)`);
 console.log(`  Narrator/unattributed: ${(totalSpeakSegs - attributedNamed - attributedThought - attributedSys).toLocaleString()}`);
+console.log(`Narration POV routing:`);
+console.log(`  1st-person (Seo Eun-hyun): ${totalSeoNarr.toLocaleString()} prose segments`);
+console.log(`  3rd-person (Narrator 'N'): ${totalThirdNarr.toLocaleString()} prose segments`);
 
 console.log('\n=== TOP 35 CAST ASSIGNMENTS ===');
 const enriched = RTOC_CAST.map((c, idx) => ({
@@ -1256,7 +1414,8 @@ const compactPayload = {
   presetId: 'rtoc-tremendous-wetriedtl',
   totalChapters: spine.length,
   keys: speakerKeys,
-  chapters: chapterScriptsCompact
+  chapters: chapterScriptsCompact,
+  narration: chapterNarrationRle
 };
 const compactJson = JSON.stringify(compactPayload);
 fs.writeFileSync('public/presets/rtoc-scripts.json', compactJson);

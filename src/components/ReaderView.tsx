@@ -157,6 +157,7 @@ interface ChapterBlockViewProps {
   onImageLoad: () => void;
   onImageClick: (src: string, alt: string) => void;
   onSegmentClick: (seg: IndexedSegment, rect: DOMRect) => void;
+  onSegmentDoubleClick: (seg: IndexedSegment) => void;
   onFootnoteClick: (fn: FootnoteItem) => void;
 }
 
@@ -172,6 +173,7 @@ const ChapterBlockView = memo(function ChapterBlockView({
   onImageLoad,
   onImageClick,
   onSegmentClick,
+  onSegmentDoubleClick,
   onFootnoteClick
 }: ChapterBlockViewProps) {
   if (blk.type === 'image') {
@@ -221,27 +223,33 @@ const ChapterBlockView = memo(function ChapterBlockView({
           <span
             key={seg.segmentId}
             id={`seg_${seg.segmentId}`}
-            data-interactive={ttsActive && seg.isDialogue ? 'true' : undefined}
+            data-interactive={ttsActive ? 'true' : undefined}
             onClick={
-              ttsActive && seg.isDialogue
+              ttsActive
                 ? (e) => {
+                    // Don't interrupt user text selection
+                    if (window.getSelection()?.toString().trim()) return;
                     e.stopPropagation();
                     onSegmentClick(seg, e.currentTarget.getBoundingClientRect());
                   }
                 : undefined
             }
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onSegmentDoubleClick(seg);
+            }}
             className={`${
               isCur
                 ? isLightTheme
-                  ? 'bg-[#5C9CE6]/25 rounded px-0.5'
-                  : 'bg-[#5C9CE6]/35 rounded px-0.5'
+                  ? 'bg-[#5C9CE6]/30 rounded-sm box-decoration-clone'
+                  : 'bg-[#5C9CE6]/40 rounded-sm box-decoration-clone'
                 : ''
             } ${
               isSys
                 ? 'system-box block indent-0 my-2.5 p-2.5 rounded-lg font-mono text-[0.86em] bg-current/5 border border-current/20'
                 : ''
             } ${isThought ? 'italic' : ''} ${
-              ttsActive && seg.isDialogue ? 'cursor-pointer hover:underline decoration-dotted' : ''
+              ttsActive ? 'cursor-pointer hover:bg-current/5' : ''
             }`}
           >
             {renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
@@ -283,6 +291,7 @@ interface ChapterContentProps {
   onImageLoad: () => void;
   onImageClick: (src: string, alt: string) => void;
   onSegmentClick: (seg: IndexedSegment, rect: DOMRect) => void;
+  onSegmentDoubleClick: (seg: IndexedSegment) => void;
   onFootnoteClick: (fn: FootnoteItem) => void;
 }
 
@@ -305,6 +314,7 @@ const ChapterContent = memo(function ChapterContent({
   onImageLoad,
   onImageClick,
   onSegmentClick,
+  onSegmentDoubleClick,
   onFootnoteClick
 }: ChapterContentProps) {
   return (
@@ -323,6 +333,7 @@ const ChapterContent = memo(function ChapterContent({
           onImageLoad={onImageLoad}
           onImageClick={onImageClick}
           onSegmentClick={onSegmentClick}
+          onSegmentDoubleClick={onSegmentDoubleClick}
           onFootnoteClick={onFootnoteClick}
         />
       ))}
@@ -535,7 +546,7 @@ export default function ReaderView({
   const [selectionPopover, setSelectionPopover] = useState<{ text: string; x: number; y: number } | null>(null);
   const [addingNoteMode, setAddingNoteMode] = useState(false);
   const [highlightNoteDraft, setHighlightNoteDraft] = useState('');
-  const [editingSegment, setEditingSegment] = useState<{ segment: TextSegment; x: number; y: number } | null>(null);
+  const [editingSegment, setEditingSegment] = useState<{ segment: IndexedSegment; x: number; y: number } | null>(null);
   const [speakerFilter, setSpeakerFilter] = useState('');
   const [scrubValue, setScrubValue] = useState<number | null>(null);
   const [snapSpreadTransition, setSnapSpreadTransition] = useState(false);
@@ -550,6 +561,7 @@ export default function ReaderView({
 
   // Paginated spread measurement state
   const spreadViewportRef = useRef<HTMLDivElement>(null);
+  const spreadFrameRef = useRef<HTMLDivElement>(null);
   const spreadArticleRef = useRef<HTMLElement>(null);
   const [spreadMetrics, setSpreadMetrics] = useState({
     frameWidth: 960,
@@ -715,11 +727,21 @@ export default function ReaderView({
     const el = document.getElementById(`seg_${seg.segmentId}`);
     if (!el) return;
 
-    if (isSpreadMode && spreadArticleRef.current) {
-      const containerRect = spreadArticleRef.current.getBoundingClientRect();
-      const segRect = el.getBoundingClientRect();
-      // Undo current translateX shift to get true untransformed X offset inside the multi-column flow
-      const untransformedX = segRect.left - containerRect.left;
+    if (isSpreadMode && spreadArticleRef.current && spreadFrameRef.current) {
+      // Measure against the non-moving parent frame + active spread offset so CSS transitions NEVER miscalculate!
+      const frameRect = spreadFrameRef.current.getBoundingClientRect();
+      const firstBox = el.getClientRects()[0] || el.getBoundingClientRect();
+      // Read actual rendered translateX (even mid-transition) to recover exact untransformed column X
+      const matrix = window.getComputedStyle(spreadArticleRef.current).transform;
+      let tx = -currentSpreadRef.current * spreadMetrics.stepWidth;
+      if (matrix && matrix !== 'none') {
+        try {
+          tx = new DOMMatrixReadOnly(matrix).m41;
+        } catch {
+          // Fallback to currentSpreadRef offset
+        }
+      }
+      const untransformedX = firstBox.left - frameRect.left - tx;
       const targetSpread = Math.max(
         0,
         Math.min(totalSpreads - 1, Math.floor(Math.max(0, untransformedX) / spreadMetrics.stepWidth))
@@ -1060,7 +1082,7 @@ export default function ReaderView({
     const dx = e.touches[0].clientX - touchStartRef.current.x;
     const dy = e.touches[0].clientY - touchStartRef.current.y;
     let nextHint: { dir: 'next' | 'prev'; label: string } | null = null;
-    if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.9) {
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.35) {
       if (dx < 0 && (isSpreadMode ? currentSpreadRef.current < totalSpreads - 1 || chapterIndex < activeBook.totalChapters - 1 : chapterIndex < activeBook.totalChapters - 1)) {
         nextHint = {
           dir: 'next',
@@ -1171,10 +1193,17 @@ export default function ReaderView({
     setSpeakerFilter('');
     setEditingSegment({
       segment: seg,
-      x: Math.min(window.innerWidth - 224, Math.max(12, r.left)),
-      y: Math.min(window.innerHeight - 240, Math.max(12, r.bottom + 6))
+      x: Math.min(window.innerWidth - 236, Math.max(12, r.left)),
+      y: Math.min(window.innerHeight - 280, Math.max(56, r.bottom + 6))
     });
   }, []);
+
+  const handleSegmentDoubleClick = useCallback(
+    (seg: IndexedSegment) => {
+      onStartTts(seg.flatIdx);
+    },
+    [onStartTts]
+  );
 
   const handleFootnoteClick = useCallback((fn: FootnoteItem) => {
     setActiveFootnote(fn);
@@ -1198,6 +1227,7 @@ export default function ReaderView({
       onImageLoad={recomputeTotalSpreads}
       onImageClick={handleImageClick}
       onSegmentClick={handleSegmentClick}
+      onSegmentDoubleClick={handleSegmentDoubleClick}
       onFootnoteClick={handleFootnoteClick}
     />
   );
@@ -1224,6 +1254,7 @@ export default function ReaderView({
 
   const handleSurfaceClick = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('[data-interactive]')) return;
+    if (window.getSelection()?.toString().trim()) return;
     setEditingSegment(null);
     setSelectionPopover(null);
     setActiveFootnote(null);
@@ -1708,16 +1739,21 @@ export default function ReaderView({
           onMouseUp={handleTextMouseUp}
           onClick={handleSurfaceClick}
         >
-          {/* Floating Left Chevron Arrow (matches screenshot!) */}
+          {/* Generous Left Edge Tap Strip / Arrow */}
           <button
             data-interactive="true"
-            onClick={goPrevPageOrChapter}
+            onClick={(e) => {
+              e.stopPropagation();
+              goPrevPageOrChapter();
+            }}
             disabled={chapterIndex === 0 && currentSpread === 0}
             aria-label="Previous page"
             title="Previous page (←)"
-            className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full opacity-45 hover:opacity-100 hover:bg-current/10 disabled:opacity-10 transition"
+            className="absolute left-0 top-14 bottom-12 w-12 sm:w-16 z-20 flex items-center justify-start pl-1.5 sm:pl-3 opacity-50 hover:opacity-100 disabled:opacity-10 transition group"
           >
-            <ChevronLeft className="w-6 h-6" strokeWidth={1.6} />
+            <span className="p-2 rounded-full group-hover:bg-current/10">
+              <ChevronLeft className="w-6 h-6" strokeWidth={1.6} />
+            </span>
           </button>
 
           {/* Measured Spread Frame */}
@@ -1729,12 +1765,13 @@ export default function ReaderView({
               <div className="w-8 h-8 rounded-full border-2 border-current border-t-transparent animate-spin opacity-50" />
             ) : (
               <div
+                ref={spreadFrameRef}
                 style={{ width: `${spreadMetrics.frameWidth}px`, height: '100%' }}
                 className="overflow-hidden relative"
               >
                 <article
                   ref={spreadArticleRef}
-                  className={`spread-content ${snapSpreadTransition ? '' : 'transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
+                  className={`spread-content ${snapSpreadTransition ? '' : 'transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
                   style={{
                     columnWidth: `${spreadMetrics.columnWidth}px`,
                     columnCount,
@@ -1753,16 +1790,21 @@ export default function ReaderView({
             )}
           </div>
 
-          {/* Floating Right Chevron Arrow (matches screenshot!) */}
+          {/* Generous Right Edge Tap Strip / Arrow */}
           <button
             data-interactive="true"
-            onClick={goNextPageOrChapter}
+            onClick={(e) => {
+              e.stopPropagation();
+              goNextPageOrChapter();
+            }}
             disabled={chapterIndex >= activeBook.totalChapters - 1 && currentSpread >= totalSpreads - 1}
             aria-label="Next page"
             title="Next page (→)"
-            className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full opacity-45 hover:opacity-100 hover:bg-current/10 disabled:opacity-10 transition"
+            className="absolute right-0 top-14 bottom-12 w-12 sm:w-16 z-20 flex items-center justify-end pr-1.5 sm:pr-3 opacity-50 hover:opacity-100 disabled:opacity-10 transition group"
           >
-            <ChevronRight className="w-6 h-6" strokeWidth={1.6} />
+            <span className="p-2 rounded-full group-hover:bg-current/10">
+              <ChevronRight className="w-6 h-6" strokeWidth={1.6} />
+            </span>
           </button>
         </div>
       ) : (
@@ -2066,16 +2108,25 @@ export default function ReaderView({
         </div>
       )}
 
-      {/* Inline Speaker Reassignment Popover */}
+      {/* Inline Segment Action & Speaker Reassignment Popover (tap ANY line while reading!) */}
       {editingSegment && (
         <div
           data-interactive="true"
           data-no-swipe="true"
           style={{ left: editingSegment.x, top: editingSegment.y }}
-          className="fixed z-50 w-56 p-2.5 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 text-xs"
+          className="fixed z-50 w-56 p-2.5 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 text-xs space-y-2"
         >
-          <div className="flex justify-between items-center mb-1.5">
-            <span className="font-semibold">Reassign Speaker</span>
+          <button
+            onClick={() => {
+              onStartTts(editingSegment.segment.flatIdx);
+              setEditingSegment(null);
+            }}
+            className="w-full py-2 px-2.5 rounded-lg bg-[#F07178] hover:bg-[#e56068] text-white font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Play className="w-3.5 h-3.5" /> Read from here
+          </button>
+          <div className="flex justify-between items-center pt-0.5">
+            <span className="font-semibold text-[11px] text-white/75">Reassign Speaker</span>
             <button onClick={() => setEditingSegment(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
           </div>
           {characters.length > 10 && (
@@ -2083,10 +2134,10 @@ export default function ReaderView({
               value={speakerFilter}
               onChange={(e) => setSpeakerFilter(e.target.value)}
               placeholder="Filter cast..."
-              className="w-full px-2 py-1 mb-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+              className="w-full px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
             />
           )}
-          <div className="max-h-44 overflow-y-auto overscroll-contain space-y-1">
+          <div className="max-h-40 overflow-y-auto overscroll-contain space-y-1">
             {[
               { id: 'N', name: 'Narrator' },
               { id: 'SYS', name: 'System' },
@@ -2102,7 +2153,7 @@ export default function ReaderView({
                     setEditingSegment(null);
                   }}
                   className={`w-full text-left px-2 py-1.5 rounded-lg ${
-                    editingSegment.segment.speakerId === opt.id ? 'bg-[#F07178] text-white' : 'hover:bg-white/10'
+                    editingSegment.segment.speakerId === opt.id ? 'bg-[#5C9CE6] text-white' : 'hover:bg-white/10'
                   }`}
                 >
                   {opt.name}

@@ -123,3 +123,41 @@ export const PHONON_VOICE_CATALOG: VoiceProfile[] = [
   { id: 'Lottie', gender: 'F', age: 'young', pitchBand: 'mid-high', accent: 'UK', tone: 'UK Female · Warm Cheerful', description: 'Warm, expressive, enthusiastic British female voice', tags: ['british', 'uk', 'warm', 'cheerful', 'enthusiastic', 'young', 'devoted', 'friendly'], quality: 4 },
   { id: 'Bryony', gender: 'F', age: 'adult', pitchBand: 'mid-low', accent: 'UK', tone: 'UK Female · Soft Quiet', description: 'Soft, hushed, serene British female voice', tags: ['british', 'uk', 'soft', 'quiet', 'serene', 'whisper', 'gentle', 'mature', 'wise'], quality: 4 }
 ];
+
+// Verified Hugging Face voice IDs in gradium/phonon-voices (voices/<id>.safetensors)
+// Used for lazy on-demand registration via PhononTTS.addVoice() since gradium/phonon-31m-en
+// only bundles a single "default" voice inside the base model repo.
+export const PHONON_VOICE_REPO_BASE = 'https://huggingface.co/gradium/phonon-voices/resolve/main';
+
+export const PHONON_VOICE_IDS: Record<string, string> = {
+  // English (US) Female
+  Zoey: 'NbpkqMVS3CJeq2j8',
+  Juniper: 'NIWIOv5vTi5eRMj8',
+  Everly: 'vjFyp2BcCyTlUmYb',
+  Harper: '4SZHfMpw-p46Ywgs',
+  Hadley: 'bXwrkHhURL1VFJdG',
+  Delia: 'nGzMHMPAWGaJFHOo',
+  // English (US) Male
+  Easton: 'LMDIYE0Oa377Qh6Z',
+  Micah: '40QrMVgAxFiUnP9f',
+  Trevor: '0zLApsZfVLLNaEGl',
+  Russell: '_6Aslh2DxfmnRLmP',
+  Preston: 'qIxlZ7Ei8KvWlyQH',
+  Miles: 'd9XCyhjo4JhkHF1d',
+  // English (UK) Female
+  Maeve: '6PWnV0Nq4wu7RVBT',
+  Freya: 'GgfEkEJtxZR7gnpy',
+  Pippa: 'uem82D50GRv2Dwma',
+  'Elodie-Rose': 'y9bQqIDnyxwqK01t',
+  Imogen: 'gDT1nz7Ie36ZhL-C',
+  Lottie: 'm9MxpY6IUGXtWp76',
+  Bryony: 'gfP44RlHwr2kEwk7',
+  // English (UK) Male
+  Alfie: 'X6NceqF285Gr04gb',
+  Hugh: 'YyKcxPG7iIgS3jsK',
+  Edwin: 'zUCxzrOrugTSis03',
+  Spencer: 'JOW0vchyswkQUMDS',
+  Toby: 'dME3IWyZBvmh1n1q',
+  Teddy: 'Zn7g6NxLqXlJb7Qi',
+  Reuben: 'CF0NgaMwHMMrHZn0'
+};

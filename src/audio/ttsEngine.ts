@@ -21,6 +21,7 @@ import {
   pcm16Base64ToFloat32,
   type MergedPlaybackGroup
 } from './audioUtils';
+import { PHONON_VOICE_IDS, PHONON_VOICE_REPO_BASE } from './voiceCatalog';
 import {
   evictOldChapterAudio,
   loadChapterAudioFromOpfs,
@@ -57,6 +58,7 @@ interface ScheduledMeta {
   groupIdx: number;
   segmentIndex: number;
   segmentId: string;
+  subSegments: MergedPlaybackGroup['subSegments'];
   startAt: number;
   endAt: number;
 }
@@ -116,6 +118,11 @@ export class FullCastAudioEngine {
   private stitchedSamples = 0;
   private onVisibilityHandler: (() => void) | null = null;
   private webSpeechKeepAliveTimer: number | null = null;
+  private highlightSyncTimer: number | null = null;
+
+  // Serialize & pace Gemini TTS requests so free-tier RPM/RPD caps stretch 4-5x further without HTTP 429 bursts
+  private geminiQueue: Promise<void> = Promise.resolve();
+  private lastGeminiCallAt = 0;
 
   // Dedicated Kokoro worker (lazy)
   private kokoroWorker: Worker | null = null;
@@ -128,6 +135,10 @@ export class FullCastAudioEngine {
   // Phonon 31M instance (runs inside phonon-tts's own internal Web Worker, lazy)
   private phononInstance: any = null;
   private phononLoading: Promise<any> | null = null;
+  private phononVoiceUrls = new Map<string, string>();
+  private phononRegisteredVoices = new Set<string>();
+  private phononVoiceLoads = new Map<string, Promise<string | undefined>>();
+  private lastMissingConfigToastAt = 0;
   public phononVoices: string[] = [];
 
   // Cached offline HTMLAudioElement playback
@@ -204,16 +215,46 @@ export class FullCastAudioEngine {
     }
   }
 
+  private startHighlightTimer() {
+    if (this.highlightSyncTimer !== null) return;
+    this.highlightSyncTimer = window.setInterval(() => {
+      if (!this.playing || this.usingWebSpeech || this.cachedAudioEl) return;
+      this.syncActiveSegmentToClock();
+    }, 180);
+  }
+
+  private stopHighlightTimer() {
+    if (this.highlightSyncTimer !== null) {
+      clearInterval(this.highlightSyncTimer);
+      this.highlightSyncTimer = null;
+    }
+  }
+
   private syncActiveSegmentToClock() {
     if (!this.ctx || !this.scheduledQueue.length) return;
     const now = this.ctx.currentTime;
     const active =
       this.scheduledQueue.find((m) => m.startAt <= now && now <= m.endAt) ||
       this.scheduledQueue.find((m) => m.endAt >= now);
-    if (active && active.segmentIndex !== this.lastEmittedSegIdx) {
-      this.lastEmittedSegIdx = active.segmentIndex;
+    if (!active) return;
+
+    let targetSegIdx = active.segmentIndex;
+    let targetSegId = active.segmentId;
+    if (active.subSegments && active.subSegments.length > 1 && active.endAt > active.startAt) {
+      const progress = Math.max(0, Math.min(1, (now - active.startAt) / (active.endAt - active.startAt)));
+      const sub =
+        active.subSegments.find((s) => progress >= s.startRatio && progress <= s.endRatio) ||
+        active.subSegments[active.subSegments.length - 1];
+      if (sub) {
+        targetSegIdx = sub.segmentIndex;
+        targetSegId = sub.segmentId;
+      }
+    }
+
+    if (targetSegIdx !== this.lastEmittedSegIdx) {
+      this.lastEmittedSegIdx = targetSegIdx;
       this.currentGroupIdx = active.groupIdx;
-      this.callbacks.onSegmentChange(active.segmentIndex, active.segmentId);
+      this.callbacks.onSegmentChange(targetSegIdx, targetSegId);
     }
   }
 
@@ -289,7 +330,17 @@ export class FullCastAudioEngine {
         badgeColor: 'bg-indigo-600'
       };
     }
-    const ch = this.config.characters.find((c) => c.characterId === speakerId);
+    let ch = this.config.characters.find((c) => c.characterId === speakerId);
+    // Resilient fallback: match preset key suffix against canonicalName if character IDs came from an older import
+    if (!ch && speakerId.startsWith('preset_')) {
+      const normKey = speakerId.split('_').slice(2).join(' ').replace(/[^a-z0-9]/gi, '').toLowerCase();
+      if (normKey) {
+        ch = this.config.characters.find((c) => {
+          const canon = c.canonicalName.replace(/[^a-z0-9]/gi, '').toLowerCase();
+          return canon === normKey || (c.aliases || []).some((a) => a.replace(/[^a-z0-9]/gi, '').toLowerCase() === normKey);
+        });
+      }
+    }
     if (ch) {
       return {
         name: ch.canonicalName,
@@ -334,50 +385,183 @@ export class FullCastAudioEngine {
     }
   }
 
+  private emitPhononReady(instance: any) {
+    const voiceList = Array.from(
+      new Set([
+        ...(Array.isArray(instance?.voices) ? instance.voices : []),
+        ...Array.from(this.phononVoiceUrls.keys())
+      ])
+    ).filter((v) => v !== 'default');
+    const displayCount = Math.max(voiceList.length, Array.isArray(instance?.voices) ? instance.voices.length : 1);
+    this.phononVoices = voiceList.length > 0 ? voiceList : Array.isArray(instance?.voices) ? instance.voices : [];
+    const backend = `${String(instance?.device || 'cpu').toUpperCase()} (${instance?.threads || 1}t)`;
+    this.callbacks.onModelStatus({
+      engine: 'phonon',
+      state: 'ready',
+      progress: 100,
+      voices: this.phononVoices,
+      backend,
+      message: `Phonon 31M ready • ${backend} • ${displayCount} voices (on-demand)`
+    });
+  }
+
+  private async ensurePhononVoiceCatalog() {
+    // Seed immediately with our 26 verified English voice URLs
+    for (const [name, id] of Object.entries(PHONON_VOICE_IDS)) {
+      this.phononVoiceUrls.set(name.toLowerCase(), `${PHONON_VOICE_REPO_BASE}/voices/${id}.safetensors`);
+    }
+    // Preserve exact casing list for UI dropdowns
+    const curatedNames = Object.keys(PHONON_VOICE_IDS);
+    this.phononVoices = curatedNames;
+
+    // Best-effort refresh from voices.jsonl (cached by browser Cache API) for any newly added English voices
+    try {
+      const jsonlUrl = `${PHONON_VOICE_REPO_BASE}/voices.jsonl`;
+      const cache = typeof caches !== 'undefined' ? await caches.open('phonon-voice-catalog-v1').catch(() => null) : null;
+      let res = cache ? await cache.match(jsonlUrl).catch(() => undefined) : undefined;
+      if (!res) {
+        const fetched = await fetch(jsonlUrl);
+        if (fetched.ok) {
+          res = fetched.clone();
+          cache?.put(jsonlUrl, fetched).catch(() => {});
+        }
+      }
+      if (res) {
+        const txt = await res.text();
+        const extraNames = new Set(curatedNames);
+        for (const line of txt.split('\n')) {
+          const clean = line.trim();
+          if (!clean) continue;
+          try {
+            const row = JSON.parse(clean);
+            const lang = String(row.lang || row.language || '').toLowerCase();
+            if (lang && !lang.startsWith('en')) continue;
+            const name = String(row.name || '').trim();
+            const file = String(row.file || row.path || (row.id ? `voices/${row.id}.safetensors` : '')).trim();
+            if (name && file && !this.phononVoiceUrls.has(name.toLowerCase())) {
+              this.phononVoiceUrls.set(name.toLowerCase(), `${PHONON_VOICE_REPO_BASE}/${file.replace(/^\/+/, '')}`);
+              extraNames.add(name);
+            }
+          } catch {
+            // Skip malformed row
+          }
+        }
+        this.phononVoices = Array.from(extraNames);
+      }
+    } catch {
+      // Offline or blocked — keep our 26 verified voice URLs
+    }
+  }
+
+  private async ensurePhononVoice(tts: any, requestedName: string | undefined): Promise<string | undefined> {
+    if (!tts) return undefined;
+    const bundled: string[] = Array.isArray(tts.voices) ? tts.voices : [];
+    const target = (requestedName || 'Hugh').trim();
+    const lower = target.toLowerCase();
+
+    // Already registered in this Phonon instance
+    const already = bundled.find((v) => v.toLowerCase() === lower);
+    if (already) return already;
+    if (this.phononRegisteredVoices.has(lower)) return target;
+
+    const url = this.phononVoiceUrls.get(lower);
+    if (!url || typeof tts.addVoice !== 'function') {
+      return bundled[0]; // Graceful fallback to default voice
+    }
+
+    const inflight = this.phononVoiceLoads.get(lower);
+    if (inflight) return inflight;
+
+    const loadP = (async () => {
+      try {
+        // Cache each voice embedding (.safetensors ~250 KB) in Cache API so it loads instantly offline after first use
+        const cache = typeof caches !== 'undefined' ? await caches.open('phonon-voice-catalog-v1').catch(() => null) : null;
+        let bytes: ArrayBuffer | null = null;
+        const hit = cache ? await cache.match(url).catch(() => undefined) : undefined;
+        if (hit) {
+          bytes = await hit.arrayBuffer();
+        } else {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          cache?.put(url, res.clone()).catch(() => {});
+          bytes = await res.arrayBuffer();
+        }
+        await tts.addVoice(target, bytes);
+        this.phononRegisteredVoices.add(lower);
+        return target;
+      } catch (err) {
+        console.warn(`[phonon-tts] Could not load voice "${target}", using default:`, err);
+        return bundled[0];
+      } finally {
+        this.phononVoiceLoads.delete(lower);
+      }
+    })();
+
+    this.phononVoiceLoads.set(lower, loadP);
+    return loadP;
+  }
+
   private async ensurePhonon(): Promise<any> {
-    if (this.phononInstance) return this.phononInstance;
-    if (this.phononLoading) return this.phononLoading;
+    if (this.phononInstance) {
+      // Re-emit ready status so revisiting Settings or clicking Pre-warm always updates the UI!
+      this.emitPhononReady(this.phononInstance);
+      return this.phononInstance;
+    }
+    if (this.phononLoading) {
+      this.callbacks.onModelStatus({
+        engine: 'phonon',
+        state: 'loading',
+        progress: 40,
+        message: 'Phonon 31M is already loading...'
+      });
+      return this.phononLoading;
+    }
 
     this.phononLoading = (async () => {
       this.callbacks.onModelStatus({
         engine: 'phonon',
         state: 'loading',
         progress: 5,
-        message: 'Downloading Phonon 31M (~64 MB, cached in browser)...'
+        message: 'Loading Phonon 31M (~64 MB, cached in browser)...'
       });
 
       const mod: any = await import('phonon-tts');
       const PhononTTS = mod.PhononTTS;
       if (!PhononTTS?.load) throw new Error('phonon-tts did not export PhononTTS.load');
 
+      let lastProgEmit = 0;
+      const fmtMb = (b: number) => `${(b / (1024 * 1024)).toFixed(1)} MB`;
       const instance = await PhononTTS.load({
         lang: 'en',
         quant: 'q8',
         device: 'auto',
         cache: true,
         onProgress: (p: { file: string; loaded: number; total: number | null; cached: boolean }) => {
-          const pct = p.total ? Math.min(99, Math.round((p.loaded / p.total) * 100)) : 50;
+          const pct = p.total ? Math.min(99, Math.max(2, Math.round((p.loaded / p.total) * 100))) : 50;
+          const now = Date.now();
+          if (!p.cached && now - lastProgEmit < 160 && pct < 99) return;
+          lastProgEmit = now;
+          const sizeText = p.total ? `${fmtMb(p.loaded)} / ${fmtMb(p.total)} · ${pct}%` : fmtMb(p.loaded);
           this.callbacks.onModelStatus({
             engine: 'phonon',
             state: 'loading',
             progress: pct,
             message: p.cached
               ? `Loading cached ${p.file}...`
-              : `Downloading ${p.file} (${pct}%)...`
+              : `Downloading ${p.file} (${sizeText})`
           });
         }
       });
 
       this.phononInstance = instance;
-      this.phononVoices = Array.isArray(instance.voices) ? instance.voices : [];
-      this.callbacks.onModelStatus({
-        engine: 'phonon',
-        state: 'ready',
-        progress: 100,
-        voices: this.phononVoices,
-        backend: `${String(instance.device || 'cpu').toUpperCase()} (${instance.threads || 1}t)`,
-        message: `Phonon 31M ready • ${String(instance.device || 'cpu').toUpperCase()} • ${this.phononVoices.length} voices`
-      });
+      this.phononRegisteredVoices.clear();
+      await this.ensurePhononVoiceCatalog();
+
+      // Pre-warm narrator voice right away so the very first line speaks in a real voice instead of "default"
+      const narratorVoice = this.config.voiceSettings.narratorPhononVoice || 'Hugh';
+      await this.ensurePhononVoice(instance, narratorVoice);
+
+      this.emitPhononReady(instance);
       return instance;
     })();
 
@@ -418,113 +602,170 @@ export class FullCastAudioEngine {
         }
       }
     };
+    const failWorker = (reason: string) => {
+      this.callbacks.onModelStatus({
+        engine: 'kokoro',
+        state: 'error',
+        message: `Kokoro worker error: ${reason}`
+      });
+      for (const pending of this.workerPending.values()) {
+        pending.reject(new Error(reason));
+      }
+      this.workerPending.clear();
+      try {
+        worker.terminate();
+      } catch {
+        // Ignore
+      }
+      this.kokoroWorker = null;
+    };
+    worker.onerror = (ev) => failWorker(ev?.message || 'failed to initialize Web Worker');
+    worker.onmessageerror = () => failWorker('failed to deserialize worker message');
     this.kokoroWorker = worker;
     return worker;
   }
 
   private async synthGeminiGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
     const apiKey = this.config.aiSettings.apiKey;
-    if (!apiKey) return null;
+    if (!apiKey) {
+      if (Date.now() - this.lastMissingConfigToastAt > 5000) {
+        this.lastMissingConfigToastAt = Date.now();
+        this.callbacks.onToast('Add your Gemini API key in Settings to use Gemini TTS.', 'error');
+      }
+      return null;
+    }
 
-    const vs = this.config.voiceSettings;
-    const pool = buildGeminiTtsCandidateList(this.config.geminiTtsPool, {
-      preferredModel: vs.geminiTtsModel,
-      lockModel: vs.geminiTtsLockModel,
-      allow25Fallback: vs.geminiTtsAllow25Fallback
-    });
-    const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
-    const style = modeToGeminiStyle(group.mode);
-    let lastError = '';
+    // Serialize Gemini TTS calls through a single paced queue so lookahead never triggers HTTP 429 bursts
+    const runTask = async (): Promise<SynthesizedAudio | null> => {
+      if (!this.playing && group.speakerId !== 'PREVIEW') return null;
+      const vs = this.config.voiceSettings;
+      const pool = buildGeminiTtsCandidateList(this.config.geminiTtsPool, {
+        preferredModel: vs.geminiTtsModel,
+        lockModel: vs.geminiTtsLockModel,
+        allow25Fallback: vs.geminiTtsAllow25Fallback
+      });
+      const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
+      const style = modeToGeminiStyle(group.mode);
+      let lastError = '';
 
-    for (const modelId of pool) {
-      const useMeta = supportsSpeechMetadata(modelId);
-      const buildBody = (withMeta: boolean) => ({
-        contents: [
-          {
-            parts: [
-              withMeta
-                ? { text: group.text, speech_metadata: { style } }
-                : { text: group.text }
-            ]
-          }
-        ],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Puck' }
+      for (const modelId of pool) {
+        // Polite per-model pacing: Flash-Lite (~15 RPM => 4.3s), Flash (~5 RPM => 12.5s)
+        const minGapMs = modelId.toLowerCase().includes('flash-lite') ? 4300 : 12500;
+        const elapsed = Date.now() - this.lastGeminiCallAt;
+        if (this.lastGeminiCallAt > 0 && elapsed < minGapMs && group.speakerId !== 'PREVIEW') {
+          await new Promise((r) => setTimeout(r, minGapMs - elapsed));
+          if (!this.playing) return null;
+        }
+
+        const useMeta = supportsSpeechMetadata(modelId);
+        const buildBody = (withMeta: boolean) => ({
+          contents: [
+            {
+              parts: [
+                withMeta
+                  ? { text: group.text, speech_metadata: { style } }
+                  : { text: group.text }
+              ]
+            }
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Puck' }
+              }
             }
           }
-        }
-      });
+        });
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const maxAttempts = isLocked ? 3 : 2;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const maxAttempts = isLocked ? 3 : 2;
 
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        try {
-          let res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildBody(useMeta))
-          });
-
-          // Gracefully retry without speech_metadata if endpoint rejects it
-          if (res.status === 400 && useMeta) {
-            res = await fetch(url, {
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          if (!this.playing && group.speakerId !== 'PREVIEW') return null;
+          this.lastGeminiCallAt = Date.now();
+          try {
+            let res = await fetch(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(buildBody(false))
+              body: JSON.stringify(buildBody(useMeta))
             });
-          }
 
-          if (res.ok) {
-            const data = await res.json();
-            const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-            if (b64) {
-              this.callbacks.onActiveTtsModel?.(modelId);
-              return { pcm: pcm16Base64ToFloat32(b64), sampleRate: 24000 };
+            // Gracefully retry without speech_metadata if endpoint rejects it
+            if (res.status === 400 && useMeta) {
+              res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(buildBody(false))
+              });
             }
-            lastError = `${modelId}: empty audio response`;
-            break;
-          }
 
-          lastError = `${modelId}: HTTP ${res.status}`;
-          // Retry transient 429/503/500 with brief backoff before abandoning a 3.x model!
-          if ((res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxAttempts - 1) {
-            const delayMs = 1100 * Math.pow(2, attempt);
-            await new Promise((r) => setTimeout(r, delayMs));
-            continue;
-          }
-          break;
-        } catch (err: any) {
-          lastError = `${modelId}: ${err?.message || 'network error'}`;
-          if (attempt < maxAttempts - 1) {
-            await new Promise((r) => setTimeout(r, 900));
-            continue;
+            if (res.ok) {
+              const data = await res.json();
+              const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+              if (b64) {
+                this.callbacks.onActiveTtsModel?.(modelId);
+                return { pcm: pcm16Base64ToFloat32(b64), sampleRate: 24000 };
+              }
+              lastError = `${modelId}: empty audio response`;
+              break;
+            }
+
+            // Detect daily quota vs per-minute limit from response body if present
+            let reason = `HTTP ${res.status}`;
+            if (res.status === 429) {
+              try {
+                const errText = await res.text();
+                if (/per\s*day|daily|rpd/i.test(errText)) reason = 'HTTP 429 (daily quota reached)';
+                else reason = 'HTTP 429 (rate limit)';
+              } catch {
+                reason = 'HTTP 429 (rate limit)';
+              }
+            }
+            lastError = `${modelId}: ${reason}`;
+
+            // Don't waste retries if daily quota is exhausted
+            if (res.status === 429 && reason.includes('daily')) break;
+
+            if ((res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxAttempts - 1) {
+              const retryAfterSec = Number(res.headers.get('retry-after'));
+              const delayMs =
+                Number.isFinite(retryAfterSec) && retryAfterSec > 0
+                  ? Math.min(20000, retryAfterSec * 1000)
+                  : 4500 * Math.pow(2, attempt);
+              await new Promise((r) => setTimeout(r, delayMs));
+              continue;
+            }
+            break;
+          } catch (err: any) {
+            lastError = `${modelId}: ${err?.message || 'network error'}`;
+            if (attempt < maxAttempts - 1) {
+              await new Promise((r) => setTimeout(r, 1200));
+              continue;
+            }
           }
         }
       }
-    }
 
-    if (lastError) {
-      this.callbacks.onToast(
-        isLocked
-          ? `Locked Gemini TTS failed (${lastError}).`
-          : `Gemini TTS unavailable (${lastError}).`,
-        'error'
-      );
-    }
-    return null;
+      if (lastError) {
+        this.callbacks.onToast(
+          isLocked
+            ? `Locked Gemini TTS failed (${lastError}).`
+            : `Gemini TTS unavailable (${lastError}).`,
+          'error'
+        );
+      }
+      return null;
+    };
+
+    const next = this.geminiQueue.then(runTask, runTask);
+    this.geminiQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   private async synthPhononGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
     const tts = await this.ensurePhonon();
-    const validVoice =
-      this.phononVoices.length === 0
-        ? undefined
-        : this.phononVoices.find((v) => v.toLowerCase() === info.phononVoice.toLowerCase()) ||
-          this.phononVoices[0];
+    const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
     const chunks: Float32Array[] = [];
     for await (const chunk of tts.stream(group.text, validVoice ? { voice: validVoice } : undefined)) {
       if (!this.playing) return null;
@@ -560,7 +801,13 @@ export class FullCastAudioEngine {
 
   private async synthEdgeGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
     const proxy = this.config.voiceSettings.edgeProxyUrl;
-    if (!proxy) return null;
+    if (!proxy) {
+      if (Date.now() - this.lastMissingConfigToastAt > 5000) {
+        this.lastMissingConfigToastAt = Date.now();
+        this.callbacks.onToast('Set an Edge TTS Proxy URL in Settings first.', 'error');
+      }
+      return null;
+    }
     try {
       const url = `${proxy}?text=${encodeURIComponent(group.text)}&voice=${encodeURIComponent(info.voiceId || 'en-US-AriaNeural')}&rate=${this.config.voiceSettings.globalRate || 1.0}`;
       const res = await fetch(url);
@@ -752,8 +999,13 @@ export class FullCastAudioEngine {
 
       const ctx = this.getAudioContext();
       this.usingWebSpeech = false;
+      this.startHighlightTimer();
 
-      // Schedule up to 3 decoded buffers ahead (or ~10s buffered on hardware audio timeline)
+      // For Gemini TTS, keep lookahead to 1 group ahead (serialized & paced) so free-tier RPM/RPD never bursts!
+      const effectiveAhead = engine === 'gemini_tts' ? 1 : ahead;
+      const maxBufferedSources = engine === 'gemini_tts' ? 2 : 3;
+
+      // Schedule decoded buffers ahead on hardware audio timeline
       while (token === this.runToken && this.playing) {
         if (this.nextGroupToSchedule >= this.groups.length) {
           this.chapterFinishedScheduling = true;
@@ -765,13 +1017,13 @@ export class FullCastAudioEngine {
         }
 
         const bufferedAheadSec = this.nextStartTime - ctx.currentTime;
-        if (this.activeSources.size >= 3 && bufferedAheadSec >= 4.0) {
+        if (this.activeSources.size >= maxBufferedSources && bufferedAheadSec >= (engine === 'gemini_tts' ? 6.0 : 4.0)) {
           return;
         }
 
         const groupIdx = this.nextGroupToSchedule;
         // Prime rolling lookahead prefetch ahead of current schedule cursor
-        for (let i = 0; i <= ahead; i++) {
+        for (let i = 0; i <= effectiveAhead; i++) {
           this.ensurePrefetched(groupIdx + i, token);
         }
 
@@ -805,7 +1057,7 @@ export class FullCastAudioEngine {
         this.activeSources.add(node);
         this.nextGroupToSchedule = groupIdx + 1;
 
-        // Record stitched PCM + timestamp for OPFS cache
+        // Record stitched PCM + sub-segment timestamps for OPFS cache & accurate line-by-line highlights
         const startMs = Math.round((this.stitchedSamples / synth.sampleRate) * 1000);
         this.stitchedChunks.push(synth.pcm);
         this.stitchedSampleRate = synth.sampleRate;
@@ -813,16 +1065,29 @@ export class FullCastAudioEngine {
         const endMs = Math.round((this.stitchedSamples / synth.sampleRate) * 1000);
         const primarySeg = this.segments[group.primarySegmentIndex];
         if (primarySeg) {
-          this.stitchedTimestamps.push({
-            segmentIndex: group.primarySegmentIndex,
-            segmentId: primarySeg.segmentId,
-            startMs,
-            endMs
-          });
+          const groupDurMs = Math.max(1, endMs - startMs);
+          if (group.subSegments.length > 1) {
+            for (const sub of group.subSegments) {
+              this.stitchedTimestamps.push({
+                segmentIndex: sub.segmentIndex,
+                segmentId: sub.segmentId,
+                startMs: Math.round(startMs + sub.startRatio * groupDurMs),
+                endMs: Math.round(startMs + sub.endRatio * groupDurMs)
+              });
+            }
+          } else {
+            this.stitchedTimestamps.push({
+              segmentIndex: group.primarySegmentIndex,
+              segmentId: primarySeg.segmentId,
+              startMs,
+              endMs
+            });
+          }
           this.scheduledQueue.push({
             groupIdx,
             segmentIndex: group.primarySegmentIndex,
             segmentId: primarySeg.segmentId,
+            subSegments: group.subSegments,
             startAt,
             endAt
           });
@@ -880,10 +1145,12 @@ export class FullCastAudioEngine {
       return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Chapter has no speakable text.' };
     }
 
+    // Maximize Gemini 3.8 Flash-Lite TTS quota by merging longer consecutive same-speaker blocks (~1,800 chars)
+    const maxChunkChars = engine === 'gemini_tts' ? 1800 : 420;
     const groups = buildMergedPlaybackGroups(
       segments,
       this.config.voiceSettings.mergeSameSpeaker,
-      420
+      maxChunkChars
     );
 
     const chunks: Float32Array[] = [];
@@ -903,11 +1170,7 @@ export class FullCastAudioEngine {
       if (engine === 'gemini_tts') synth = await this.synthGeminiGroup(g, info);
       else if (engine === 'phonon') {
         const tts = await this.ensurePhonon();
-        const validVoice =
-          this.phononVoices.length === 0
-            ? undefined
-            : this.phononVoices.find((v) => v.toLowerCase() === info.phononVoice.toLowerCase()) ||
-              this.phononVoices[0];
+        const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
         const sChunks: Float32Array[] = [];
         for await (const ch of tts.stream(g.text, validVoice ? { voice: validVoice, signal } : { signal })) {
           if (signal?.aborted) return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Cancelled' };
@@ -941,12 +1204,24 @@ export class FullCastAudioEngine {
 
       const primarySeg = segments[g.primarySegmentIndex];
       if (primarySeg) {
-        timestamps.push({
-          segmentIndex: g.primarySegmentIndex,
-          segmentId: primarySeg.segmentId,
-          startMs,
-          endMs
-        });
+        const gDurMs = Math.max(1, endMs - startMs);
+        if (g.subSegments.length > 1) {
+          for (const sub of g.subSegments) {
+            timestamps.push({
+              segmentIndex: sub.segmentIndex,
+              segmentId: sub.segmentId,
+              startMs: Math.round(startMs + sub.startRatio * gDurMs),
+              endMs: Math.round(startMs + sub.endRatio * gDurMs)
+            });
+          }
+        } else {
+          timestamps.push({
+            segmentIndex: g.primarySegmentIndex,
+            segmentId: primarySeg.segmentId,
+            startMs,
+            endMs
+          });
+        }
       }
 
       // Insert tiny natural silence gap between groups
@@ -1000,11 +1275,44 @@ export class FullCastAudioEngine {
     this.currentBookId = bookId;
     this.currentChapterIndex = chapterIndex;
     this.segments = segments;
-    this.groups = buildMergedPlaybackGroups(
-      segments,
-      this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech',
-      420
-    );
+    // Use larger 1,800-char merged groups for Gemini TTS (4-5x fewer API calls!) while keeping line-by-line highlights
+    const maxChunkChars = this.config.voiceSettings.engine === 'gemini_tts' ? 1800 : 420;
+    const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
+    const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars);
+
+    // If starting mid-chapter on a specific tapped line, split that group so playback begins on the EXACT tapped sentence!
+    if (fromSegmentIndex > 0) {
+      const hitIdx = rawGroups.findIndex((g) => g.segmentIndices.includes(fromSegmentIndex));
+      if (hitIdx >= 0 && rawGroups[hitIdx].primarySegmentIndex !== fromSegmentIndex) {
+        const hit = rawGroups[hitIdx];
+        const splitPos = hit.segmentIndices.indexOf(fromSegmentIndex);
+        const tailIndices = hit.segmentIndices.slice(splitPos);
+        const tailSegs = tailIndices.map((idx) => segments[idx]).filter(Boolean);
+        const weights = tailSegs.map((s) => Math.max(8, (s.text || '').trim().length));
+        const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+        let cur = 0;
+        const tailSubs = tailIndices.map((segIdx, k) => {
+          const startRatio = cur / totalW;
+          cur += weights[k];
+          const endRatio = k === tailIndices.length - 1 ? 1 : cur / totalW;
+          return { segmentIndex: segIdx, segmentId: segments[segIdx]?.segmentId || '', startRatio, endRatio };
+        });
+        const tailGroup: MergedPlaybackGroup = {
+          groupIndex: hitIdx,
+          speakerId: hit.speakerId,
+          mode: hit.mode,
+          text: tailSegs.map((s) => s.text).join(' '),
+          segmentIndices: tailIndices,
+          subSegments: tailSubs,
+          primarySegmentIndex: fromSegmentIndex,
+          blockIndex: segments[fromSegmentIndex]?.blockIndex ?? hit.blockIndex,
+          endBlockIndex: hit.endBlockIndex
+        };
+        rawGroups.splice(hitIdx, 1, tailGroup);
+        rawGroups.forEach((g, idx) => { g.groupIndex = idx; });
+      }
+    }
+    this.groups = rawGroups;
 
     const targetGroupIdx = Math.max(
       0,
@@ -1134,6 +1442,7 @@ export class FullCastAudioEngine {
       clearInterval(this.webSpeechKeepAliveTimer);
       this.webSpeechKeepAliveTimer = null;
     }
+    this.stopHighlightTimer();
     this.cleanupCachedAudio();
     if (!preserveKeepAlive) {
       this.stopKeepAlive();
@@ -1192,6 +1501,7 @@ export class FullCastAudioEngine {
       mode: 'd',
       text: sampleText,
       segmentIndices: [0],
+      subSegments: [{ segmentIndex: 0, segmentId: 'preview', startRatio: 0, endRatio: 1 }],
       primarySegmentIndex: 0,
       blockIndex: 0,
       endBlockIndex: 0
@@ -1202,10 +1512,7 @@ export class FullCastAudioEngine {
       if (engine === 'gemini_tts') synth = await this.synthGeminiGroup(fakeGroup, info);
       else if (engine === 'phonon') {
         const tts = await this.ensurePhonon();
-        const validVoice =
-          this.phononVoices.length === 0
-            ? undefined
-            : this.phononVoices.find((v) => v.toLowerCase() === info.phononVoice.toLowerCase()) || this.phononVoices[0];
+        const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
         const pcm = await tts.synth(sampleText, validVoice ? { voice: validVoice } : undefined);
         synth = { pcm: pcm instanceof Float32Array ? pcm : new Float32Array(pcm), sampleRate: tts.sampleRate || 24000 };
       } else if (engine === 'kokoro') synth = await this.synthKokoroGroup(fakeGroup, info);

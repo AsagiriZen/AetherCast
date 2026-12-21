@@ -62,17 +62,15 @@ textarea:focus-visible,
   background: rgba(128, 128, 128, 0.55);
 }
 
-/* Literary two-column paginated spread styling (GPU-composited for silky mobile/desktop turns) */
+/* Literary two-column paginated spread styling
+   Note: avoid permanent will-change: transform on multi-page wide column containers,
+   which exceeds mobile/laptop MAX_TEXTURE_SIZE (>8192-16384px) and causes stutter! */
 .spread-content {
   height: 100%;
   column-fill: auto;
   break-inside: auto;
-  hyphens: auto;
-  -webkit-hyphens: auto;
+  hyphens: none;
   overflow-wrap: break-word;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
   contain: layout style;
 }
 

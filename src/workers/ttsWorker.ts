@@ -23,50 +23,128 @@ interface CancelMsg {
 type WorkerInMessage = LoadMsg | SynthMsg | CancelMsg;
 
 let kokoroInstance: any = null;
+let loadPromise: Promise<any> | null = null;
+let loadedBackend = 'WASM (q8)';
 const abortedIds = new Set<number>();
 
-async function ensureKokoroLoaded() {
-  if (kokoroInstance) return kokoroInstance;
-  self.postMessage({
-    type: 'status',
-    engine: 'kokoro',
-    state: 'loading',
-    progress: 12,
-    message: 'Loading Kokoro-82M (~86 MB, cached locally)...'
-  });
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
-  const mod: any = await import('kokoro-js');
-  const KokoroTTS = mod.KokoroTTS;
-  if (!KokoroTTS?.from_pretrained) {
-    throw new Error('kokoro-js package did not expose KokoroTTS.from_pretrained');
+async function ensureKokoroLoaded() {
+  if (kokoroInstance) {
+    // Always re-emit ready status so clicking Load/Pre-warm or revisiting Settings never appears stuck/dead
+    self.postMessage({
+      type: 'status',
+      engine: 'kokoro',
+      state: 'ready',
+      progress: 100,
+      message: `Kokoro-82M ready (${loadedBackend})`,
+      backend: loadedBackend
+    });
+    return kokoroInstance;
+  }
+  if (loadPromise) {
+    self.postMessage({
+      type: 'status',
+      engine: 'kokoro',
+      state: 'loading',
+      progress: 25,
+      message: 'Still loading Kokoro-82M in background...'
+    });
+    return loadPromise;
   }
 
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-  let backend = 'WASM (q8)';
-  try {
-    kokoroInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: hasWebGpu ? 'fp32' : 'q8',
-      device: hasWebGpu ? 'webgpu' : 'wasm'
+  loadPromise = (async () => {
+    self.postMessage({
+      type: 'status',
+      engine: 'kokoro',
+      state: 'loading',
+      progress: 3,
+      message: 'Initializing Kokoro-82M (q8 · ~86 MB, cached locally)...'
     });
-    backend = hasWebGpu ? 'WebGPU (fp32)' : 'WASM (q8)';
-  } catch {
+
+    const mod: any = await import('kokoro-js');
+    const KokoroTTS = mod.KokoroTTS;
+    if (!KokoroTTS?.from_pretrained) {
+      throw new Error('kokoro-js package did not expose KokoroTTS.from_pretrained');
+    }
+
+    let lastEmit = 0;
+    const progress_callback = (info: any) => {
+      const now = Date.now();
+      if (info?.status === 'progress') {
+        const pct = typeof info.progress === 'number' ? Math.max(4, Math.min(98, Math.round(info.progress))) : 0;
+        if (now - lastEmit < 160 && pct < 98) return;
+        lastEmit = now;
+        const file = String(info.file || 'model').split('/').pop() || 'model';
+        const loaded = typeof info.loaded === 'number' ? info.loaded : 0;
+        const total = typeof info.total === 'number' ? info.total : 0;
+        const sizeLabel = total > 0 ? `${formatMb(loaded)} / ${formatMb(total)}` : formatMb(loaded);
+        self.postMessage({
+          type: 'status',
+          engine: 'kokoro',
+          state: 'loading',
+          progress: pct,
+          message: `Downloading ${file} (${sizeLabel} · ${pct}%)`
+        });
+      } else if (info?.status === 'download') {
+        const file = String(info.file || 'model').split('/').pop() || 'model';
+        self.postMessage({
+          type: 'status',
+          engine: 'kokoro',
+          state: 'loading',
+          progress: 6,
+          message: `Fetching ${file}...`
+        });
+      } else if (info?.status === 'initiate') {
+        const file = String(info.file || 'model').split('/').pop() || 'model';
+        self.postMessage({
+          type: 'status',
+          engine: 'kokoro',
+          state: 'loading',
+          progress: 5,
+          message: `Checking cache for ${file}...`
+        });
+      } else if (info?.status === 'done') {
+        const file = String(info.file || 'model').split('/').pop() || 'model';
+        self.postMessage({
+          type: 'status',
+          engine: 'kokoro',
+          state: 'loading',
+          progress: 96,
+          message: `Warming up ${file}...`
+        });
+      }
+    };
+
+    // Always use quantized q8 on WASM (~86 MB, reliable across all browsers/GPUs) instead of
+    // auto-selecting WebGPU fp32 (~326 MB!) which caused slow downloads and silent double-downloads on fallback.
+    loadedBackend = 'WASM (q8)';
     kokoroInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
       dtype: 'q8',
-      device: 'wasm'
+      device: 'wasm',
+      progress_callback
     });
-    backend = 'WASM (q8)';
+
+    self.postMessage({
+      type: 'status',
+      engine: 'kokoro',
+      state: 'ready',
+      progress: 100,
+      message: `Kokoro-82M ready (${loadedBackend})`,
+      backend: loadedBackend
+    });
+
+    return kokoroInstance;
+  })();
+
+  try {
+    return await loadPromise;
+  } catch (err) {
+    loadPromise = null;
+    throw err;
   }
-
-  self.postMessage({
-    type: 'status',
-    engine: 'kokoro',
-    state: 'ready',
-    progress: 100,
-    message: `Kokoro-82M ready (${backend})`,
-    backend
-  });
-
-  return kokoroInstance;
 }
 
 self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {

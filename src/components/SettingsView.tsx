@@ -30,6 +30,8 @@ interface SettingsViewProps {
   scanningModels: boolean;
   onScanGeminiModels: () => void;
   workerStatus: WorkerModelStatus;
+  workerStatuses: Record<'phonon' | 'kokoro', WorkerModelStatus>;
+  cachedLocalModels: { phonon: boolean; kokoro: boolean };
   onPreloadLocalModel: (engine: 'phonon' | 'kokoro') => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
@@ -62,6 +64,8 @@ export default function SettingsView({
   scanningModels,
   onScanGeminiModels,
   workerStatus,
+  workerStatuses,
+  cachedLocalModels,
   onPreloadLocalModel,
   onExportBackup,
   onImportBackup,
@@ -169,11 +173,11 @@ export default function SettingsView({
               </select>
             </label>
 
-            {/* Gemini TTS Model Selector, Lock & Legacy 2.5 Control */}
+            {/* Gemini TTS Model Selector, Quick Hard-Lock Buttons & Legacy 2.5 Control */}
             {voiceSettings.engine === 'gemini_tts' && (
               <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-[#93C5FD]">Gemini TTS Model</span>
+                  <span className="font-medium text-[#93C5FD]">Gemini TTS Model (Hard Lock)</span>
                   <button
                     onClick={onScanGeminiModels}
                     disabled={scanningModels}
@@ -182,6 +186,39 @@ export default function SettingsView({
                     <RefreshCw className={`w-3 h-3 ${scanningModels ? 'animate-spin' : ''}`} />
                     {scanningModels ? 'Scanning...' : 'Scan Models'}
                   </button>
+                </div>
+
+                {/* 1-click quick locks */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { label: 'Auto (3.x)', model: '', lock: false },
+                    { label: 'Lock 3.8 Lite', model: 'gemini-3.8-flash-lite-tts', lock: true },
+                    { label: 'Lock 3.8 Flash', model: 'gemini-3.8-flash-tts', lock: true }
+                  ].map((preset) => {
+                    const active =
+                      (voiceSettings.geminiTtsModel || '') === preset.model &&
+                      !!voiceSettings.geminiTtsLockModel === preset.lock;
+                    return (
+                      <button
+                        key={preset.label}
+                        onClick={() =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiTtsModel: preset.model,
+                            geminiTtsLockModel: preset.lock,
+                            geminiTtsAllow25Fallback: false
+                          }))
+                        }
+                        className={`px-2 py-1.5 rounded-lg text-[11px] font-medium border transition ${
+                          active
+                            ? 'bg-[#F07178] border-[#F07178] text-white'
+                            : 'bg-[#2B2B2B] border-white/10 text-white/75 hover:bg-white/10'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {(() => {
@@ -256,62 +293,80 @@ export default function SettingsView({
                   </label>
                 </div>
                 <p className="text-[10px] text-white/50 leading-snug">
-                  Legacy Gemini 2.5 TTS is skipped by default (retires Jan 30, 2027). Turn on <strong>Lock</strong> to strictly retry your chosen model instead of failing over.
+                  <strong>Tip:</strong> <strong>Lock 3.8 Lite</strong> maximizes free quota (~15 RPM / 500 RPD with automatic 1,800-char chunk merging + request pacing). Legacy 2.5 TTS is blocked unless you opt in.
                 </p>
               </div>
             )}
 
-            {/* Phonon 31M / Kokoro Preload & Status */}
-            {(voiceSettings.engine === 'phonon' || voiceSettings.engine === 'kokoro') && (
-              <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">
-                    {voiceSettings.engine === 'phonon'
-                      ? 'Gradium Phonon 31M (Apache 2.0)'
-                      : 'Kokoro-82M ONNX (Web Worker)'}
-                  </span>
-                  <button
-                    onClick={() => onPreloadLocalModel(voiceSettings.engine as 'phonon' | 'kokoro')}
-                    disabled={workerStatus.engine === voiceSettings.engine && workerStatus.state === 'loading'}
-                    className="px-3 py-1 rounded-lg bg-[#F07178] hover:bg-[#e56068] disabled:opacity-50 text-white font-medium"
-                  >
-                    {workerStatus.engine === voiceSettings.engine && workerStatus.state === 'ready'
-                      ? 'Loaded'
-                      : workerStatus.engine === voiceSettings.engine && workerStatus.state === 'loading'
-                        ? 'Loading...'
-                        : 'Download & Pre-warm'}
-                  </button>
-                </div>
-                <p className="text-white/60 leading-relaxed">
-                  {voiceSettings.engine === 'phonon'
-                    ? 'Runs 100% locally in a browser worker (~64 MB cached in Cache API after first download). Streams 24 kHz PCM chunks with zero API rate limits.'
-                    : 'Runs locally via onnxruntime WebGPU/WASM inside a dedicated Web Worker (~86 MB cached). Automatically falls back to Browser TTS if unavailable.'}
-                </p>
-                {workerStatus.engine === voiceSettings.engine && workerStatus.message && (
-                  <div className="space-y-1.5 pt-1">
-                    <p
-                      className={
-                        workerStatus.state === 'error'
-                          ? 'text-rose-400'
-                          : workerStatus.state === 'ready'
-                            ? 'text-emerald-400'
-                            : 'text-amber-300'
-                      }
+            {/* Phonon 31M / Kokoro Preload & Status (per-engine independent state + cache detection!) */}
+            {(voiceSettings.engine === 'phonon' || voiceSettings.engine === 'kokoro') && (() => {
+              const localEng = voiceSettings.engine as 'phonon' | 'kokoro';
+              const st = workerStatuses?.[localEng] || workerStatus;
+              const isCached = !!cachedLocalModels?.[localEng];
+              const isLoading = st.state === 'loading';
+              const isReady = st.state === 'ready';
+              return (
+                <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">
+                      {localEng === 'phonon'
+                        ? 'Gradium Phonon 31M (Apache 2.0)'
+                        : 'Kokoro-82M ONNX (Web Worker)'}
+                    </span>
+                    <button
+                      onClick={() => onPreloadLocalModel(localEng)}
+                      disabled={isLoading}
+                      className={`px-3 py-1 rounded-lg disabled:opacity-60 text-white font-medium transition ${
+                        isReady
+                          ? 'bg-emerald-600 hover:bg-emerald-500'
+                          : 'bg-[#F07178] hover:bg-[#e56068]'
+                      }`}
                     >
-                      {workerStatus.message}
-                    </p>
-                    {workerStatus.state === 'loading' && (
-                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full bg-[#F07178] transition-all"
-                          style={{ width: `${workerStatus.progress ?? 30}%` }}
-                        />
-                      </div>
-                    )}
+                      {isReady
+                        ? 'Loaded ✓'
+                        : isLoading
+                          ? 'Loading...'
+                          : isCached
+                            ? 'Load from Cache'
+                            : 'Download & Pre-warm'}
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
+                  <p className="text-white/60 leading-relaxed">
+                    {localEng === 'phonon'
+                      ? 'Runs 100% locally in a browser worker (~64 MB cached in Cache API). Loads all 26 English character voices on demand (~250 KB each, cached after first use).'
+                      : 'Runs locally via onnxruntime WASM q8 inside a dedicated Web Worker (~86 MB cached, 28 English voices). Automatically falls back to Browser TTS if unavailable.'}
+                  </p>
+                  {isCached && st.state === 'idle' && (
+                    <p className="text-emerald-300/85 text-[11px]">
+                      Previously downloaded — tap &ldquo;Load from Cache&rdquo; to warm it up instantly for this session.
+                    </p>
+                  )}
+                  {st.message && (
+                    <div className="space-y-1.5 pt-1">
+                      <p
+                        className={
+                          st.state === 'error'
+                            ? 'text-rose-400'
+                            : st.state === 'ready'
+                              ? 'text-emerald-400'
+                              : 'text-amber-300'
+                        }
+                      >
+                        {st.message}
+                      </p>
+                      {isLoading && (
+                        <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-[#F07178] transition-all"
+                            style={{ width: `${Math.max(4, st.progress ?? 12)}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {voiceSettings.engine === 'edge' && (
               <input

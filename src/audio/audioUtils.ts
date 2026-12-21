@@ -246,18 +246,45 @@ export function encodeFloat32ToWavBlob(chunks: Float32Array[], sampleRate = 2400
   return new Blob([buf], { type: 'audio/wav' });
 }
 
+export interface MergedSubSegment {
+  segmentIndex: number;
+  segmentId: string;
+  startRatio: number; // 0..1 proportional char offset inside group.text
+  endRatio: number;   // 0..1
+}
+
 export interface MergedPlaybackGroup {
   groupIndex: number;
   speakerId: string;
   mode: TextSegment['mode'];
   text: string;
   segmentIndices: number[]; // indices in chapterSegments
+  subSegments: MergedSubSegment[];
   primarySegmentIndex: number;
   blockIndex: number;
   endBlockIndex: number;
 }
 
-// Merge consecutive segments spoken by the same speaker + mode (up to maxChars) to minimize API calls & switch lag
+function computeSubSegments(indices: number[], segments: TextSegment[]): MergedSubSegment[] {
+  if (indices.length === 0) return [];
+  const weights = indices.map((i) => Math.max(8, (segments[i]?.text || '').trim().length));
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  let cursor = 0;
+  return indices.map((segIdx, k) => {
+    const startRatio = cursor / total;
+    cursor += weights[k];
+    const endRatio = k === indices.length - 1 ? 1 : cursor / total;
+    return {
+      segmentIndex: segIdx,
+      segmentId: segments[segIdx]?.segmentId || '',
+      startRatio,
+      endRatio
+    };
+  });
+}
+
+// Merge consecutive segments spoken by the same speaker + mode (up to maxChars) to minimize API calls & switch lag.
+// Sub-segment ratios preserve line-by-line highlight tracking inside merged blocks!
 export function buildMergedPlaybackGroups(
   segments: TextSegment[],
   enabled: boolean,
@@ -270,6 +297,7 @@ export function buildMergedPlaybackGroups(
       mode: s.mode,
       text: s.text,
       segmentIndices: [idx],
+      subSegments: [{ segmentIndex: idx, segmentId: s.segmentId, startRatio: 0, endRatio: 1 }],
       primarySegmentIndex: idx,
       blockIndex: s.blockIndex,
       endBlockIndex: s.blockIndex
@@ -296,11 +324,15 @@ export function buildMergedPlaybackGroups(
         mode: seg.mode,
         text: seg.text,
         segmentIndices: [idx],
+        subSegments: [],
         primarySegmentIndex: idx,
         blockIndex: seg.blockIndex,
         endBlockIndex: seg.blockIndex
       });
     }
+  }
+  for (const g of groups) {
+    g.subSegments = computeSubSegments(g.segmentIndices, segments);
   }
   return groups;
 }

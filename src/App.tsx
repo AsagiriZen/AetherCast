@@ -159,16 +159,42 @@ export default function App() {
     readStored('aether_voice_v3', DEFAULT_VOICE_SETTINGS)
   );
 
-  // Gemini Live Model Discovery & Failover State
-  const [geminiTextPool, setGeminiTextPool] = useState<ModelEntry[]>([]);
-  const [geminiTtsPool, setGeminiTtsPool] = useState<ModelEntry[]>([]);
+  // Gemini Live Model Discovery & Failover State (persisted so scanned 3.x models survive reloads!)
+  const [geminiTextPool, setGeminiTextPool] = useState<ModelEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('aether_gemini_text_pool_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [geminiTtsPool, setGeminiTtsPool] = useState<ModelEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('aether_gemini_tts_pool_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [activeModelId, setActiveModelId] = useState('');
   const [activeTtsModel, setActiveTtsModel] = useState('');
   const [scanningModels, setScanningModels] = useState(false);
 
-  // TTS & Worker Status
+  // TTS & Worker Status (tracked PER ENGINE so loading Kokoro never wipes Phonon's Ready state!)
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [workerStatus, setWorkerStatus] = useState<WorkerModelStatus>({ engine: null, state: 'idle' });
+  const [workerStatuses, setWorkerStatuses] = useState<Record<'phonon' | 'kokoro', WorkerModelStatus>>({
+    phonon: { engine: 'phonon', state: 'idle' },
+    kokoro: { engine: 'kokoro', state: 'idle' }
+  });
+  const [cachedLocalModels, setCachedLocalModels] = useState<{ phonon: boolean; kokoro: boolean }>(() =>
+    readStored('aether_cached_models_v1', { phonon: false, kokoro: false })
+  );
+  const workerStatus: WorkerModelStatus =
+    voiceSettings.engine === 'phonon'
+      ? workerStatuses.phonon
+      : voiceSettings.engine === 'kokoro'
+        ? workerStatuses.kokoro
+        : { engine: null, state: 'idle' };
   const [phononVoices, setPhononVoices] = useState<string[]>([]);
   const [ttsActive, setTtsActive] = useState(false);
   const [ttsPlaying, setTtsPlaying] = useState(false);
@@ -203,7 +229,8 @@ export default function App() {
   activeBookRef.current = activeBook;
   chapterIndexRef.current = chapterIndex;
 
-  // Flush any deferred reading position write to IndexedDB (never triggers mid-scroll React re-renders!)
+  // Flush any deferred reading position write to IndexedDB using lightweight partial update()
+  // (writes ~120 bytes instead of re-serializing 888 ChapterMeta entries / ~90 KB on every page turn!)
   const flushPendingPositionSave = useCallback(async () => {
     if (savePositionTimerRef.current !== null) {
       clearTimeout(savePositionTimerRef.current);
@@ -213,7 +240,14 @@ export default function App() {
     if (!pending) return;
     pendingSaveBookRef.current = null;
     try {
-      await db.books.put(pending);
+      await db.books.update(pending.bookId, {
+        currentChapterIndex: pending.currentChapterIndex,
+        currentSpreadIndex: pending.currentSpreadIndex,
+        scrollTop: pending.scrollTop,
+        scrollRatio: pending.scrollRatio,
+        status: pending.status,
+        lastReadAt: pending.lastReadAt
+      });
     } catch {
       // Ignore transient IDB errors
     }
@@ -237,11 +271,18 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3200);
   }, []);
 
-  // Persist Preferences
+  // Persist Preferences & Discovered Model Pools
   useEffect(() => { localStorage.setItem('aether_display_v3', JSON.stringify(displaySettings)); }, [displaySettings]);
   useEffect(() => { localStorage.setItem('aether_app_settings_v3', JSON.stringify(appSettings)); }, [appSettings]);
   useEffect(() => { localStorage.setItem('aether_ai_v3', JSON.stringify(aiSettings)); }, [aiSettings]);
   useEffect(() => { localStorage.setItem('aether_voice_v3', JSON.stringify(voiceSettings)); }, [voiceSettings]);
+  useEffect(() => { localStorage.setItem('aether_cached_models_v1', JSON.stringify(cachedLocalModels)); }, [cachedLocalModels]);
+  useEffect(() => {
+    if (geminiTextPool.length) localStorage.setItem('aether_gemini_text_pool_v1', JSON.stringify(geminiTextPool));
+  }, [geminiTextPool]);
+  useEffect(() => {
+    if (geminiTtsPool.length) localStorage.setItem('aether_gemini_tts_pool_v1', JSON.stringify(geminiTtsPool));
+  }, [geminiTtsPool]);
 
   // Track browser online / offline state for PWA UX
   useEffect(() => {
@@ -310,7 +351,12 @@ export default function App() {
         onPlayingChange: (p) => setTtsPlaying(p),
         onBufferingChange: (buf) => setTtsBuffering(buf),
         onModelStatus: (st) => {
-          setWorkerStatus(st);
+          if (st.engine === 'phonon' || st.engine === 'kokoro') {
+            setWorkerStatuses((prev) => ({ ...prev, [st.engine!]: st }));
+            if (st.state === 'ready') {
+              setCachedLocalModels((prev) => (prev[st.engine!] ? prev : { ...prev, [st.engine!]: true }));
+            }
+          }
           if (st.engine === 'phonon' && st.voices && st.voices.length > 0) {
             setPhononVoices(st.voices);
           }
@@ -842,14 +888,15 @@ export default function App() {
     // Immediately re-tag the currently open chapter from the compact speaker-tag preset
     const curCh = chapterIndexRef.current;
     const payload = await loadPresetCompactScripts(preset);
-    if (payload?.chapters?.[String(curCh)]) {
+    if (payload?.chapters?.[String(curCh)] || payload?.narration?.[String(curCh)]) {
       try {
         const { segments } = await loadAndParseChapter(book, curCh, blobUrlCacheRef.current, true);
         const retagged = applyCompactScriptToSegments(
           segments,
-          payload.chapters[String(curCh)],
+          payload.chapters?.[String(curCh)],
           payload.keys,
-          preset.presetId
+          preset.presetId,
+          payload.narration?.[String(curCh)]
         );
         await db.chapterScripts.put({
           id: `${book.bookId}::${curCh}`,
@@ -857,7 +904,7 @@ export default function App() {
           chapterIndex: curCh,
           segments: retagged,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc'
+          provider: 'preset-rtoc-v2'
         });
         setChapterSegments(retagged);
       } catch {
@@ -920,32 +967,36 @@ export default function App() {
 
         let effectiveSegs = segments;
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
-        if (saved?.segments) {
+        const preset = findMatchingCastPreset(bookSnapshot);
+        // Automatically upgrade old v1 preset scripts (which lacked 1st/3rd-person POV narration routing)
+        const needsPovUpgrade = saved?.provider === 'preset-rtoc' && !!preset;
+        if (saved?.segments && !needsPovUpgrade) {
           effectiveSegs = saved.segments;
-        } else {
-          // Lazily apply compact zero-text speaker-tag index from built-in preset if available
-          const preset = findMatchingCastPreset(bookSnapshot);
-          if (preset) {
-            const payload = await loadPresetCompactScripts(preset);
-            if (!cancelled && payload?.chapters?.[String(chapterIndex)]) {
-              effectiveSegs = applyCompactScriptToSegments(
-                segments,
-                payload.chapters[String(chapterIndex)],
-                payload.keys,
-                preset.presetId
-              );
-              db.chapterScripts
-                .put({
-                  id: `${bookSnapshot.bookId}::${chapterIndex}`,
-                  bookId: bookSnapshot.bookId,
-                  chapterIndex,
-                  segments: effectiveSegs,
-                  analyzedAt: Date.now(),
-                  provider: 'preset-rtoc'
-                })
-                .catch(() => {});
-            }
+        } else if (preset) {
+          const payload = await loadPresetCompactScripts(preset);
+          if (!cancelled && (payload?.chapters?.[String(chapterIndex)] || payload?.narration?.[String(chapterIndex)])) {
+            effectiveSegs = applyCompactScriptToSegments(
+              segments,
+              payload.chapters?.[String(chapterIndex)],
+              payload.keys,
+              preset.presetId,
+              payload.narration?.[String(chapterIndex)]
+            );
+            db.chapterScripts
+              .put({
+                id: `${bookSnapshot.bookId}::${chapterIndex}`,
+                bookId: bookSnapshot.bookId,
+                chapterIndex,
+                segments: effectiveSegs,
+                analyzedAt: Date.now(),
+                provider: 'preset-rtoc-v2'
+              })
+              .catch(() => {});
+          } else if (saved?.segments) {
+            effectiveSegs = saved.segments;
           }
+        } else if (saved?.segments) {
+          effectiveSegs = saved.segments;
         }
         if (cancelled) return;
         setChapterSegments(effectiveSegs);
@@ -1489,6 +1540,8 @@ export default function App() {
           scanningModels={scanningModels}
           onScanGeminiModels={scanGeminiModels}
           workerStatus={workerStatus}
+          workerStatuses={workerStatuses}
+          cachedLocalModels={cachedLocalModels}
           onPreloadLocalModel={(engine) => ttsEngineRef.current?.preloadLocalModel(engine)}
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}
