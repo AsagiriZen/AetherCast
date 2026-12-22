@@ -717,7 +717,7 @@ export default function App() {
       const engine = ttsEngineRef.current;
       if (!book || !engine) return;
       if (voiceSettings.engine === 'webspeech') {
-        showToast('Switch to Phonon 31M, Kokoro-82M, Gemini TTS, or Edge Proxy in Settings to save offline audio.', 'error');
+        showToast('Switch to Phonon 31M, Kokoro-82M, Gemini TTS, Orpheus, or Edge Proxy in Settings to save offline audio.', 'error');
         return;
       }
       if (audioDownloadStatus.running) return;

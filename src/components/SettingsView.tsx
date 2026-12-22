@@ -460,7 +460,7 @@ export default function SettingsView({
                   </select>
                 </label>
                 <p className="text-[10px] text-white/50">
-                  Expressive English voices with inline vocal tags (<code>[whisper]</code>, <code>[dramatic]</code>). Free tier is ~10 RPM / 100 RPD with a 200-char limit per request.
+                  Accept model terms once in <code>console.groq.com</code> (otherwise Groq returns HTTP 400). Expressive English voices with inline tags (<code>[whisper]</code>, <code>[dramatic]</code>). Free tier: ~10 RPM / 100 RPD, 200-char limit per request.
                 </p>
               </div>
             )}

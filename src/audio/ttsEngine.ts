@@ -140,6 +140,8 @@ export class FullCastAudioEngine {
   private geminiMultiSpeakerSupported: boolean | null = null;
   private geminiKeyIdx = 0;
   private lastGeminiKeyUsed = '';
+  private lastGeminiError = '';
+  private geminiKeyLastCall = new Map<string, number>();
   // Bounded in-session audio cache so pausing, rewinding, or re-tapping a line costs ZERO extra API calls!
   private geminiChunkCache = new Map<string, SynthesizedAudio>();
 
@@ -680,11 +682,15 @@ export class FullCastAudioEngine {
     group: MergedPlaybackGroup,
     info: SpeakerVoiceInfo,
     token = this.runToken,
-    offlineSignal?: AbortSignal
+    offlineSignal?: AbortSignal,
+    opts?: { pinnedKey?: string; silent?: boolean }
   ): Promise<SynthesizedAudio | null> {
-    const allKeys = parseGeminiKeyList(this.config.aiSettings.apiKey, this.config.aiSettings.backupApiKeys);
+    const allKeys = opts?.pinnedKey
+      ? [opts.pinnedKey]
+      : parseGeminiKeyList(this.config.aiSettings.apiKey, this.config.aiSettings.backupApiKeys);
     if (allKeys.length === 0) {
-      if (Date.now() - this.lastMissingConfigToastAt > 5000) {
+      this.lastGeminiError = 'Missing Gemini API key';
+      if (!opts?.silent && Date.now() - this.lastMissingConfigToastAt > 5000) {
         this.lastMissingConfigToastAt = Date.now();
         this.callbacks.onToast('Add your Gemini API key in Settings to use Gemini TTS.', 'error');
       }
@@ -703,7 +709,6 @@ export class FullCastAudioEngine {
       return this.geminiChunkCache.get(cacheKey)!;
     }
 
-    // Serialize Gemini TTS calls through a single paced queue so lookahead never triggers HTTP 429 bursts
     const runTask = async (): Promise<SynthesizedAudio | null> => {
       if (isCancelled()) return null;
       const vs = this.config.voiceSettings;
@@ -715,6 +720,7 @@ export class FullCastAudioEngine {
       const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
       const style = modeToGeminiStyle(group.mode, group.text, this.getSurroundingContext(group));
       let lastError = '';
+      const fetchTimeoutMs = isOffline && group.text.length > 1500 ? 60000 : 45000;
 
       const useMulti =
         !isPreview &&
@@ -801,9 +807,10 @@ export class FullCastAudioEngine {
           const activeKey = allKeys[keySlot];
           if (isCancelled()) return null;
 
-          // Only pace when reusing the SAME key rapidly (switching keys resets RPM immediately!)
-          if (!isPreview && this.lastGeminiKeyUsed === activeKey && this.lastGeminiCallAt > 0) {
-            const elapsed = Date.now() - this.lastGeminiCallAt;
+          // Pace per-key so parallel workers on separate-project keys never wait on each other!
+          const lastForKey = this.geminiKeyLastCall.get(activeKey) || (this.lastGeminiKeyUsed === activeKey ? this.lastGeminiCallAt : 0);
+          if (!isPreview && lastForKey > 0) {
+            const elapsed = Date.now() - lastForKey;
             if (elapsed < minGapMs) {
               if (isOffline) {
                 await new Promise((r) => setTimeout(r, minGapMs - elapsed));
@@ -817,10 +824,12 @@ export class FullCastAudioEngine {
 
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(activeKey)}`;
           const controller = new AbortController();
-          this.geminiAbort = controller;
-          const timeoutId = window.setTimeout(() => controller.abort('timeout'), 18000);
-          this.lastGeminiCallAt = Date.now();
+          if (!opts?.pinnedKey) this.geminiAbort = controller;
+          const timeoutId = window.setTimeout(() => controller.abort('timeout'), fetchTimeoutMs);
+          const nowTs = Date.now();
+          this.lastGeminiCallAt = nowTs;
           this.lastGeminiKeyUsed = activeKey;
+          this.geminiKeyLastCall.set(activeKey, nowTs);
 
           try {
             let res = await fetch(url, {
@@ -982,7 +991,7 @@ export class FullCastAudioEngine {
           } catch (err: any) {
             if (controller.signal.aborted) {
               if (isCancelled()) return null;
-              lastError = `${modelId}: timed out (18s)`;
+              lastError = `${modelId}: timed out (${Math.round(fetchTimeoutMs / 1000)}s)`;
               break;
             }
             lastError = `${modelId}: ${err?.message || 'network error'}`;
@@ -993,7 +1002,8 @@ export class FullCastAudioEngine {
         }
       }
 
-      if (lastError && (isPreview || !isCancelled())) {
+      if (lastError) this.lastGeminiError = lastError;
+      if (lastError && !opts?.silent && (isPreview || !isCancelled())) {
         this.callbacks.onToast(
           isLocked
             ? `Locked Gemini TTS failed (${lastError}).`
@@ -1004,6 +1014,8 @@ export class FullCastAudioEngine {
       return null;
     };
 
+    // Parallel offline workers pinned to distinct keys run directly without contending on the shared queue
+    if (opts?.pinnedKey) return runTask();
     const next = this.geminiQueue.then(runTask, runTask);
     this.geminiQueue = next.then(() => undefined, () => undefined);
     return next;
@@ -1106,10 +1118,8 @@ export class FullCastAudioEngine {
     const input = `${tag}${group.text}`.slice(0, 200).trim();
     if (!input) return null;
 
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort('timeout'), 18000);
-    try {
-      const res = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+    const callOrpheus = (bodyText: string) =>
+      fetch('https://api.groq.com/openai/v1/audio/speech', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1117,19 +1127,39 @@ export class FullCastAudioEngine {
         },
         body: JSON.stringify({
           model: 'canopylabs/orpheus-v1-english',
-          input,
+          input: bodyText,
           voice: voiceName,
           response_format: 'wav'
         }),
         signal: controller.signal
       });
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort('timeout'), 18000);
+    try {
+      let res = await callOrpheus(input);
+      if (res.status === 400 && tag) {
+        // Retry once without bracketed vocal direction if Groq rejects the tag
+        const plainInput = group.text.slice(0, 200).trim();
+        if (plainInput) res = await callOrpheus(plainInput);
+      }
       if (!res.ok) {
+        let detail = '';
+        try {
+          const errJson = await res.json();
+          detail = errJson?.error?.message || '';
+        } catch {
+          // Ignore non-JSON error body
+        }
+        const lower = detail.toLowerCase();
         const msg =
-          res.status === 429
-            ? 'Orpheus TTS rate limit hit (HTTP 429 — ~10 RPM / 100 RPD on free tier).'
-            : res.status === 401
-              ? 'Orpheus TTS rejected the Groq API key (HTTP 401).'
-              : `Orpheus TTS error (HTTP ${res.status}).`;
+          res.status === 400 && lower.includes('terms')
+            ? 'Accept Orpheus terms once in console.groq.com to enable this model.'
+            : res.status === 429
+              ? 'Orpheus TTS rate limit hit (HTTP 429 — ~10 RPM / 100 RPD on free tier).'
+              : res.status === 401
+                ? 'Orpheus TTS rejected the Groq API key (HTTP 401).'
+                : `Orpheus TTS error (HTTP ${res.status})${detail ? `: ${detail.slice(0, 120)}` : ''}.`;
         this.callbacks.onToast(msg, 'error');
         return null;
       }
@@ -1551,19 +1581,19 @@ export class FullCastAudioEngine {
         saved: false,
         sizeBytes: 0,
         durationMs: 0,
-        error: 'Browser Web Speech cannot record audio files. Switch to Phonon 31M, Kokoro-82M, Gemini TTS, or Edge Proxy.'
+        error: 'Browser Web Speech cannot record audio files. Switch to Phonon 31M, Kokoro-82M, Gemini TTS, Orpheus, or Edge Proxy.'
       };
     }
     if (!segments.length) {
       return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Chapter has no speakable text.' };
     }
 
-    // Maximize Gemini 3.8 Flash-Lite TTS quota by packing up to 2 speakers into 1 multiSpeakerVoiceConfig call (~3,000 chars)!
-    // Keep Kokoro chunks shorter (220 chars) so WASM CPU inference finishes quickly without stalling.
+    // Use larger offline chunk sizes to minimize API calls & WASM overhead while keeping live playback snappy!
     const isGemini = engine === 'gemini_tts';
     const isKokoro = engine === 'kokoro';
+    const isPhonon = engine === 'phonon';
     const isOrpheus = engine === 'orpheus';
-    const maxChunkChars = isGemini ? 3800 : isOrpheus ? 185 : isKokoro ? 180 : 420;
+    const maxChunkChars = isGemini ? 4600 : isOrpheus ? 185 : isKokoro ? 320 : isPhonon ? 600 : 420;
     const isolateSfx = this.config.voiceSettings.sfxEnabled !== false;
     const groups = buildMergedPlaybackGroups(
       segments,
@@ -1573,21 +1603,19 @@ export class FullCastAudioEngine {
       isolateSfx
     );
 
-    const chunks: Float32Array[] = [];
-    const timestamps: AudioTimestamp[] = [];
-    let sampleRate = 24000;
-    let totalSamples = 0;
-    const gapSec = Math.max(0.02, (this.config.voiceSettings.gapMs ?? 80) / 1000);
+    const results: Array<SynthesizedAudio | null> = new Array(groups.length).fill(null);
+    let completed = 0;
+    let firstError = '';
+    const synthAbort = new AbortController();
+    const onOuterAbort = () => synthAbort.abort();
+    if (signal?.aborted) return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Cancelled' };
+    signal?.addEventListener('abort', onOuterAbort, { once: true });
 
-    for (let i = 0; i < groups.length; i++) {
-      if (signal?.aborted) {
-        return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Cancelled' };
-      }
-      const g = groups[i];
+    const synthesizeOne = async (idx: number, pinnedKey?: string): Promise<SynthesizedAudio | null> => {
+      const g = groups[idx];
       const info = this.getSpeakerInfo(g.speakerId);
-      let synth: SynthesizedAudio | null = null;
 
-      // Save Gemini API calls & bake real CC0 Foley cues directly into offline chapter WAVs!
+      // Save API calls & bake real CC0 Foley cues directly into offline chapter WAVs!
       if (isolateSfx && g.segmentIndices.length === 1) {
         const first = g.segmentIndices[0];
         const prev = segments.slice(Math.max(0, first - 2), first).map((s) => s.text).join(' ');
@@ -1596,19 +1624,29 @@ export class FullCastAudioEngine {
         if (sfxMatch) {
           const rendered = await renderRealSfxPcm(sfxMatch, this.getAudioContext(), 24000);
           if (rendered && rendered.pcm.length > 0) {
-            synth = { pcm: rendered.pcm, sampleRate: rendered.sampleRate, modelLabel: `SFX (${sfxMatch.kind})` };
+            return { pcm: rendered.pcm, sampleRate: rendered.sampleRate, modelLabel: `SFX (${sfxMatch.kind})` };
           }
         }
       }
 
-      if (!synth) {
-        if (engine === 'gemini_tts') synth = await this.synthGeminiGroup(g, info, this.runToken, signal);
-        else if (engine === 'phonon') {
+      const maxAttempts = isGemini ? 3 : 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (synthAbort.signal.aborted) return null;
+        let synth: SynthesizedAudio | null = null;
+        if (engine === 'gemini_tts') {
+          synth = await this.synthGeminiGroup(
+            g,
+            info,
+            this.runToken,
+            synthAbort.signal,
+            pinnedKey ? { pinnedKey, silent: true } : { silent: attempt < maxAttempts }
+          );
+        } else if (engine === 'phonon') {
           const tts = await this.ensurePhonon();
           const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
           const sChunks: Float32Array[] = [];
-          for await (const ch of tts.stream(g.text, validVoice ? { voice: validVoice, signal } : { signal })) {
-            if (signal?.aborted) return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Cancelled' };
+          for await (const ch of tts.stream(g.text, validVoice ? { voice: validVoice, signal: synthAbort.signal } : { signal: synthAbort.signal })) {
+            if (synthAbort.signal.aborted) return null;
             sChunks.push(ch instanceof Float32Array ? ch : new Float32Array(ch));
           }
           const total = sChunks.reduce((s, c) => s + c.length, 0);
@@ -1622,17 +1660,82 @@ export class FullCastAudioEngine {
         } else if (engine === 'kokoro') synth = await this.synthKokoroGroup(g, info);
         else if (engine === 'orpheus') synth = await this.synthOrpheusGroup(g);
         else if (engine === 'edge') synth = await this.synthEdgeGroup(g, info);
-      }
 
-      if (!synth || synth.pcm.length === 0) {
-        return {
-          saved: false,
-          sizeBytes: 0,
-          durationMs: 0,
-          error: `Synthesis failed on chunk ${i + 1}/${groups.length} (${engine}).`
-        };
+        if (synth && synth.pcm.length > 0) return synth;
+        if (attempt < maxAttempts && !synthAbort.signal.aborted) {
+          const waitMs = isGemini && /rate limit|429/i.test(this.lastGeminiError) ? 18500 : attempt * 2500;
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
       }
+      return null;
+    };
 
+    try {
+      const geminiKeys = isGemini
+        ? parseGeminiKeyList(this.config.aiSettings.apiKey, this.config.aiSettings.backupApiKeys)
+        : [];
+      const concurrency =
+        isGemini && geminiKeys.length > 1
+          ? Math.min(4, geminiKeys.length, groups.length)
+          : engine === 'edge'
+            ? Math.min(3, groups.length)
+            : 1;
+
+      const pending: number[] = groups.map((_, i) => i);
+      let activeWorkers = concurrency;
+      const runWorker = async (workerSlot: number) => {
+        const pinnedKey = isGemini && concurrency > 1 ? geminiKeys[workerSlot] : undefined;
+        try {
+          while (!synthAbort.signal.aborted && !firstError) {
+            const idx = pending.shift();
+            if (idx === undefined) break;
+            const out = await synthesizeOne(idx, pinnedKey);
+            if (synthAbort.signal.aborted) return;
+            if (!out || out.pcm.length === 0) {
+              // If this parallel worker's key hit its daily cap while other keys are alive, hand the chunk back and retire this worker!
+              if (pinnedKey && activeWorkers > 1 && /daily/i.test(this.lastGeminiError)) {
+                pending.unshift(idx);
+                return;
+              }
+              const detail = isGemini && this.lastGeminiError ? ` — ${this.lastGeminiError}` : '';
+              firstError = `Chunk ${idx + 1}/${groups.length} failed (${engine})${detail}.`;
+              synthAbort.abort();
+              return;
+            }
+            results[idx] = out;
+            completed += 1;
+            onProgress?.(completed, groups.length);
+          }
+        } finally {
+          activeWorkers -= 1;
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, (_, slot) => runWorker(slot)));
+      if (!firstError && pending.length > 0 && !synthAbort.signal.aborted) {
+        const detail = isGemini && this.lastGeminiError ? ` — ${this.lastGeminiError}` : '';
+        firstError = `Chunk ${pending[0] + 1}/${groups.length} failed (${engine})${detail}.`;
+      }
+    } finally {
+      signal?.removeEventListener('abort', onOuterAbort);
+    }
+
+    if (signal?.aborted) {
+      return { saved: false, sizeBytes: 0, durationMs: 0, error: 'Cancelled' };
+    }
+    if (firstError) {
+      return { saved: false, sizeBytes: 0, durationMs: 0, error: firstError };
+    }
+
+    const chunks: Float32Array[] = [];
+    const timestamps: AudioTimestamp[] = [];
+    let sampleRate = 24000;
+    let totalSamples = 0;
+    const gapSec = Math.max(0.02, (this.config.voiceSettings.gapMs ?? 80) / 1000);
+
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      const synth = results[i]!;
       sampleRate = synth.sampleRate || 24000;
       const startMs = Math.round((totalSamples / sampleRate) * 1000);
       chunks.push(synth.pcm);
@@ -1671,8 +1774,6 @@ export class FullCastAudioEngine {
           totalSamples += silenceSamples;
         }
       }
-
-      onProgress?.(i + 1, groups.length);
     }
 
     const wavBlob = encodeFloat32ToWavBlob(chunks, sampleRate);

@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'aetherread-shell-v11';
-const ASSET_CACHE = 'aetherread-assets-v11';
+const SHELL_CACHE = 'aetherread-shell-v12';
+const ASSET_CACHE = 'aetherread-assets-v12';
 const SHELL_URLS = [
   '/',
   '/index.html',
