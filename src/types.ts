@@ -239,11 +239,13 @@ export interface AiSettings {
   batchDelaySec: number; // Delay between LLM API calls (default 5s; 4–15s)
 }
 
-export type TtsEngineId = 'gemini_tts' | 'phonon' | 'kokoro' | 'edge' | 'webspeech';
+export type TtsEngineId = 'gemini_tts' | 'phonon' | 'kokoro' | 'edge' | 'orpheus' | 'webspeech';
 
 export interface VoiceSettings {
   engine: TtsEngineId;
   edgeProxyUrl: string;
+  groqTtsApiKey?: string;          // Separate BYOK key for Groq Orpheus TTS (falls back to aiSettings.apiKey if provider === 'groq')
+  narratorOrpheusVoice?: string;   // One of: troy, austin, daniel, autumn, diana, hannah
   narratorVoiceId: string;
   narratorGeminiVoice: string;
   narratorPhononVoice: string;

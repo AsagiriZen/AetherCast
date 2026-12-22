@@ -850,9 +850,11 @@ export class FullCastAudioEngine {
 
             if (res.ok) {
               const data = await res.json();
-              const part = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-              const b64 = part?.data;
-              const mimeType = part?.mimeType || '';
+              const parts: any[] = data?.candidates?.[0]?.content?.parts || [];
+              // Scan ALL parts — Gemini 3.8 can place text/metadata at parts[0] and inline audio at parts[1]!
+              const audioPart = parts.find((p) => p?.inlineData?.data)?.inlineData;
+              const b64 = audioPart?.data;
+              const mimeType = audioPart?.mimeType || '';
               if (b64) {
                 this.geminiKeyIdx = keySlot;
                 if (useMulti) this.geminiMultiSpeakerSupported = true;
@@ -883,7 +885,62 @@ export class FullCastAudioEngine {
                 }
                 return out;
               }
-              lastError = `${modelId}: empty audio response`;
+
+              // If multiSpeakerVoiceConfig returned HTTP 200 with NO audio, disable it and retry single-speaker immediately!
+              if (useMulti) {
+                this.geminiMultiSpeakerSupported = false;
+                try {
+                  const retryRes = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(buildSingleBody(useMeta)),
+                    signal: controller.signal
+                  });
+                  if (retryRes.ok) {
+                    const rData = await retryRes.json();
+                    const rParts: any[] = rData?.candidates?.[0]?.content?.parts || [];
+                    const rAudio = rParts.find((p) => p?.inlineData?.data)?.inlineData;
+                    if (rAudio?.data) {
+                      this.geminiKeyIdx = keySlot;
+                      recordGeminiTtsCall(modelId, group.text.length, false);
+                      const dec = decodeGeminiAudioBase64(rAudio.data, rAudio.mimeType || '');
+                      let pcm: Float32Array;
+                      let sr = 24000;
+                      if ('pcm' in dec) {
+                        pcm = dec.pcm;
+                        sr = dec.sampleRate;
+                      } else {
+                        const audioBuf = await this.getAudioContext().decodeAudioData(dec.compressedBytes);
+                        pcm = sanitizeAndFadePcm(new Float32Array(audioBuf.getChannelData(0)), audioBuf.sampleRate);
+                        sr = audioBuf.sampleRate;
+                      }
+                      const out: SynthesizedAudio = {
+                        pcm,
+                        sampleRate: sr,
+                        modelLabel: `${modelId}${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`
+                      };
+                      if (cacheKey) {
+                        this.geminiChunkCache.set(cacheKey, out);
+                        if (this.geminiChunkCache.size > 40) {
+                          const oldest = this.geminiChunkCache.keys().next().value;
+                          if (oldest) this.geminiChunkCache.delete(oldest);
+                        }
+                      }
+                      return out;
+                    }
+                  }
+                } catch {
+                  // Fall through to finishReason diagnostic
+                }
+              }
+
+              const finishReason =
+                data?.candidates?.[0]?.finishReason ||
+                data?.promptFeedback?.blockReason ||
+                '';
+              lastError = finishReason
+                ? `${modelId}: empty audio (${finishReason})`
+                : `${modelId}: empty audio response`;
               break;
             }
 
@@ -893,7 +950,8 @@ export class FullCastAudioEngine {
               let isDaily = false;
               try {
                 const errText = await res.text();
-                isDaily = /per\s*day|daily|rpd/i.test(errText);
+                // Match "PerDay", "per_day", "per day", "daily", and "RPD"!
+                isDaily = /per[\s_-]*day|daily|rpd/i.test(errText);
                 reason = isDaily ? 'HTTP 429 (daily quota reached)' : 'HTTP 429 (rate limit)';
               } catch {
                 reason = 'HTTP 429 (rate limit)';
@@ -1015,6 +1073,83 @@ export class FullCastAudioEngine {
     });
   }
 
+  private async synthOrpheusGroup(group: MergedPlaybackGroup): Promise<SynthesizedAudio | null> {
+    const groqKey =
+      (this.config.voiceSettings.groqTtsApiKey || '').trim() ||
+      (this.config.aiSettings.provider === 'groq' ? (this.config.aiSettings.apiKey || '').trim() : '');
+    if (!groqKey) {
+      if (Date.now() - this.lastMissingConfigToastAt > 5000) {
+        this.lastMissingConfigToastAt = Date.now();
+        this.callbacks.onToast('Add your Groq API key in Settings to use Orpheus TTS.', 'error');
+      }
+      return null;
+    }
+
+    const maleVoices = ['troy', 'austin', 'daniel'];
+    const femaleVoices = ['autumn', 'diana', 'hannah'];
+    const ch = this.config.characters.find((c) => c.characterId === group.speakerId);
+    let voiceName = this.config.voiceSettings.narratorOrpheusVoice || 'troy';
+    if (group.speakerId === 'SYS') {
+      voiceName = 'daniel';
+    } else if (group.speakerId !== 'N' && group.speakerId !== 'PREVIEW') {
+      const pool = ch?.traits?.gender === 'F' ? femaleVoices : maleVoices;
+      let hash = 0;
+      const seed = ch?.canonicalName || group.speakerId;
+      for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+      voiceName = pool[hash % pool.length];
+    }
+
+    const tag =
+      group.mode === 'w' ? '[whisper] ' :
+      group.mode === 'y' ? '[dramatic] ' :
+      '';
+    const input = `${tag}${group.text}`.slice(0, 200).trim();
+    if (!input) return null;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort('timeout'), 18000);
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`
+        },
+        body: JSON.stringify({
+          model: 'canopylabs/orpheus-v1-english',
+          input,
+          voice: voiceName,
+          response_format: 'wav'
+        }),
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const msg =
+          res.status === 429
+            ? 'Orpheus TTS rate limit hit (HTTP 429 — ~10 RPM / 100 RPD on free tier).'
+            : res.status === 401
+              ? 'Orpheus TTS rejected the Groq API key (HTTP 401).'
+              : `Orpheus TTS error (HTTP ${res.status}).`;
+        this.callbacks.onToast(msg, 'error');
+        return null;
+      }
+      const arr = await res.arrayBuffer();
+      const ctx = this.getAudioContext();
+      const decoded = await ctx.decodeAudioData(arr);
+      return {
+        pcm: sanitizeAndFadePcm(new Float32Array(decoded.getChannelData(0)), decoded.sampleRate),
+        sampleRate: decoded.sampleRate,
+        modelLabel: `Orpheus (${voiceName})`
+      };
+    } catch (err: any) {
+      const reason = controller.signal.aborted ? 'timed out (18s)' : err?.message || 'error';
+      this.callbacks.onToast(`Orpheus TTS unavailable (${reason}).`, 'error');
+      return null;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
   private async synthEdgeGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
     const proxy = this.config.voiceSettings.edgeProxyUrl;
     if (!proxy) {
@@ -1085,6 +1220,8 @@ export class FullCastAudioEngine {
         res = await this.synthPhononGroup(effectiveGroup, info);
       } else if (engine === 'kokoro') {
         res = await this.synthKokoroGroup(effectiveGroup, info);
+      } else if (engine === 'orpheus') {
+        res = await this.synthOrpheusGroup(effectiveGroup);
       } else if (engine === 'edge') {
         res = await this.synthEdgeGroup(effectiveGroup, info);
       }
@@ -1262,8 +1399,12 @@ export class FullCastAudioEngine {
       this.usingWebSpeech = false;
       this.startHighlightTimer();
 
-      // Keep Gemini lookahead lean (0 ahead until first chunk starts playing, then 1) so accidental taps never waste RPD!
-      const effectiveAhead = engine === 'gemini_tts' ? (this.activeSources.size > 0 ? 1 : 0) : engine === 'kokoro' ? 1 : ahead;
+      // Keep Gemini lean (0 ahead until first chunk starts playing, then 1).
+      // Keep Kokoro at 2 ahead (FIFO worker serialized!) so the next speaker is pre-synthesized before current line ends!
+      const effectiveAhead =
+        engine === 'gemini_tts' ? (this.activeSources.size > 0 ? 1 : 0) :
+        engine === 'kokoro' ? 2 :
+        ahead;
       const maxBufferedSources = engine === 'gemini_tts' ? 2 : 3;
 
       // Schedule decoded buffers ahead on hardware audio timeline
@@ -1421,7 +1562,8 @@ export class FullCastAudioEngine {
     // Keep Kokoro chunks shorter (220 chars) so WASM CPU inference finishes quickly without stalling.
     const isGemini = engine === 'gemini_tts';
     const isKokoro = engine === 'kokoro';
-    const maxChunkChars = isGemini ? 3800 : isKokoro ? 220 : 420;
+    const isOrpheus = engine === 'orpheus';
+    const maxChunkChars = isGemini ? 3800 : isOrpheus ? 185 : isKokoro ? 180 : 420;
     const isolateSfx = this.config.voiceSettings.sfxEnabled !== false;
     const groups = buildMergedPlaybackGroups(
       segments,
@@ -1478,6 +1620,7 @@ export class FullCastAudioEngine {
           }
           synth = { pcm: merged, sampleRate: tts.sampleRate || 24000 };
         } else if (engine === 'kokoro') synth = await this.synthKokoroGroup(g, info);
+        else if (engine === 'orpheus') synth = await this.synthOrpheusGroup(g);
         else if (engine === 'edge') synth = await this.synthEdgeGroup(g, info);
       }
 
@@ -1573,7 +1716,8 @@ export class FullCastAudioEngine {
     // Keep Kokoro chunks shorter (220 chars) for snappy CPU/WASM generation, and isolate SFX lines so none get swallowed!
     const isGemini = this.config.voiceSettings.engine === 'gemini_tts';
     const isKokoro = this.config.voiceSettings.engine === 'kokoro';
-    const maxChunkChars = isGemini ? 3800 : isKokoro ? 220 : 420;
+    const isOrpheus = this.config.voiceSettings.engine === 'orpheus';
+    const maxChunkChars = isGemini ? 3800 : isOrpheus ? 185 : isKokoro ? 180 : 420;
     const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
     const isolateSfx = this.config.voiceSettings.sfxEnabled !== false;
     const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, isGemini, isolateSfx);
@@ -1829,6 +1973,7 @@ export class FullCastAudioEngine {
         const pcm = await tts.synth(sampleText, validVoice ? { voice: validVoice } : undefined);
         synth = { pcm: pcm instanceof Float32Array ? pcm : new Float32Array(pcm), sampleRate: tts.sampleRate || 24000 };
       } else if (engine === 'kokoro') synth = await this.synthKokoroGroup(fakeGroup, info);
+      else if (engine === 'orpheus') synth = await this.synthOrpheusGroup(fakeGroup);
       else if (engine === 'edge') synth = await this.synthEdgeGroup(fakeGroup, info);
 
       if (synth && synth.pcm.length > 0) {

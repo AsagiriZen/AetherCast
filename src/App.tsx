@@ -96,12 +96,13 @@ const DEFAULT_AI_SETTINGS: AiSettings = {
 };
 
 const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
-  engine: 'webspeech', // User can pick gemini_tts, phonon, kokoro, edge, webspeech
+  engine: 'webspeech', // User can pick gemini_tts, phonon, kokoro, orpheus, edge, webspeech
   edgeProxyUrl: '',
   narratorVoiceId: '',
   narratorGeminiVoice: 'Charon',
   narratorPhononVoice: 'Hugh',
   narratorKokoroVoice: 'am_michael',
+  narratorOrpheusVoice: 'troy',
   geminiTtsModel: '',
   geminiTtsLockModel: false,
   geminiTtsAllow25Fallback: false,

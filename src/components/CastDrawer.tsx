@@ -100,6 +100,7 @@ function getEngineVoiceLabel(rec: VoiceRecommendation, engine: VoiceSettings['en
   if (engine === 'gemini_tts') return rec.geminiVoice;
   if (engine === 'kokoro') return rec.kokoroVoice;
   if (engine === 'phonon') return rec.phononVoice;
+  if (engine === 'orpheus') return 'Auto (6 Groq voices)';
   return rec.browserVoiceName || 'Default';
 }
 
@@ -349,6 +350,12 @@ const CharacterCard = memo(function CharacterCard({
             </option>
           ))}
         </select>
+      )}
+
+      {engine === 'orpheus' && (
+        <p className="text-[10px] text-white/50 px-2 py-1.5 rounded bg-[#212121] border border-white/10">
+          Auto-mapped across 6 Groq Orpheus voices (troy, austin, daniel / autumn, diana, hannah) by gender &amp; name.
+        </p>
       )}
 
       {(engine === 'webspeech' || engine === 'edge') && (
@@ -1035,6 +1042,20 @@ export default function CastDrawer({
                 {phononList.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.id} — {p.tone || p.gender}
+                  </option>
+                ))}
+              </select>
+            )}
+            {voiceSettings.engine === 'orpheus' && (
+              <select
+                aria-label="Narrator Orpheus voice"
+                value={voiceSettings.narratorOrpheusVoice || 'troy'}
+                onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorOrpheusVoice: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#212121] border border-white/10 text-xs outline-none"
+              >
+                {['troy', 'austin', 'daniel', 'autumn', 'diana', 'hannah'].map((name) => (
+                  <option key={name} value={name}>
+                    {name} ({['autumn', 'diana', 'hannah'].includes(name) ? 'F' : 'M'})
                   </option>
                 ))}
               </select>

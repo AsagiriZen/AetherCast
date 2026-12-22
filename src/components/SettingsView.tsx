@@ -183,7 +183,8 @@ export default function SettingsView({
                 <option value="phonon">2. Phonon 31M (Local, ~64 MB, Zero-Latency 24 kHz)</option>
                 <option value="kokoro">3. Kokoro-82M (Local Neural Web Worker, ~86 MB)</option>
                 <option value="edge">4. Custom Edge TTS Proxy (300+ Voices)</option>
-                <option value="webspeech">5. Enhanced Browser Web Speech API (Instant Fallback)</option>
+                <option value="orpheus">5. Groq Orpheus TTS (Expressive BYOK • 6 Voices)</option>
+                <option value="webspeech">6. Enhanced Browser Web Speech API (Instant Fallback)</option>
               </select>
             </label>
 
@@ -431,6 +432,38 @@ export default function SettingsView({
                 </div>
               );
             })()}
+
+            {voiceSettings.engine === 'orpheus' && (
+              <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+                <span className="font-medium text-[#93C5FD] block">
+                  Groq Orpheus TTS (<code>canopylabs/orpheus-v1-english</code>)
+                </span>
+                <input
+                  type="password"
+                  value={voiceSettings.groqTtsApiKey || ''}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, groqTtsApiKey: e.target.value }))}
+                  placeholder="Groq API key (gsk_...) — leave blank if Groq is your AI key below"
+                  aria-label="Groq Orpheus TTS API key"
+                  className="w-full px-3 py-2 rounded-lg bg-[#2B2B2B] border border-white/10 text-xs font-mono outline-none focus:border-[#F07178]"
+                />
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-white/70">Narrator voice</span>
+                  <select
+                    aria-label="Narrator Orpheus voice"
+                    value={voiceSettings.narratorOrpheusVoice || 'troy'}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, narratorOrpheusVoice: e.target.value }))}
+                    className="bg-[#2B2B2B] border border-white/10 px-2 py-1 rounded text-xs outline-none"
+                  >
+                    {['troy', 'austin', 'daniel', 'autumn', 'diana', 'hannah'].map((name) => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-[10px] text-white/50">
+                  Expressive English voices with inline vocal tags (<code>[whisper]</code>, <code>[dramatic]</code>). Free tier is ~10 RPM / 100 RPD with a 200-char limit per request.
+                </p>
+              </div>
+            )}
 
             {voiceSettings.engine === 'edge' && (
               <input
