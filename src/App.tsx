@@ -50,6 +50,7 @@ import {
   buildSlidingCast,
   callLlmWithFailover,
   reconcileLlmOutput,
+  refineDialogueSpeakers,
   runLocalHeuristicAttribution,
   splitMegaChapterSegments
 } from './ai/attribution';
@@ -617,6 +618,7 @@ export default function App() {
         newMerges = r.pendingMerges;
       }
 
+      const refinedSegs = refineDialogueSpeakers(finalSegs, updatedChars);
       const voiced = autoAssignVoices(
         updatedChars.map((c) => ({ ...c, bookId: book.bookId })),
         availableVoices,
@@ -627,12 +629,12 @@ export default function App() {
         id: `${book.bookId}::${chIdx}`,
         bookId: book.bookId,
         chapterIndex: chIdx,
-        segments: finalSegs,
+        segments: refinedSegs,
         analyzedAt: Date.now(),
         provider: providerUsed
       });
       await db.characters.bulkPut(voiced);
-      return { segments: finalSegs, characters: voiced, pendingMerges: newMerges };
+      return { segments: refinedSegs, characters: voiced, pendingMerges: newMerges };
     },
     [aiSettings, availableVoices, geminiTextPool, phononVoices, voiceSettings.narratorVoiceId]
   );
@@ -914,21 +916,23 @@ export default function App() {
     if (payload?.chapters?.[String(curCh)] || payload?.narration?.[String(curCh)]) {
       try {
         const { segments } = await loadAndParseChapter(book, curCh, blobUrlCacheRef.current, true);
-        const retagged = applyCompactScriptToSegments(
+        const rawRetagged = applyCompactScriptToSegments(
           segments,
           payload.chapters?.[String(curCh)],
           payload.keys,
           preset.presetId,
           payload.narration?.[String(curCh)]
         );
+        const retagged = refineDialogueSpeakers(rawRetagged, presetChars);
         await db.chapterScripts.put({
           id: `${book.bookId}::${curCh}`,
           bookId: book.bookId,
           chapterIndex: curCh,
           segments: retagged,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc-v4'
+          provider: 'preset-rtoc-v5'
         });
+        ttsEngineRef.current?.clearChunkCache();
         setChapterSegments(retagged);
       } catch {
         // Chapter will still re-tag automatically on next open
@@ -991,24 +995,31 @@ export default function App() {
         let effectiveSegs = segments;
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
-        // Automatically upgrade old v1/v2/v3 preset scripts (v4 adds action-beat subject attribution + bracket beasts + POV routing)
+        const bookChars =
+          characters.length > 0 && characters[0]?.bookId === bookSnapshot.bookId
+            ? characters
+            : await db.characters.where('bookId').equals(bookSnapshot.bookId).toArray();
+        // Automatically upgrade old preset scripts (v5 runs high-precision live cue refinement for swapped lines!)
         const needsPresetUpgrade =
           !!preset &&
+          saved?.provider !== 'user-edited' &&
           (saved?.provider === 'preset-rtoc' ||
             saved?.provider === 'preset-rtoc-v2' ||
-            saved?.provider === 'preset-rtoc-v3');
+            saved?.provider === 'preset-rtoc-v3' ||
+            saved?.provider === 'preset-rtoc-v4');
         if (saved?.segments && !needsPresetUpgrade) {
           effectiveSegs = saved.segments;
         } else if (preset) {
           const payload = await loadPresetCompactScripts(preset, needsPresetUpgrade);
           if (!cancelled && (payload?.chapters?.[String(chapterIndex)] || payload?.narration?.[String(chapterIndex)])) {
-            effectiveSegs = applyCompactScriptToSegments(
+            const rawSegs = applyCompactScriptToSegments(
               segments,
               payload.chapters?.[String(chapterIndex)],
               payload.keys,
               preset.presetId,
               payload.narration?.[String(chapterIndex)]
             );
+            effectiveSegs = refineDialogueSpeakers(rawSegs, bookChars);
             db.chapterScripts
               .put({
                 id: `${bookSnapshot.bookId}::${chapterIndex}`,
@@ -1016,11 +1027,11 @@ export default function App() {
                 chapterIndex,
                 segments: effectiveSegs,
                 analyzedAt: Date.now(),
-                provider: 'preset-rtoc-v4'
+                provider: 'preset-rtoc-v5'
               })
               .catch(() => {});
           } else if (saved?.segments) {
-            effectiveSegs = saved.segments;
+            effectiveSegs = needsPresetUpgrade ? refineDialogueSpeakers(saved.segments, bookChars) : saved.segments;
           }
         } else if (saved?.segments) {
           effectiveSegs = saved.segments;
@@ -1156,6 +1167,7 @@ export default function App() {
 
   // Cast, Merge, Highlights, Bookmarks & Library Mutations
   const handleUpdateCharacter = useCallback(async (charId: string, patch: Partial<CharacterRecord>) => {
+    ttsEngineRef.current?.clearChunkCache();
     setCharacters((prev) => {
       const t = prev.find((c) => c.characterId === charId);
       if (!t) return prev;
@@ -1205,11 +1217,14 @@ export default function App() {
       s.segmentId === segmentId ? { ...s, speakerId: newSpeakerId } : s
     );
     setChapterSegments(nextSegs);
+    ttsEngineRef.current?.clearChunkCache();
     await db.chapterScripts.put({
       id: `${activeBook.bookId}::${chapterIndex}`,
       bookId: activeBook.bookId,
       chapterIndex,
-      segments: nextSegs
+      segments: nextSegs,
+      analyzedAt: Date.now(),
+      provider: 'user-edited'
     });
     showToast('Speaker updated.', 'success');
   };

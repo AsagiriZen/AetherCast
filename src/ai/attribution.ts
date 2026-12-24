@@ -184,17 +184,33 @@ export function reconcileLlmOutput(
   llmJson: LlmAttributionResponse
 ): { segments: TextSegment[]; characters: CharacterRecord[]; pendingMerges: PendingMerge[] } {
   const idMap = new Map<string, string>();
-  slidingCast.forEach((c, i) => idMap.set(`c${i + 1}`, c.characterId));
+  const idMapLower = new Map<string, string>();
+  const registerId = (shortId: string, charId: string) => {
+    idMap.set(shortId, charId);
+    idMapLower.set(shortId.trim().toLowerCase(), charId);
+  };
+  slidingCast.forEach((c, i) => registerId(`c${i + 1}`, c.characterId));
 
   const updatedChars = allChars.map((c) => ({ ...c, aliases: [...(c.aliases || [])] }));
   const pendingMerges: PendingMerge[] = [];
 
+  const normName = (s: string) =>
+    s
+      .trim()
+      .toLowerCase()
+      .replace(/^(?:the|lord|lady|captain|sir|king|queen|prince|princess|senior|junior|elder|master|director|manager|section chief|deputy manager|general)\s+/i, '')
+      .replace(/[\s\-_.'’]+/g, '');
+
   const findByName = (raw: string) => {
     const clean = raw.trim().toLowerCase();
+    const norm = normName(raw);
     return updatedChars.find(
       (c) =>
         c.canonicalName.toLowerCase() === clean ||
-        (c.aliases || []).some((a) => a.toLowerCase() === clean)
+        (norm.length >= 3 && normName(c.canonicalName) === norm) ||
+        (c.aliases || []).some(
+          (a) => a.toLowerCase() === clean || (norm.length >= 3 && normName(a) === norm)
+        )
     );
   };
 
@@ -203,19 +219,19 @@ export function reconcileLlmOutput(
     if (!n?.id || !n?.name) continue;
     const ex = findByName(n.name);
     if (ex) {
-      idMap.set(n.id, ex.characterId);
+      registerId(n.id, ex.characterId);
     } else {
       const gender = (['M', 'F', 'U'].includes(n.g || '') ? n.g : 'U') as 'M' | 'F' | 'U';
       const age = (['child', 'young', 'adult', 'elder'].includes(n.a || '') ? n.a : 'adult') as 'child' | 'young' | 'adult' | 'elder';
       const created = makeCharacter(bookId, n.name, gender, age, chapterIndex);
-      idMap.set(n.id, created.characterId);
+      registerId(n.id, created.characterId);
       updatedChars.push(created);
     }
   }
 
   // Safe alias appending (low risk — auto-append)
   for (const al of llmJson?.aliases || []) {
-    const targetId = idMap.get(al.id);
+    const targetId = idMap.get(al.id) || idMapLower.get(String(al.id || '').trim().toLowerCase());
     const ch = targetId ? updatedChars.find((x) => x.characterId === targetId) : undefined;
     if (ch && Array.isArray(al.add)) {
       for (const alias of al.add) {
@@ -229,8 +245,8 @@ export function reconcileLlmOutput(
 
   // Safe merge gating: gate merges involving established or user-locked characters
   for (const mg of llmJson?.merges || []) {
-    const fromId = idMap.get(mg.from) || findByName(mg.from)?.characterId;
-    const toId = idMap.get(mg.to) || findByName(mg.to)?.characterId;
+    const fromId = idMap.get(mg.from) || idMapLower.get(String(mg.from || '').trim().toLowerCase()) || findByName(mg.from)?.characterId;
+    const toId = idMap.get(mg.to) || idMapLower.get(String(mg.to || '').trim().toLowerCase()) || findByName(mg.to)?.characterId;
     if (!fromId || !toId || fromId === toId) continue;
     const fromChar = updatedChars.find((x) => x.characterId === fromId);
     const toChar = updatedChars.find((x) => x.characterId === toId);
@@ -273,6 +289,8 @@ export function reconcileLlmOutput(
         resolved = rawS;
       } else if (idMap.has(rawS)) {
         resolved = idMap.get(rawS)!;
+      } else if (idMapLower.has(rawS.toLowerCase())) {
+        resolved = idMapLower.get(rawS.toLowerCase())!;
       } else {
         // Fuzzy Name-to-ID recovery
         const fuzzy = findByName(rawS);
@@ -299,6 +317,298 @@ export function reconcileLlmOutput(
   return { segments: finalSegs, characters: updatedChars, pendingMerges };
 }
 
+const ATTRIBUTION_SPEECH_VERBS =
+  '(?:said|asked|replied|answered|muttered|murmured|whispered|shouted|yelled|roared|growled|laughed|chuckled|giggled|cackled|sighed|warned|interrupted|scoffed|snorted|grunted|called|cried|sneered|teased|mused|purred|snarled|breathed|demanded|smiled|frowned|spoke|continued|added|declared|exclaimed|bellowed|hissed|sang|chanted|remarked|commented|groaned|sobbed|wept|gasped|blurted|stammered|spat|snapped|barked|boomed|echoed|resounded|greeted|thought|read|admitted)';
+
+const FIRST_PERSON_DIRECT_SPEAK_RE = new RegExp(
+  `\\bI\\s+(?:${ATTRIBUTION_SPEECH_VERBS})\\b|\\b(?:said|asked|replied|answered|muttered|murmured|whispered|shouted|thought|spoke|sighed|laughed|smiled)\\s+I\\b`,
+  'i'
+);
+
+const OBJECT_BEFORE_RE =
+  /\b(?:at|to|toward|towards|from|against|with|before|after|by|of|for|approached|addressed|faced|confronted|watched|eyed|grabbed|lifted|held|kicked|hit|struck|bit|swallowed|ignored|noticed|followed|saved|protected|hugged|kissed|thanked|answered|called out to|looked at|stared at|turned to|glanced at)\s+(?:the\s+|manager\s+|director\s+|senior\s+|junior\s+|elder\s+|section\s+chief\s+|deputy\s+manager\s+)?$/i;
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildCharMatchers(chars: CharacterRecord[]) {
+  const list: Array<{
+    characterId: string;
+    gender: 'M' | 'F' | 'U';
+    term: string;
+    len: number;
+    re: RegExp;
+  }> = [];
+  for (const c of chars) {
+    const terms = [c.canonicalName, ...(c.aliases || [])].filter((t) => t && t.trim().length >= 3);
+    for (const term of terms) {
+      list.push({
+        characterId: c.characterId,
+        gender: c.traits?.gender || 'U',
+        term,
+        len: term.length,
+        re: new RegExp(`(?<![A-Za-z])${escapeRegex(term)}(?![A-Za-z])`, 'i')
+      });
+    }
+  }
+  list.sort((a, b) => b.len - a.len);
+  return list;
+}
+
+function findSubjectCharacterInText(
+  ctx: string,
+  matchers: ReturnType<typeof buildCharMatchers>,
+  excludedCharId = '',
+  requireSpeechVerb = false
+): string {
+  if (!ctx) return '';
+  const verbRe = new RegExp(`^\\s+(?:[^.!?]{0,28})?\\b${ATTRIBUTION_SPEECH_VERBS}\\b`, 'i');
+  const voiceRe = /^['’]s\s+(?:voice|tone|words?|murmur|whisper|roar|laugh|shout|sigh|giggle|question)/i;
+  const nonSpeakerPossRe = /^['’]s\s+(?:shouting|shout|yelling|scream|gaze|eyes?|face|attack|sword|palm|hand|aura|anger|rage|body|head|shoulders?)\b/i;
+
+  const hits: Array<{ characterId: string; score: number }> = [];
+  const rejectedSpans: Array<[number, number]> = [];
+  const overlapsRejected = (start: number, end: number) =>
+    rejectedSpans.some(([rs, re]) => start < re && end > rs);
+
+  for (const m of matchers) {
+    const match = m.re.exec(ctx);
+    if (!match) continue;
+    const pos = match.index;
+    const end = pos + match[0].length;
+    if (overlapsRejected(pos, end)) continue;
+
+    const before = ctx.slice(Math.max(0, pos - 24), pos).toLowerCase();
+    const after = ctx.slice(end, end + 40);
+
+    // Skip indirect/direct objects ("I looked at Buk Hyang-hwa", "spoke to Seo Eun-hyun")
+    if (OBJECT_BEFORE_RE.test(before)) {
+      rejectedSpans.push([pos, end]);
+      continue;
+    }
+
+    if (m.characterId === excludedCharId) continue;
+
+    const isVoiceOwner = voiceRe.test(after) && !/\b(?:at|to|hearing|heard|from)\s+$/i.test(before);
+    if (nonSpeakerPossRe.test(after) && !isVoiceOwner) {
+      rejectedSpans.push([pos, end]);
+      continue;
+    }
+
+    const hasVerbAfter = verbRe.test(after);
+    if (requireSpeechVerb && !hasVerbAfter && !isVoiceOwner) continue;
+
+    const isStart = pos <= 2 || /(?:^|[.!?]\s+)(?:(?:Senior|Junior|Elder|Master|Lord|Lady|Director|Manager|Section Chief|Deputy Manager|General)\s+)?$/i.test(before);
+    const score =
+      (isVoiceOwner ? 60 : 0) +
+      (hasVerbAfter ? 50 : 0) +
+      (isStart ? 30 : 0) +
+      Math.min(10, m.len / 2) -
+      Math.min(15, pos / 15);
+    hits.push({ characterId: m.characterId, score });
+  }
+  if (!hits.length) return '';
+  hits.sort((a, b) => b.score - a.score);
+  return hits[0].characterId;
+}
+
+function detectDirectAddresseeId(
+  quoteText: string,
+  matchers: ReturnType<typeof buildCharMatchers>
+): string {
+  const inner = quoteText.replace(/^[“"]+|[”"]+$/g, '').trim();
+  if (!inner) return '';
+  const sample = inner.slice(0, 72);
+  for (const m of matchers) {
+    const match = m.re.exec(sample);
+    if (!match) continue;
+    const before = sample.slice(0, match.index).toLowerCase();
+    const after = sample.slice(match.index + match[0].length, match.index + match[0].length + 18);
+    if (
+      match.index === 0 ||
+      /(?:^|[\s,!.?—])(?:hey|ah|oh|uh|well|wait|listen|sorry|thank you|thanks|look|stop|yes|no|you|damn|please|excuse me|senior|junior|brother|sister|master|elder|lord|lady|miss|young|mr\.?|ms\.?)[,!\s]*$/i.test(before)
+    ) {
+      if (/^(?:[,!?.…—\s]|$|\s+you\b|\s+is\b|\s+isn|\s+was\b|\s+do\b|\s+don)/i.test(after)) {
+        return m.characterId;
+      }
+    }
+    if (/\byou\b/i.test(sample) && /^[,!.?…]*$/.test(after.trim())) {
+      return m.characterId;
+    }
+  }
+  return '';
+}
+
+function detectPronounSpeechGender(ctx: string): 'F' | 'M' | null {
+  if (!ctx) return null;
+  const fSpeech = new RegExp(`\\bshe\\s+(?:[^.!?]{0,20})?\\b${ATTRIBUTION_SPEECH_VERBS}\\b`, 'i');
+  const mSpeech = new RegExp(`\\bhe\\s+(?:[^.!?]{0,20})?\\b${ATTRIBUTION_SPEECH_VERBS}\\b`, 'i');
+  const f = fSpeech.test(ctx);
+  const m = mSpeech.test(ctx);
+  if (f && !m) return 'F';
+  if (m && !f) return 'M';
+  return null;
+}
+
+function findProtagonistId(chars: CharacterRecord[]): string {
+  // Prefer curated RToC protagonist ID or canonical name if present
+  const rtoc = chars.find(
+    (c) =>
+      c.characterId.endsWith('_seo_eun_hyun') ||
+      c.canonicalName.toLowerCase() === 'seo eun-hyun'
+  );
+  return rtoc?.characterId || '';
+}
+
+// Conservative, high-precision post-pass that fixes UNAMBIGUOUS swapped speaker lines
+// (e.g., same-block "I asked", explicit "<Name> said/asked/replied", direct address contradiction
+// like "Hyang-hwa, ..." tagged as Buk Hyang-hwa or "Eun-hyun, ..." tagged as Seo Eun-hyun,
+// and explicit "she/he said" gender contradictions). Safe to run on preset scripts & live chapters!
+export function refineDialogueSpeakers(
+  segments: TextSegment[],
+  characters: CharacterRecord[]
+): TextSegment[] {
+  if (!segments.length || !characters.length) return segments;
+  const matchers = buildCharMatchers(characters);
+  if (!matchers.length) return segments;
+
+  const charById = new Map(characters.map((c) => [c.characterId, c]));
+  const protagonistId = findProtagonistId(characters);
+  const recentTwo: string[] = [];
+  let lastBlockSeen = -10;
+  let changed = false;
+
+  const pickOtherInScene = (excludedId: string, wantGender?: 'F' | 'M' | null): string => {
+    const rev = [...recentTwo].reverse();
+    if (wantGender) {
+      const gm = rev.find((id) => id !== excludedId && charById.get(id)?.traits?.gender === wantGender);
+      if (gm) return gm;
+    }
+    const other = rev.find((id) => id !== excludedId);
+    if (other) return other;
+    if (protagonistId && excludedId !== protagonistId) return protagonistId;
+    return '';
+  };
+
+  const out = segments.map((seg, idx) => {
+    if (!seg.isDialogue || seg.speakerId === 'SYS') {
+      if (seg.blockIndex - lastBlockSeen > 10) recentTwo.length = 0;
+      return seg;
+    }
+    if (seg.blockIndex - lastBlockSeen > 10) recentTwo.length = 0;
+    lastBlockSeen = seg.blockIndex;
+
+    // Pure italic thought in 1st-person books belongs to protagonist unless already attributed otherwise explicitly
+    if (seg.mode === 't') {
+      if (protagonistId && seg.speakerId === 'N') {
+        changed = true;
+        return { ...seg, speakerId: protagonistId };
+      }
+      return seg;
+    }
+
+    const isBracket = /^\[.+\]$/.test(seg.text.trim());
+    const sameBlockCtx = segments
+      .filter((x, j) => j !== idx && !x.isDialogue && x.blockIndex === seg.blockIndex)
+      .map((x) => x.text)
+      .join(' ');
+    const prevBlockNarr = segments
+      .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex - 1)
+      .map((x) => x.text)
+      .join(' ');
+    // Detect if prevBlockNarr is actually the trailing action/speech tag of the PREVIOUS quote
+    // (e.g. "Are you sure?" / "I asked quietly." / "Of course!" / "She laughed.")
+    const prevBlockTaggedPriorQuote =
+      segments.some((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2) &&
+      !/[:：…]\s*$/.test(prevBlockNarr.trim());
+    const nextBlockNarr = segments
+      .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex + 1)
+      .map((x) => x.text)
+      .join(' ');
+
+    const addresseeId = detectDirectAddresseeId(seg.text, matchers);
+    let nextSpeaker = seg.speakerId;
+
+    // 1) Explicit same-block attribution (highest precision!)
+    if (sameBlockCtx) {
+      if (!isBracket && FIRST_PERSON_DIRECT_SPEAK_RE.test(sameBlockCtx) && protagonistId) {
+        nextSpeaker = protagonistId;
+      } else {
+        const explicitSame = findSubjectCharacterInText(sameBlockCtx, matchers, addresseeId, true);
+        if (explicitSame) {
+          nextSpeaker = explicitSame;
+        } else {
+          const pGender = detectPronounSpeechGender(sameBlockCtx);
+          const curGender = charById.get(nextSpeaker)?.traits?.gender;
+          if (pGender && curGender && curGender !== 'U' && curGender !== pGender) {
+            const alt = pickOtherInScene(nextSpeaker, pGender);
+            if (alt) nextSpeaker = alt;
+          }
+        }
+      }
+    }
+
+    // 2) Next-block explicit speech-verb tag (classic Korean web novel format: "Quote"\nBuk Hyang-hwa asked.)
+    if (nextSpeaker === seg.speakerId && nextBlockNarr) {
+      const explicitNext = findSubjectCharacterInText(nextBlockNarr, matchers, addresseeId, true);
+      if (explicitNext) {
+        nextSpeaker = explicitNext;
+      } else if (!isBracket && FIRST_PERSON_DIRECT_SPEAK_RE.test(nextBlockNarr) && protagonistId) {
+        nextSpeaker = protagonistId;
+      } else {
+        const pGender = detectPronounSpeechGender(nextBlockNarr);
+        const curGender = charById.get(nextSpeaker)?.traits?.gender;
+        if (pGender && curGender && curGender !== 'U' && curGender !== pGender) {
+          const alt = pickOtherInScene(nextSpeaker, pGender);
+          if (alt) nextSpeaker = alt;
+        }
+      }
+    }
+
+    // 3) Prev-block explicit speech-verb tag introducing quote (when NOT the trailing tag of the previous quote!)
+    if (nextSpeaker === seg.speakerId && prevBlockNarr && !sameBlockCtx && !prevBlockTaggedPriorQuote) {
+      const explicitPrev = findSubjectCharacterInText(prevBlockNarr, matchers, addresseeId, true);
+      if (explicitPrev && (nextSpeaker === 'N' || nextSpeaker === addresseeId)) {
+        nextSpeaker = explicitPrev;
+      } else if (
+        !isBracket &&
+        FIRST_PERSON_DIRECT_SPEAK_RE.test(prevBlockNarr) &&
+        protagonistId &&
+        (nextSpeaker === 'N' || nextSpeaker === addresseeId)
+      ) {
+        nextSpeaker = protagonistId;
+      }
+    }
+
+    // 4) Direct addressee contradiction: you almost never address yourself by name at the start of a quote!
+    if (addresseeId && nextSpeaker === addresseeId) {
+      const alt = pickOtherInScene(addresseeId);
+      if (alt) nextSpeaker = alt;
+    }
+
+    // Track addressee & resolved speaker in recentTwo scene window
+    if (addresseeId && !recentTwo.includes(addresseeId)) {
+      recentTwo.push(addresseeId);
+      if (recentTwo.length > 2) recentTwo.shift();
+    }
+    if (nextSpeaker && charById.has(nextSpeaker)) {
+      if (recentTwo[recentTwo.length - 1] !== nextSpeaker) {
+        recentTwo.push(nextSpeaker);
+        if (recentTwo.length > 2) recentTwo.shift();
+      }
+    }
+
+    if (nextSpeaker !== seg.speakerId) {
+      changed = true;
+      return { ...seg, speakerId: nextSpeaker };
+    }
+    return seg;
+  });
+
+  return changed ? out : segments;
+}
+
 // Local deterministic JS heuristic fallback (works offline with zero API keys)
 export function runLocalHeuristicAttribution(
   bookId: string,
@@ -308,17 +618,20 @@ export function runLocalHeuristicAttribution(
 ): { segments: TextSegment[]; characters: CharacterRecord[]; pendingMerges: PendingMerge[] } {
   const chars = existingChars.map((c) => ({ ...c, aliases: [...(c.aliases || [])] }));
   const pendingMerges: PendingMerge[] = [];
-  const femaleHints = /\b(she|her|hers|lady|queen|princess|elena|lyra|sister|woman|girl)\b/i;
-  const maleHints = /\b(he|him|his|lord|captain|king|arthur|marcus|malakor|man|boy|brother)\b/i;
-  const speechVerbs =
-    '(?:said|asked|replied|muttered|whispered|shouted|yelled|roared|growled|laughed|sighed|warned|interrupted|scoffed|grunted|called|cried|sneered|teased|chuckled|mused|purred|snarled|breathed|demanded|smiled|answered|thought|gasped|read|admitted|murmured|continued)';
+  const femaleHints = /\b(she|her|hers|lady|queen|princess|miss|madam|maiden|wife|mother|sister|daughter|aunt|grandmother|empress|matriarch|saintess|goddess|elena|lyra|hyang-hwa|hye-seo|min-hee|woman|girl)\b/i;
+  const maleHints = /\b(he|him|his|lord|captain|king|prince|sir|husband|father|brother|son|uncle|grandfather|emperor|patriarch|arthur|marcus|malakor|eun-hyun|young-hoon|myeong-hoon|man|boy)\b/i;
+  const speechVerbs = ATTRIBUTION_SPEECH_VERBS;
   const stopWords = new Set([
     'The', 'A', 'An', 'He', 'She', 'They', 'It', 'This', 'That', 'Inside', 'Before', 'After',
     'With', 'When', 'If', 'Then', 'Now', 'Just', 'Not', 'Every', 'Someone', 'Four', 'Silence',
     'Floor', 'Ash', 'Heavy', 'Fine', 'Easy', 'Wait', 'Hold', 'Save', 'Watch', 'You', 'We', 'I'
   ]);
 
-  const stripTitle = (s: string) => s.trim().replace(/^(?:the|lord|lady|captain|sir|king|queen|prince|princess)\s+/i, '').toLowerCase();
+  const stripTitle = (s: string) =>
+    s
+      .trim()
+      .replace(/^(?:the|lord|lady|captain|sir|king|queen|prince|princess|senior|junior|elder|master|director|manager|section chief|deputy manager|general)\s+/i, '')
+      .toLowerCase();
 
   const findChar = (name: string) => {
     const n = name.trim().toLowerCase();
@@ -349,25 +662,50 @@ export function runLocalHeuristicAttribution(
     return created;
   };
 
+  const protagonistId = findProtagonistId(chars);
   const lastTwo: string[] = [];
+  let lastBlockSeen = -10;
+  let matchers = buildCharMatchers(chars);
+
   const updated = segments.map((seg, idx) => {
-    if (!seg.isDialogue) return seg;
+    if (!seg.isDialogue) {
+      if (seg.blockIndex - lastBlockSeen > 10) lastTwo.length = 0;
+      return seg;
+    }
     if (seg.speakerId === 'SYS' || /^\[.+\]$/.test(seg.text)) {
-      return { ...seg, speakerId: 'SYS', mode: 'd' as const };
+      const inner = seg.text.slice(1, -1).trim();
+      if (inner.length <= 35 && !/[.!?…]/.test(inner)) {
+        return { ...seg, speakerId: 'SYS', mode: 'd' as const };
+      }
     }
 
-    const prev = idx > 0 && segments[idx - 1].blockIndex === seg.blockIndex ? segments[idx - 1] : null;
-    const next = idx < segments.length - 1 && segments[idx + 1].blockIndex === seg.blockIndex ? segments[idx + 1] : null;
-    const ctx = `${prev?.text || ''} ${next?.text || ''}`;
+    if (seg.blockIndex - lastBlockSeen > 10) lastTwo.length = 0;
+    const prevBlockNarr = segments
+      .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex - 1)
+      .map((x) => x.text)
+      .join(' ');
+    const prevBlockTaggedPriorQuote =
+      segments.some((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2) &&
+      !/[:：…]\s*$/.test(prevBlockNarr.trim());
+    const sameBlockCtx = segments
+      .filter((x, j) => j !== idx && !x.isDialogue && x.blockIndex === seg.blockIndex)
+      .map((x) => x.text)
+      .join(' ');
+    const nextBlockNarr = segments
+      .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex + 1)
+      .map((x) => x.text)
+      .join(' ');
+    const ctx = [sameBlockCtx, nextBlockNarr, prevBlockTaggedPriorQuote ? '' : prevBlockNarr].filter(Boolean).join(' ');
 
     let mode: TextSegment['mode'] = seg.mode || 'd';
-    if (/\b(whispered|murmured|softly|quietly|breathed)\b/i.test(ctx)) mode = 'w';
-    else if (/\b(shouted|yelled|roared|snarled|boomed|cried)\b/i.test(ctx) || /!$/.test(seg.text.replace(/[”"]$/, ''))) mode = 'y';
-    else if (/\b(thought|realized)\b/i.test(ctx)) mode = 't';
+    if (/\b(whispered|murmured|softly|quietly|breathed)\b/i.test(sameBlockCtx || nextBlockNarr || prevBlockNarr)) mode = 'w';
+    else if (/\b(shouted|yelled|roared|snarled|boomed|cried)\b/i.test(sameBlockCtx || nextBlockNarr) || /!$/.test(seg.text.replace(/[”"]$/, ''))) mode = 'y';
+    else if (/\b(thought|realized)\b/i.test(sameBlockCtx)) mode = 't';
 
     const reveal = seg.text.match(/\bI am ([A-Z][a-z]+)\b/);
     if (reveal && /Hooded Man/i.test(seg.text)) {
       const target = getOrCreate(reveal[1], ctx);
+      matchers = buildCharMatchers(chars);
       const src = findChar('The Hooded Man') || findChar('Hooded Man');
       if (src && target && src.characterId !== target.characterId) {
         pendingMerges.push({
@@ -380,29 +718,93 @@ export function runLocalHeuristicAttribution(
       }
     }
 
-    let matched: CharacterRecord | null = null;
-    for (const c of chars) {
-      const names = [c.canonicalName, ...(c.aliases || [])];
-      if (names.some((n) => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(ctx))) {
-        matched = c;
-        break;
+    const addresseeId = detectDirectAddresseeId(seg.text, matchers);
+    let matchedId = '';
+
+    // 1) Same-block attribution first (explicit "I said/..." or subject name excluding addressee/objects)
+    if (sameBlockCtx) {
+      if (protagonistId && FIRST_PERSON_DIRECT_SPEAK_RE.test(sameBlockCtx)) matchedId = protagonistId;
+      else matchedId = findSubjectCharacterInText(sameBlockCtx, matchers, addresseeId, false);
+    }
+
+    // 2) Next-block narration tag (classic Korean web novel format)
+    if (!matchedId && nextBlockNarr) {
+      if (protagonistId && FIRST_PERSON_DIRECT_SPEAK_RE.test(nextBlockNarr)) matchedId = protagonistId;
+      else matchedId = findSubjectCharacterInText(nextBlockNarr, matchers, addresseeId, true);
+    }
+
+    // 2b) Pronoun gender cue in same/next block ("She laughed." / "He asked.") beats prev-block tag!
+    if (!matchedId) {
+      const pGender = detectPronounSpeechGender(sameBlockCtx || nextBlockNarr);
+      if (pGender) {
+        const gMatch = [...lastTwo].reverse().find(
+          (id) => id !== addresseeId && chars.find((c) => c.characterId === id)?.traits?.gender === pGender
+        );
+        if (gMatch) matchedId = gMatch;
       }
     }
 
-    if (!matched && ctx) {
-      const p1 = new RegExp(`\\b((?:The\\s+)?(?:Lord|Lady|Captain)?\\s*[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?)\\s+${speechVerbs}\\b`);
-      const p2 = new RegExp(`\\b${speechVerbs}\\s+((?:The\\s+)?(?:Lord|Lady|Captain)?\\s*[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?)\\b`);
+    // 3) Prev-block narration introducing the quote (skip if it was the trailing tag of the previous quote!)
+    if (!matchedId && prevBlockNarr && !prevBlockTaggedPriorQuote) {
+      const hasIntro = new RegExp(`\\b${speechVerbs}\\b|[:：…]\\s*$`, 'i').test(prevBlockNarr);
+      if (hasIntro) {
+        if (protagonistId && FIRST_PERSON_DIRECT_SPEAK_RE.test(prevBlockNarr)) matchedId = protagonistId;
+        else matchedId = findSubjectCharacterInText(prevBlockNarr, matchers, addresseeId, false);
+      } else {
+        matchedId = findSubjectCharacterInText(prevBlockNarr, matchers, addresseeId, false);
+      }
+    }
+
+    // 4) Discover brand-new named speaker via "<Name> <speechVerb>"
+    if (!matchedId && ctx) {
+      const p1 = new RegExp(`\\b((?:The\\s+)?(?:Lord|Lady|Captain)?\\s*[A-Z][a-z]+(?:[\\s-][A-Z]?[a-z]+)?)\\s+${speechVerbs}\\b`);
+      const p2 = new RegExp(`\\b${speechVerbs}\\s+((?:The\\s+)?(?:Lord|Lady|Captain)?\\s*[A-Z][a-z]+(?:[\\s-][A-Z]?[a-z]+)?)\\b`);
       const m = ctx.match(p1) || ctx.match(p2);
       if (m?.[1] && !stopWords.has(m[1].trim()) && !stopWords.has(m[1].trim().split(' ')[0])) {
-        matched = getOrCreate(m[1], ctx);
+        const created = getOrCreate(m[1], ctx);
+        matchers = buildCharMatchers(chars);
+        if (created.characterId !== addresseeId) matchedId = created.characterId;
       }
     }
 
-    if (!matched) {
-      if (lastTwo.length >= 2) matched = chars.find((c) => c.characterId === lastTwo[lastTwo.length - 2]) || null;
-      else if (lastTwo.length === 1) matched = chars.find((c) => c.characterId === lastTwo[0]) || null;
+    // 5) Pronoun gender cue ("she said" / "he asked")
+    if (!matchedId) {
+      const pGender = detectPronounSpeechGender(sameBlockCtx || nextBlockNarr || prevBlockNarr);
+      if (pGender) {
+        const gMatch = [...lastTwo].reverse().find(
+          (id) => id !== addresseeId && chars.find((c) => c.characterId === id)?.traits?.gender === pGender
+        );
+        if (gMatch) matchedId = gMatch;
+      }
     }
 
+    // 6) Addressee inversion & turn-taking alternation
+    if (!matchedId && addresseeId) {
+      const other = [...lastTwo].reverse().find((id) => id !== addresseeId);
+      if (other) matchedId = other;
+      else if (protagonistId && addresseeId !== protagonistId) matchedId = protagonistId;
+    }
+
+    if (!matchedId) {
+      if (lastTwo.length >= 2) {
+        const cand = lastTwo[lastTwo.length - 2];
+        if (cand !== addresseeId) matchedId = cand;
+      } else if (lastTwo.length === 1 && lastTwo[0] !== addresseeId) {
+        if (protagonistId && lastTwo[0] !== protagonistId && seg.blockIndex - lastBlockSeen >= 1) {
+          matchedId = protagonistId;
+        } else {
+          matchedId = lastTwo[0];
+        }
+      }
+    }
+
+    if (addresseeId && !lastTwo.includes(addresseeId)) {
+      lastTwo.push(addresseeId);
+      if (lastTwo.length > 2) lastTwo.shift();
+    }
+
+    lastBlockSeen = seg.blockIndex;
+    const matched = matchedId ? chars.find((c) => c.characterId === matchedId) || null : null;
     const speakerId = matched ? matched.characterId : 'N';
     if (matched) {
       matched.lastSeenChapter = chIdx;

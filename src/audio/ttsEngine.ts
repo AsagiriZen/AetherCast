@@ -137,7 +137,8 @@ export class FullCastAudioEngine {
   private lastGeminiCallAt = 0;
   private geminiAbort: AbortController | null = null;
   private geminiCancelSleep: (() => void) | null = null;
-  private geminiMultiSpeakerSupported: boolean | null = null;
+  // Track multi-speaker support per model (so one model rejecting it never disables others)
+  private geminiMultiSpeakerSupport = new Map<string, boolean>();
   private geminiKeyIdx = 0;
   private lastGeminiKeyUsed = '';
   private lastGeminiError = '';
@@ -290,6 +291,10 @@ export class FullCastAudioEngine {
 
   public updateConfig(next: FullCastAudioEngine['config']) {
     this.config = next;
+  }
+
+  public clearChunkCache() {
+    this.geminiChunkCache.clear();
   }
 
   private getAudioContext(): AudioContext {
@@ -701,13 +706,66 @@ export class FullCastAudioEngine {
     const isOffline = !!offlineSignal;
     const isCancelled = () =>
       isOffline ? !!offlineSignal?.aborted : !isPreview && (!this.playing || token !== this.runToken);
-    // Check in-session chunk cache first so pause/resume/rewind NEVER re-bills Gemini!
+    const secondaryInfo = group.secondarySpeakerId ? this.getSpeakerInfo(group.secondarySpeakerId) : null;
+    const turnSig = group.turns?.length
+      ? group.turns.map((t) => `${t.speakerId}:${t.mode}:${t.text.length}`).join('|')
+      : `${group.speakerId}:${group.mode}:${group.text.length}`;
+    // Include BOTH speakers' voices + turn signature so changing a voice or reassigning a line never plays stale audio!
     const cacheKey = isPreview
       ? ''
-      : `${this.currentBookId}::${this.currentChapterIndex}::${group.segmentIndices.join(',')}::${info.geminiVoice || ''}`;
+      : `${this.currentBookId}::${this.currentChapterIndex}::${group.segmentIndices.join(',')}::${info.geminiVoice || ''}::${secondaryInfo?.geminiVoice || ''}::${turnSig}`;
     if (!isOffline && cacheKey && this.geminiChunkCache.has(cacheKey)) {
       return this.geminiChunkCache.get(cacheKey)!;
     }
+
+    const cacheResult = (out: SynthesizedAudio) => {
+      if (cacheKey) {
+        this.geminiChunkCache.set(cacheKey, out);
+        if (this.geminiChunkCache.size > 40) {
+          const oldest = this.geminiChunkCache.keys().next().value;
+          if (oldest) this.geminiChunkCache.delete(oldest);
+        }
+      }
+      return out;
+    };
+
+    const decodeGeminiResponseAudio = async (b64: string, mimeType: string) => {
+      const decoded = decodeGeminiAudioBase64(b64, mimeType);
+      if ('pcm' in decoded) {
+        return { pcm: decoded.pcm, sampleRate: decoded.sampleRate };
+      }
+      const ctx = this.getAudioContext();
+      const audioBuf = await ctx.decodeAudioData(decoded.compressedBytes);
+      return {
+        pcm: sanitizeAndFadePcm(new Float32Array(audioBuf.getChannelData(0)), audioBuf.sampleRate),
+        sampleRate: audioBuf.sampleRate
+      };
+    };
+
+    // Collapse consecutive turns belonging to the same speaker (keeps per-turn split synthesis minimal & natural)
+    const isMultiSpeakerGroup =
+      !isPreview &&
+      !!group.secondarySpeakerId &&
+      !!group.turns &&
+      group.turns.length >= 2;
+    const mergedSpeakerTurns = (() => {
+      if (!isMultiSpeakerGroup || !group.turns) return [];
+      const collapsed: Array<{ speakerId: string; mode: TextSegment['mode']; text: string }> = [];
+      for (const t of group.turns) {
+        if (!t.text || !t.text.trim()) continue;
+        const last = collapsed[collapsed.length - 1];
+        if (last && last.speakerId === t.speakerId) {
+          last.text = `${last.text} ${t.text}`;
+          if (last.mode === 'd' && t.mode !== 'd') last.mode = t.mode;
+        } else {
+          collapsed.push({ speakerId: t.speakerId, mode: t.mode, text: t.text });
+        }
+      }
+      return collapsed;
+    })();
+    const distinctVoicePair =
+      !!secondaryInfo &&
+      (info.geminiVoice || 'Charon').toLowerCase() !== (secondaryInfo.geminiVoice || 'Puck').toLowerCase();
 
     const runTask = async (): Promise<SynthesizedAudio | null> => {
       if (isCancelled()) return null;
@@ -718,29 +776,28 @@ export class FullCastAudioEngine {
         allow25Fallback: vs.geminiTtsAllow25Fallback
       });
       const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
-      const style = modeToGeminiStyle(group.mode, group.text, this.getSurroundingContext(group));
+      const surroundingCtx = this.getSurroundingContext(group);
+      const style = modeToGeminiStyle(group.mode, group.text, surroundingCtx);
       let lastError = '';
       const fetchTimeoutMs = isOffline && group.text.length > 1500 ? 60000 : 45000;
 
-      const useMulti =
-        !isPreview &&
-        !!group.secondarySpeakerId &&
-        !!group.turns &&
-        group.turns.length >= 2 &&
-        this.geminiMultiSpeakerSupported !== false;
-
-      const secondaryInfo = group.secondarySpeakerId ? this.getSpeakerInfo(group.secondarySpeakerId) : null;
       const spkAName = 'SpeakerA';
       const spkBName = 'SpeakerB';
 
       const useMetaBuild = (modelId: string) => supportsSpeechMetadata(modelId);
-      const buildSingleBody = (withMeta: boolean) => ({
+      const buildSingleBody = (
+        text: string,
+        voiceName: string,
+        turnStyle: string,
+        withMeta: boolean
+      ) => ({
         contents: [
           {
+            role: 'user',
             parts: [
               withMeta
-                ? { text: group.text, speech_metadata: { style } }
-                : { text: group.text }
+                ? { text, speechMetadata: { style: turnStyle } }
+                : { text }
             ]
           }
         ],
@@ -748,48 +805,189 @@ export class FullCastAudioEngine {
           responseModalities: ['AUDIO'],
           speechConfig: {
             voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Puck' }
+              prebuiltVoiceConfig: { voiceName: voiceName || 'Puck' }
             }
           }
         }
       });
 
-      const buildMultiBody = () => ({
-        contents: [
+      const buildMultiBody = (withMeta: boolean, includeStyle: boolean) => {
+        const speakerVoiceConfigs = [
           {
-            role: 'user',
-            parts: group.turns!.map((t) => ({
-              text: t.text,
-              speech_metadata: {
-                speaker: t.speakerId === group.speakerId ? spkAName : spkBName,
-                style: modeToGeminiStyle(t.mode, t.text, this.getSurroundingContext(group))
-              }
-            }))
+            speaker: spkAName,
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Charon' } }
+          },
+          {
+            speaker: spkBName,
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryInfo?.geminiVoice || 'Puck' } }
           }
-        ],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            multiSpeakerVoiceConfig: {
-              speakerVoiceConfigs: [
-                {
-                  speaker: spkAName,
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Charon' } }
-                },
-                {
-                  speaker: spkBName,
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryInfo?.geminiVoice || 'Puck' } }
-                }
-              ]
+        ];
+
+        // Gemini 3.x REST API expects camelCase `speechMetadata` on each part (text is strictly verbatim!)
+        if (withMeta) {
+          return {
+            contents: [
+              {
+                role: 'user',
+                parts: mergedSpeakerTurns.map((t) => {
+                  const spk = t.speakerId === group.speakerId ? spkAName : spkBName;
+                  const speechMetadata: Record<string, string> = { speaker: spk };
+                  if (includeStyle) {
+                    speechMetadata.style = modeToGeminiStyle(t.mode, t.text, surroundingCtx);
+                  }
+                  return { text: t.text, speechMetadata };
+                })
+              }
+            ],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                multiSpeakerVoiceConfig: { speakerVoiceConfigs }
+              }
+            }
+          };
+        }
+
+        // Legacy Gemini 2.5 TTS models do NOT accept speechMetadata; they require inline SpeakerA:/SpeakerB: transcript
+        const transcript = mergedSpeakerTurns
+          .map((t) => `${t.speakerId === group.speakerId ? spkAName : spkBName}: ${t.text}`)
+          .join('\n');
+        return {
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: transcript }]
+            }
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              multiSpeakerVoiceConfig: { speakerVoiceConfigs }
             }
           }
+        };
+      };
+
+      // Safe fallback when native multi-speaker fails for a model: synthesize each speaker turn with its OWN voice
+      // and concatenate the PCM — NEVER flatten two characters into a single speaker's voice!
+      const synthesizeTurnsIndividually = async (
+        modelId: string,
+        url: string,
+        activeKey: string,
+        keySlot: number,
+        useMeta: boolean,
+        minGapMs: number
+      ): Promise<SynthesizedAudio | null> => {
+        const chunks: Float32Array[] = [];
+        let sampleRate = 24000;
+        const turnGapSec = Math.max(0.05, (this.config.voiceSettings.gapMs ?? 80) / 1000);
+        let firstCall = true;
+        const perTurnTimeoutMs = isOffline ? 45000 : 30000;
+
+        for (let ti = 0; ti < mergedSpeakerTurns.length; ti++) {
+          if (isCancelled()) return null;
+          const turn = mergedSpeakerTurns[ti];
+          const turnInfo = this.getSpeakerInfo(turn.speakerId);
+          const turnStyle = modeToGeminiStyle(turn.mode, turn.text, surroundingCtx);
+
+          if (!firstCall) {
+            const elapsed = Date.now() - (this.geminiKeyLastCall.get(activeKey) || 0);
+            if (elapsed < minGapMs) {
+              const wait = minGapMs - elapsed;
+              if (isOffline) {
+                await new Promise((r) => setTimeout(r, wait));
+                if (isCancelled()) return null;
+              } else {
+                const ok = await this.sleepAbortable(wait, token);
+                if (!ok) return null;
+              }
+            }
+          }
+          firstCall = false;
+          const nowTs = Date.now();
+          this.lastGeminiCallAt = nowTs;
+          this.lastGeminiKeyUsed = activeKey;
+          this.geminiKeyLastCall.set(activeKey, nowTs);
+
+          const turnCtrl = new AbortController();
+          if (!opts?.pinnedKey) this.geminiAbort = turnCtrl;
+          const onOuterAbort = () => turnCtrl.abort('cancelled');
+          offlineSignal?.addEventListener('abort', onOuterAbort, { once: true });
+          const turnTimeoutId = window.setTimeout(() => turnCtrl.abort('timeout'), perTurnTimeoutMs);
+
+          try {
+            let tRes = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(buildSingleBody(turn.text, turnInfo.geminiVoice || 'Puck', turnStyle, useMeta)),
+              signal: turnCtrl.signal
+            });
+            if (tRes.status === 400 && useMeta) {
+              tRes = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(buildSingleBody(turn.text, turnInfo.geminiVoice || 'Puck', turnStyle, false)),
+                signal: turnCtrl.signal
+              });
+            }
+            if (!tRes.ok) {
+              if (tRes.status === 429) {
+                recordGeminiTtsCall(modelId, 0, true);
+                let isDaily = false;
+                try {
+                  isDaily = /per[\s_-]*day|daily|rpd/i.test(await tRes.text());
+                } catch {
+                  // Ignore
+                }
+                markGeminiKeyCooldown(activeKey, modelId, isDaily ? 'daily' : 'rpm', isDaily ? 0 : 18000);
+              }
+              lastError = `${modelId} (split turn ${ti + 1}/${mergedSpeakerTurns.length}): HTTP ${tRes.status}`;
+              return null;
+            }
+            const tData = await tRes.json();
+            const tParts: any[] = tData?.candidates?.[0]?.content?.parts || [];
+            const tAudio = tParts.find((p) => p?.inlineData?.data)?.inlineData;
+            if (!tAudio?.data) {
+              lastError = `${modelId} (split turn ${ti + 1}/${mergedSpeakerTurns.length}): empty audio`;
+              return null;
+            }
+            recordGeminiTtsCall(modelId, turn.text.length, false);
+            const decoded = await decodeGeminiResponseAudio(tAudio.data, tAudio.mimeType || '');
+            sampleRate = decoded.sampleRate;
+            chunks.push(decoded.pcm);
+            if (ti < mergedSpeakerTurns.length - 1) {
+              const gapSamples = Math.round(turnGapSec * sampleRate);
+              if (gapSamples > 0) chunks.push(new Float32Array(gapSamples));
+            }
+          } finally {
+            clearTimeout(turnTimeoutId);
+            offlineSignal?.removeEventListener('abort', onOuterAbort);
+            if (this.geminiAbort === turnCtrl) this.geminiAbort = null;
+          }
         }
-      });
+
+        const totalLen = chunks.reduce((sum, c) => sum + c.length, 0);
+        if (totalLen === 0) return null;
+        const combined = new Float32Array(totalLen);
+        let off = 0;
+        for (const c of chunks) {
+          combined.set(c, off);
+          off += c.length;
+        }
+        this.geminiKeyIdx = keySlot;
+        return cacheResult({
+          pcm: combined,
+          sampleRate,
+          modelLabel: `${modelId} (split)${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`
+        });
+      };
 
       for (const modelId of pool) {
         if (isCancelled()) return null;
         const useMeta = useMetaBuild(modelId);
         const minGapMs = modelId.toLowerCase().includes('flash-lite') ? 4200 : 12500;
+        const modelSupportsMulti = this.geminiMultiSpeakerSupport.get(modelId) !== false;
+        const attemptMulti = isMultiSpeakerGroup && distinctVoicePair && mergedSpeakerTurns.length >= 2 && modelSupportsMulti;
 
         // Build ordered candidate key list starting from current active index, skipping keys exhausted/cooling down
         const orderedIndices: number[] = [];
@@ -832,27 +1030,55 @@ export class FullCastAudioEngine {
           this.geminiKeyLastCall.set(activeKey, nowTs);
 
           try {
+            // If this model is already known not to support multi-speaker, go straight to per-turn split synthesis
+            // so Buk Hyang-hwa's lines NEVER get read in Seo's voice!
+            if (isMultiSpeakerGroup && distinctVoicePair && mergedSpeakerTurns.length >= 2 && !attemptMulti) {
+              clearTimeout(timeoutId);
+              const splitOut = await synthesizeTurnsIndividually(modelId, url, activeKey, keySlot, useMeta, minGapMs);
+              if (splitOut) return splitOut;
+              continue;
+            }
+
             let res = await fetch(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(useMulti ? buildMultiBody() : buildSingleBody(useMeta)),
+              body: JSON.stringify(
+                attemptMulti
+                  ? buildMultiBody(useMeta, true)
+                  : buildSingleBody(group.text, info.geminiVoice || 'Puck', style, useMeta)
+              ),
               signal: controller.signal
             });
 
-            if (res.status === 400 && useMulti) {
-              this.geminiMultiSpeakerSupported = false;
+            // On HTTP 400 with multi-speaker + style, retry WITHOUT style first (keeping per-turn speaker metadata!)
+            if (res.status === 400 && attemptMulti && useMeta) {
+              const errBody = await res.text().catch(() => '');
+              console.warn(`[gemini-tts] ${modelId} multi-speaker+style HTTP 400, retrying speaker-only:`, errBody.slice(0, 300));
               res = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildSingleBody(useMeta)),
+                body: JSON.stringify(buildMultiBody(true, false)),
                 signal: controller.signal
               });
             }
-            if (res.status === 400 && useMeta) {
+
+            // If multi-speaker STILL returns HTTP 400, record per-model incompatibility and split into per-turn calls
+            // (preserving EVERY character's voice instead of collapsing into Speaker A!)
+            if (res.status === 400 && attemptMulti) {
+              const errBody = await res.text().catch(() => '');
+              console.warn(`[gemini-tts] ${modelId} multi-speaker HTTP 400, splitting into per-turn voices:`, errBody.slice(0, 300));
+              this.geminiMultiSpeakerSupport.set(modelId, false);
+              clearTimeout(timeoutId);
+              const splitOut = await synthesizeTurnsIndividually(modelId, url, activeKey, keySlot, useMeta, minGapMs);
+              if (splitOut) return splitOut;
+              continue;
+            }
+
+            if (res.status === 400 && !attemptMulti && useMeta) {
               res = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildSingleBody(false)),
+                body: JSON.stringify(buildSingleBody(group.text, info.geminiVoice || 'Puck', style, false)),
                 signal: controller.signal
               });
             }
@@ -866,81 +1092,30 @@ export class FullCastAudioEngine {
               const mimeType = audioPart?.mimeType || '';
               if (b64) {
                 this.geminiKeyIdx = keySlot;
-                if (useMulti) this.geminiMultiSpeakerSupported = true;
+                if (attemptMulti) this.geminiMultiSpeakerSupport.set(modelId, true);
                 recordGeminiTtsCall(modelId, group.text.length, false);
-                const decoded = decodeGeminiAudioBase64(b64, mimeType);
-                let pcm: Float32Array;
-                let sampleRate = 24000;
-                if ('pcm' in decoded) {
-                  pcm = decoded.pcm;
-                  sampleRate = decoded.sampleRate;
-                } else {
-                  const ctx = this.getAudioContext();
-                  const audioBuf = await ctx.decodeAudioData(decoded.compressedBytes);
-                  pcm = sanitizeAndFadePcm(new Float32Array(audioBuf.getChannelData(0)), audioBuf.sampleRate);
-                  sampleRate = audioBuf.sampleRate;
-                }
+                const decoded = await decodeGeminiResponseAudio(b64, mimeType);
                 const out: SynthesizedAudio = {
-                  pcm,
-                  sampleRate,
-                  modelLabel: `${useMulti ? `${modelId} (2-spk)` : modelId}${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`
+                  pcm: decoded.pcm,
+                  sampleRate: decoded.sampleRate,
+                  modelLabel: `${attemptMulti ? `${modelId} (2-spk)` : modelId}${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`
                 };
-                if (cacheKey) {
-                  this.geminiChunkCache.set(cacheKey, out);
-                  if (this.geminiChunkCache.size > 40) {
-                    const oldest = this.geminiChunkCache.keys().next().value;
-                    if (oldest) this.geminiChunkCache.delete(oldest);
-                  }
-                }
-                return out;
+                return cacheResult(out);
               }
 
-              // If multiSpeakerVoiceConfig returned HTTP 200 with NO audio, disable it and retry single-speaker immediately!
-              if (useMulti) {
-                this.geminiMultiSpeakerSupported = false;
-                try {
-                  const retryRes = await fetch(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(buildSingleBody(useMeta)),
-                    signal: controller.signal
-                  });
-                  if (retryRes.ok) {
-                    const rData = await retryRes.json();
-                    const rParts: any[] = rData?.candidates?.[0]?.content?.parts || [];
-                    const rAudio = rParts.find((p) => p?.inlineData?.data)?.inlineData;
-                    if (rAudio?.data) {
-                      this.geminiKeyIdx = keySlot;
-                      recordGeminiTtsCall(modelId, group.text.length, false);
-                      const dec = decodeGeminiAudioBase64(rAudio.data, rAudio.mimeType || '');
-                      let pcm: Float32Array;
-                      let sr = 24000;
-                      if ('pcm' in dec) {
-                        pcm = dec.pcm;
-                        sr = dec.sampleRate;
-                      } else {
-                        const audioBuf = await this.getAudioContext().decodeAudioData(dec.compressedBytes);
-                        pcm = sanitizeAndFadePcm(new Float32Array(audioBuf.getChannelData(0)), audioBuf.sampleRate);
-                        sr = audioBuf.sampleRate;
-                      }
-                      const out: SynthesizedAudio = {
-                        pcm,
-                        sampleRate: sr,
-                        modelLabel: `${modelId}${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`
-                      };
-                      if (cacheKey) {
-                        this.geminiChunkCache.set(cacheKey, out);
-                        if (this.geminiChunkCache.size > 40) {
-                          const oldest = this.geminiChunkCache.keys().next().value;
-                          if (oldest) this.geminiChunkCache.delete(oldest);
-                        }
-                      }
-                      return out;
-                    }
-                  }
-                } catch {
-                  // Fall through to finishReason diagnostic
-                }
+              // If multiSpeakerVoiceConfig returned HTTP 200 with NO audio, NEVER flatten both speakers into Speaker A!
+              // Split into per-turn single-speaker calls so every character keeps their own voice!
+              if (attemptMulti) {
+                const finishReason =
+                  data?.candidates?.[0]?.finishReason ||
+                  data?.promptFeedback?.blockReason ||
+                  'empty';
+                console.warn(`[gemini-tts] ${modelId} multi-speaker returned empty audio (${finishReason}), falling back to per-turn voices.`);
+                clearTimeout(timeoutId);
+                const splitOut = await synthesizeTurnsIndividually(modelId, url, activeKey, keySlot, useMeta, minGapMs);
+                if (splitOut) return splitOut;
+                lastError = `${modelId}: empty multi-speaker audio (${finishReason})`;
+                continue;
               }
 
               const finishReason =
@@ -1823,7 +1998,8 @@ export class FullCastAudioEngine {
     const isolateSfx = this.config.voiceSettings.sfxEnabled !== false;
     const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, isGemini, isolateSfx);
 
-    // If starting mid-chapter on a specific tapped line, split that group so playback begins on the EXACT tapped sentence!
+    // If starting mid-chapter on a specific tapped line, rebuild the tail slice so playback begins on
+    // the EXACT tapped sentence AND preserves secondarySpeakerId + turns for multi-speaker Gemini TTS!
     if (fromSegmentIndex > 0) {
       const hitIdx = rawGroups.findIndex((g) => g.segmentIndices.includes(fromSegmentIndex));
       if (hitIdx >= 0 && rawGroups[hitIdx].primarySegmentIndex !== fromSegmentIndex) {
@@ -1831,27 +2007,30 @@ export class FullCastAudioEngine {
         const splitPos = hit.segmentIndices.indexOf(fromSegmentIndex);
         const tailIndices = hit.segmentIndices.slice(splitPos);
         const tailSegs = tailIndices.map((idx) => segments[idx]).filter(Boolean);
-        const weights = tailSegs.map((s) => Math.max(8, (s.text || '').trim().length));
-        const totalW = weights.reduce((a, b) => a + b, 0) || 1;
-        let cur = 0;
-        const tailSubs = tailIndices.map((segIdx, k) => {
-          const startRatio = cur / totalW;
-          cur += weights[k];
-          const endRatio = k === tailIndices.length - 1 ? 1 : cur / totalW;
-          return { segmentIndex: segIdx, segmentId: segments[segIdx]?.segmentId || '', startRatio, endRatio };
+        const rebuiltTail = buildMergedPlaybackGroups(
+          tailSegs,
+          mergeEnabled,
+          maxChunkChars,
+          isGemini,
+          isolateSfx
+        ).map((g) => {
+          const origIndices = g.segmentIndices.map((localIdx) => tailIndices[localIdx]);
+          const origSubs = g.subSegments.map((s) => {
+            const origIdx = tailIndices[s.segmentIndex];
+            return {
+              ...s,
+              segmentIndex: origIdx,
+              segmentId: segments[origIdx]?.segmentId || s.segmentId
+            };
+          });
+          return {
+            ...g,
+            segmentIndices: origIndices,
+            subSegments: origSubs,
+            primarySegmentIndex: tailIndices[g.primarySegmentIndex] ?? origIndices[0]
+          };
         });
-        const tailGroup: MergedPlaybackGroup = {
-          groupIndex: hitIdx,
-          speakerId: segments[fromSegmentIndex]?.speakerId || hit.speakerId,
-          mode: segments[fromSegmentIndex]?.mode || hit.mode,
-          text: tailSegs.map((s) => s.text).join(' '),
-          segmentIndices: tailIndices,
-          subSegments: tailSubs,
-          primarySegmentIndex: fromSegmentIndex,
-          blockIndex: segments[fromSegmentIndex]?.blockIndex ?? hit.blockIndex,
-          endBlockIndex: hit.endBlockIndex
-        };
-        rawGroups.splice(hitIdx, 1, tailGroup);
+        rawGroups.splice(hitIdx, 1, ...rebuiltTail);
         rawGroups.forEach((g, idx) => { g.groupIndex = idx; });
       }
     }

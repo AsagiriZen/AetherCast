@@ -1302,27 +1302,35 @@ const findMentionedChar = (ctx, excludedCharIdx = -1, excludeObjects = false, al
   if (!ctx) return -1;
   // Find all matching names with position; skip excluded addressee and indirect objects ("at X's", "to X", "toward X")
   const matches = [];
+  const rejectedSpans = [];
+  const overlapsRejected = (start, end) => rejectedSpans.some(([rs, re]) => start < re && end > rs);
   for (const p of aliasPatterns) {
-    if (p.charIdx === excludedCharIdx) continue;
     if (p.isGeneric && !allowGeneric) continue;
     const m = p.re.exec(ctx);
     if (!m) continue;
     const pos = m.index;
+    const end = pos + m[0].length;
+    if (overlapsRejected(pos, end)) continue;
     const before = ctx.slice(Math.max(0, pos - 16), pos).toLowerCase();
-    const after = ctx.slice(pos + m[0].length, pos + m[0].length + 18).toLowerCase();
+    const after = ctx.slice(end, end + 18).toLowerCase();
     if (excludeObjects) {
       if (/\b(?:at|to|toward|towards|from|against|with|before|after|by|of|for|approached|addressed|faced|confronted|watched|eyed|grabbed|lifted|held|kicked|hit|struck|bit|swallowed|ignored|noticed|followed|towards|onto|into)\s+(?:the\s+|manager\s+|director\s+|senior\s+|junior\s+|elder\s+|section\s+chief\s+|deputy\s+manager\s+)?$/i.test(before)) {
+        rejectedSpans.push([pos, end]);
         continue;
       }
       if (/^['’]s\s+(?:shouting|shout|yelling|scream|voice|words?|question|tone|laughter|laugh|gaze|eyes?|face|attack|sword|palm|hand|aura|anger|rage)\b/.test(after)) {
         // Only treat "<Name>'s voice/words" as speaker when it is the subject ("X's voice echoes"), not after "at X's shouting"
         if (/^(?:['’]s\s+(?:voice|words?|tone))/.test(after) && !/\b(?:at|to|hearing|heard|from)\s+/.test(before)) {
-          matches.push({ charIdx: p.charIdx, score: 100 - pos - (p.isGeneric ? 35 : 0) });
+          if (p.charIdx !== excludedCharIdx) {
+            matches.push({ charIdx: p.charIdx, score: 100 - pos - (p.isGeneric ? 35 : 0) });
+          }
           continue;
         }
+        rejectedSpans.push([pos, end]);
         continue;
       }
     }
+    if (p.charIdx === excludedCharIdx) continue;
     const isSubjectStart = pos <= 2 ? 40 : 0;
     const isVoiceOwner = /^['’]s\s+(?:voice|tone|words?|murmur|whisper|roar|laugh)/.test(after) ? 50 : 0;
     const hasVerbAfter = new RegExp(`^\\s+(?:[^.!?]{0,24})?${speechVerbRe.source}`, 'i').test(after) ? 35 : 0;
@@ -1428,6 +1436,10 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex - 1)
       .map((x) => x.text)
       .join(' ');
+    // Skip prevNarr if it is actually the trailing speech/action tag of the previous quote!
+    const prevTaggedPriorQuote =
+      segs.some((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2) &&
+      !/[:：…]\s*$/.test(prevNarr.trim());
     const nextNarr = segs
       .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex + 1)
       .map((x) => x.text)
@@ -1460,16 +1472,21 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
         chosenCharIdx = seoIdx;
       } else {
         const subjectInNext = findMentionedChar(nextNarr, addresseeIdx, true, isBracket);
-        if (subjectInNext >= 0) chosenCharIdx = subjectInNext;
-        else if (!isBracket && firstPersonActionRe.test(nextNarr) && !/\b(?:he|she|they)\s+(?:said|asked|replied|shouted|muttered)\b/i.test(nextNarr)) {
-          // Next line starts with "I ..." right after a quote (e.g. "Sorry..." / I snap out of my daydream)
-          // Skip for bracketed speech (monstrous beasts/deities use [...] while Seo narrates "I shiver...")!
+        if (subjectInNext >= 0) {
+          chosenCharIdx = subjectInNext;
+        } else if (
+          !isBracket &&
+          firstPersonActionRe.test(nextNarr) &&
+          // Do NOT steal another character's line when Seo is merely reacting to/looking at them!
+          !/\bI\s+(?:looked|stared|glanced|turned|flinched|froze|blinked|watched|listened|felt|heard|saw|noticed|realized)\b|\b(?:he|she|they)\s+(?:said|asked|replied|shouted|muttered|laughed|smiled|tilted)\b/i.test(nextNarr) &&
+          !/\b(?:at|to|toward|towards)\s+(?:her|him|them|[A-Z][a-z]+)/.test(nextNarr)
+        ) {
           chosenCharIdx = seoIdx;
         }
       }
     }
 
-    if (chosenCharIdx < 0 && prevNarr) {
+    if (chosenCharIdx < 0 && prevNarr && !prevTaggedPriorQuote) {
       if (!isBracket && firstPersonDirectSpeakRe.test(prevNarr) && speechVerbRe.test(prevNarr)) {
         chosenCharIdx = seoIdx;
       } else if (speechVerbRe.test(prevNarr) || /[:：…]\s*$/.test(prevNarr.trim())) {
@@ -1522,6 +1539,19 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       }
     }
 
+    // Pronoun gender check before blind turn-taking alternation
+    if (chosenCharIdx < 0 && nearCtx && recentTwo.length > 0) {
+      const wantsF = /\b(she|her)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed|smiled|murmured|answered|tilt(?:ed)?)\b/i.test(sameBlockCtx || nextNarr || prevNarr);
+      const wantsM = /\b(he|him)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed|smiled|murmured|answered)\b/i.test(sameBlockCtx || nextNarr || prevNarr);
+      if (wantsF && !wantsM) {
+        const matchF = [...recentTwo].reverse().find((ci) => RTOC_CAST[ci]?.traits.gender === 'F' && ci !== addresseeIdx);
+        if (matchF !== undefined) chosenCharIdx = matchF;
+      } else if (wantsM && !wantsF) {
+        const matchM = [...recentTwo].reverse().find((ci) => RTOC_CAST[ci]?.traits.gender === 'M' && ci !== addresseeIdx);
+        if (matchM !== undefined) chosenCharIdx = matchM;
+      }
+    }
+
     // Back-and-forth alternation when quotes follow closely (ignoring intervening pure thoughts)
     if (chosenCharIdx < 0 && seg.blockIndex - lastBlockSeen <= 4) {
       if (isBracket) {
@@ -1532,9 +1562,12 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
         const candidate = recentTwo[recentTwo.length - 2];
         if (candidate !== addresseeIdx) chosenCharIdx = candidate;
       } else if (recentTwo.length === 1 && recentTwo[0] !== addresseeIdx) {
-        // If quote is very short continuation or matches lone recent speaker
-        if (seg.blockIndex - lastBlockSeen <= 2) chosenCharIdx = recentTwo[0];
-        else if (seoIdx >= 0 && recentTwo[0] !== seoIdx) chosenCharIdx = seoIdx;
+        // Avoid sticking on a single non-protagonist speaker for 10 lines straight in a 2-person conversation!
+        if (seoIdx >= 0 && recentTwo[0] !== seoIdx && seg.blockIndex - lastBlockSeen >= 1) {
+          chosenCharIdx = seoIdx;
+        } else if (seg.blockIndex - lastBlockSeen <= 1) {
+          chosenCharIdx = recentTwo[0];
+        }
       }
     }
 
@@ -1584,6 +1617,12 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       if (!explicitHumanSpeech) {
         chosenCharIdx = lastBracketSpeaker;
       }
+    }
+
+    // Safety check: never assign a quote directly addressing a character to that same character!
+    if (addresseeIdx >= 0 && chosenCharIdx === addresseeIdx) {
+      const other = [...recentTwo].reverse().find((ci) => ci !== addresseeIdx);
+      chosenCharIdx = other !== undefined ? other : (seoIdx >= 0 && addresseeIdx !== seoIdx ? seoIdx : -1);
     }
 
     const gapFromPrev = seg.blockIndex - lastBlockSeen;

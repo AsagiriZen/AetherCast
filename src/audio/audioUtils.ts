@@ -378,6 +378,10 @@ export interface MergedPlaybackGroup {
   endBlockIndex: number;
 }
 
+export interface MergedPlaybackOptions {
+  maxMultiTurns?: number;
+}
+
 function computeSubSegments(indices: number[], segments: TextSegment[]): MergedSubSegment[] {
   if (indices.length === 0) return [];
   const weights = indices.map((i) => Math.max(8, (segments[i]?.text || '').trim().length));
@@ -404,8 +408,10 @@ export function buildMergedPlaybackGroups(
   enabled: boolean,
   maxChars = 420,
   allowMultiSpeaker = false,
-  isolateSfx = false
+  isolateSfx = false,
+  options?: MergedPlaybackOptions
 ): MergedPlaybackGroup[] {
+  const maxMultiTurns = options?.maxMultiTurns ?? 12;
   if (!enabled) {
     return segments.map((s, idx) => ({
       groupIndex: idx,
@@ -463,7 +469,11 @@ export function buildMergedPlaybackGroups(
     if (!segIsSfx && !prevIsSfx && allowMultiSpeaker && prev && fits) {
       const speakers = new Set<string>([prev.speakerId]);
       if (prev.secondarySpeakerId) speakers.add(prev.secondarySpeakerId);
-      if (speakers.has(seg.speakerId) || speakers.size < 2) {
+      const existingTurns = prev.turns || [{ speakerId: prev.speakerId, mode: prev.mode, text: prev.text }];
+      const lastExisting = existingTurns[existingTurns.length - 1];
+      const addsNewTurn = !(lastExisting && lastExisting.speakerId === seg.speakerId && lastExisting.mode === seg.mode);
+      const withinTurnLimit = !addsNewTurn || existingTurns.length < maxMultiTurns;
+      if (withinTurnLimit && (speakers.has(seg.speakerId) || speakers.size < 2)) {
         if (!prev.turns) {
           prev.turns = [{ speakerId: prev.speakerId, mode: prev.mode, text: prev.text }];
         }
