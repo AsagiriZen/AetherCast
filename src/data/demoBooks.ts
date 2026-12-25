@@ -252,8 +252,8 @@ export function createDemoSeed(): { series: SeriesRecord; books: BookRecord[] } 
   const b1: BookRecord = {
     bookId: DEMO_BOOK_1_ID,
     title: 'The Lotus Path',
-    author: 'AetherRead Original',
-    coverDataUrl: generateCoverSvg('The Lotus Path', 'AetherRead Original', 'Vol. 1 • Obsidian Spire'),
+    author: 'AetherCast Original',
+    coverDataUrl: generateCoverSvg('The Lotus Path', 'AetherCast Original', 'Vol. 1 • Obsidian Spire'),
     isDemo: true,
     demoKey: 1,
     seriesId: DEMO_SERIES_ID,
@@ -276,8 +276,8 @@ export function createDemoSeed(): { series: SeriesRecord; books: BookRecord[] } 
   const b2: BookRecord = {
     bookId: DEMO_BOOK_2_ID,
     title: 'The Astral Ascent',
-    author: 'AetherRead Original',
-    coverDataUrl: generateCoverSvg('The Astral Ascent', 'AetherRead Original', 'Vol. 2 • Obsidian Spire'),
+    author: 'AetherCast Original',
+    coverDataUrl: generateCoverSvg('The Astral Ascent', 'AetherCast Original', 'Vol. 2 • Obsidian Spire'),
     isDemo: true,
     demoKey: 2,
     seriesId: DEMO_SERIES_ID,

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="AetherReads — Full-Cast EPUB Reader">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="AetherCast — Full-Cast EPUB Reader">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#141416" />
@@ -13,22 +13,28 @@
   <rect width="1200" height="380" rx="16" fill="url(#grid)" />
   <rect x="1" y="1" width="1198" height="378" rx="15" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" />
 
-  <!-- Subtle minimalist book + waveform mark -->
+  <!-- Ribbon Crest app mark -->
   <g transform="translate(88, 126)">
-    <rect x="0" y="0" width="108" height="108" rx="24" fill="#232328" stroke="#FFFFFF" stroke-opacity="0.1" />
-    <!-- Open book crisp line icon -->
-    <path d="M28 70V38c0-3 2.5-5 5.5-5H48c3.5 0 6 2.5 6 6v31c0-3-2.5-5-6-5H33.5c-3 0-5.5 2-5.5 5Z" fill="none" stroke="#F4E6C8" stroke-width="3" stroke-linejoin="round" />
-    <path d="M80 70V38c0-3-2.5-5-5.5-5H60c-3.5 0-6 2.5-6 6v31c0-3 2.5-5 6-5h14.5c3 0 5.5 2 5.5 5Z" fill="none" stroke="#F4E6C8" stroke-width="3" stroke-linejoin="round" />
-    <!-- Minimal coral audio bars -->
-    <rect x="36" y="79" width="4" height="9" rx="2" fill="#F07178" />
-    <rect x="44" y="76" width="4" height="15" rx="2" fill="#F07178" />
-    <rect x="52" y="74" width="4" height="19" rx="2" fill="#F07178" />
-    <rect x="60" y="76" width="4" height="15" rx="2" fill="#5C9CE6" />
-    <rect x="68" y="79" width="4" height="9" rx="2" fill="#5C9CE6" />
+    <defs>
+      <linearGradient id="rcBg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#15211D"/>
+        <stop offset="100%" stop-color="#0B110F"/>
+      </linearGradient>
+    </defs>
+    <rect width="108" height="108" rx="24" fill="url(#rcBg)" stroke="#5EA48C" stroke-opacity="0.28" stroke-width="1.5" />
+    <g transform="scale(0.84375)">
+      <path d="M 30 42 A 36 36 0 0 0 30 86" fill="none" stroke="#5EA48C" stroke-width="5" stroke-linecap="round"/>
+      <path d="M 19 31 A 50 50 0 0 0 19 97" fill="none" stroke="#5EA48C" stroke-width="3.8" stroke-linecap="round" opacity="0.42"/>
+      <path d="M 98 42 A 36 36 0 0 1 98 86" fill="none" stroke="#5EA48C" stroke-width="5" stroke-linecap="round"/>
+      <path d="M 109 31 A 50 50 0 0 1 109 97" fill="none" stroke="#5EA48C" stroke-width="3.8" stroke-linecap="round" opacity="0.42"/>
+      <path d="M 39 45 Q 39 40 44 40 L 48 40 Q 53 40 53 45 L 53 86 L 46 80 L 39 86 Z" fill="#7CA8D4"/>
+      <path d="M 57 32 Q 57 27 62 27 L 66 27 Q 71 27 71 32 L 71 98 L 64 90 L 57 98 Z" fill="#F4F3EE"/>
+      <path d="M 75 49 Q 75 44 80 44 L 84 44 Q 89 44 89 49 L 89 84 L 82 78 L 75 84 Z" fill="#DC7963"/>
+    </g>
   </g>
 
   <!-- Typography -->
-  <text x="232" y="168" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-1.5" fill="#F5F5F7">AetherReads</text>
+  <text x="232" y="168" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-1.5" fill="#F5F5F7">AetherCast</text>
   <text x="234" y="212" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="21" font-weight="400" fill="#A1A1AA">100% client-side full-cast EPUB reader for 1,000+ chapter web novels.</text>
 
   <!-- Clean pill tags -->

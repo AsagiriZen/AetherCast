@@ -75,7 +75,7 @@ export function exportHighlightsToMarkdown(book: BookRecord, highlights: Highlig
     `# ${book.title}`,
     `*${book.author}*`,
     '',
-    `> Exported ${sorted.length} highlight(s) from AetherReads on ${new Date().toLocaleDateString()}`,
+    `> Exported ${sorted.length} highlight(s) from AetherCast on ${new Date().toLocaleDateString()}`,
     ''
   ];
 

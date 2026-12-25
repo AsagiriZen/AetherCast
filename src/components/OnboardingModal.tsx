@@ -10,7 +10,7 @@ interface OnboardingModalProps {
 const STEPS = [
   {
     icon: BookOpen,
-    title: 'Welcome to AetherReads',
+    title: 'Welcome to AetherCast',
     body: 'A 100% local, private full-cast EPUB reader built for 1,000+ chapter web novels. No accounts, no servers — your books, casts, highlights, and cached audio stay strictly in your browser.'
   },
   {

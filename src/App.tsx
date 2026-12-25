@@ -2056,7 +2056,7 @@ export default function App() {
     const a = document.createElement('a');
     a.href = url;
     const ext = gzip && typeof CompressionStream === 'function' ? 'json.gz' : 'json';
-    const prefix = scope === 'all' ? 'aetherread-backup' : `aetherread-${scope}`;
+    const prefix = scope === 'all' ? 'aethercast-backup' : `aethercast-${scope}`;
     a.download = `${prefix}-${Date.now()}.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
@@ -2461,9 +2461,9 @@ export default function App() {
           onInstallApp={async () => {
             const outcome = await promptPwaInstall();
             if (outcome === 'accepted') {
-              showToast('AetherReads installed!', 'success');
+              showToast('AetherCast installed!', 'success');
             } else if (outcome === 'ios') {
-              showToast('Tap Share → Add to Home Screen to install AetherReads.', 'info');
+              showToast('Tap Share → Add to Home Screen to install AetherCast.', 'info');
             }
           }}
         />

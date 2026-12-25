@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="AetherCast">
+  <defs>
+    <linearGradient id="acBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#15211D"/>
+      <stop offset="100%" stop-color="#0B110F"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#acBg)"/>
+  <!-- Symmetrical acoustic wings -->
+  <path d="M 30 42 A 36 36 0 0 0 30 86" fill="none" stroke="#5EA48C" stroke-width="5" stroke-linecap="round"/>
+  <path d="M 19 31 A 50 50 0 0 0 19 97" fill="none" stroke="#5EA48C" stroke-width="3.8" stroke-linecap="round" opacity="0.42"/>
+  <path d="M 98 42 A 36 36 0 0 1 98 86" fill="none" stroke="#5EA48C" stroke-width="5" stroke-linecap="round"/>
+  <path d="M 109 31 A 50 50 0 0 1 109 97" fill="none" stroke="#5EA48C" stroke-width="3.8" stroke-linecap="round" opacity="0.42"/>
+  <!-- 3 Cast Ribbons dead-centered at x=64 -->
+  <path d="M 39 45 Q 39 40 44 40 L 48 40 Q 53 40 53 45 L 53 86 L 46 80 L 39 86 Z" fill="#7CA8D4"/>
+  <path d="M 57 32 Q 57 27 62 27 L 66 27 Q 71 27 71 32 L 71 98 L 64 90 L 57 98 Z" fill="#F4F3EE"/>
+  <path d="M 75 49 Q 75 44 80 44 L 84 44 Q 89 44 89 49 L 89 84 L 82 78 L 75 84 Z" fill="#DC7963"/>
+</svg>

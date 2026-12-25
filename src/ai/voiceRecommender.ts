@@ -489,7 +489,7 @@ export async function recommendVoicesWithAi(
       };
       if (provider === 'openrouter') {
         headers['HTTP-Referer'] = window.location.origin;
-        headers['X-Title'] = 'AetherRead';
+        headers['X-Title'] = 'AetherCast';
       }
       const res = await fetch(endpoint, {
         method: 'POST',

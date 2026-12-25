@@ -1,12 +1,16 @@
 <p align="center">
-  <img src="docs/images/banner.svg" alt="AetherReads — Full-Cast EPUB Reader" width="100%" />
+  <img src="docs/images/banner.svg" alt="AetherCast — Full-Cast EPUB Reader" width="100%" />
 </p>
 
-<h1 align="center">AetherReads</h1>
+<h1 align="center">AetherCast</h1>
 
 <p align="center">
   A <strong>100% static, client-side full-cast EPUB reader</strong> built for 1,000+ chapter web novels.<br />
   No backend server, no accounts, and no cloud database — your books, API keys, highlights, cast presets, and cached audio stay strictly in your browser.
+</p>
+
+<p align="center">
+  <a href="https://aethercasts.vercel.app/"><strong>Live App → aethercasts.vercel.app</strong></a>
 </p>
 
 <p align="center">
@@ -22,17 +26,17 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/library.png" alt="AetherReads Redesigned Home Library View" width="100%" />
+  <img src="docs/images/library.png" alt="AetherCast Redesigned Home Library View" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/images/reader.png" alt="AetherReads Two-Page Book Spread Reader" width="49%" />
-  <img src="docs/images/cast-studio.png" alt="AetherReads 4-Tab Cast and Voices Studio Drawer" width="49%" />
+  <img src="docs/images/reader.png" alt="AetherCast Two-Page Book Spread Reader" width="49%" />
+  <img src="docs/images/cast-studio.png" alt="AetherCast 4-Tab Cast and Voices Studio Drawer" width="49%" />
 </p>
 
 <p align="center">
-  <img src="docs/images/themes.png" alt="AetherReads 5-Tab Settings — Appearance and Composable Theme Customizer" width="49%" />
-  <img src="docs/images/settings-ai.png" alt="AetherReads 5-Tab Settings — External AI Full-Book Script Builder" width="49%" />
+  <img src="docs/images/themes.png" alt="AetherCast 5-Tab Settings — Appearance and Composable Theme Customizer" width="49%" />
+  <img src="docs/images/settings-ai.png" alt="AetherCast 5-Tab Settings — External AI Full-Book Script Builder" width="49%" />
 </p>
 
 > **Composable Theme System:** **5 Surface Modes** (`Light`, `Warm`, `Soft`, `Dark`, `OLED`) × **10 Accent Colors** (+ custom hex picker) **+ 8 Quick Presets** (`Obsidian`, `Midnight`, `Catppuccin`, `Nord`, `Forest`, `Sepia`, `Paper`, `OLED Black`), with automatic WCAG-contrast button ink and unified CSS-variable theming across Library, Reader, Settings, and Cast Studio.
@@ -42,7 +46,7 @@
 ## Full-Cast Audio Pipeline
 
 <p align="center">
-  <img src="docs/images/audio-studio.svg" alt="AetherReads Client-Side Audio Pipeline" width="100%" />
+  <img src="docs/images/audio-studio.svg" alt="AetherCast Client-Side Audio Pipeline" width="100%" />
 </p>
 
 ---
@@ -57,22 +61,23 @@
   - **Groq Orpheus TTS** (BYOK expressive voices)
   - **Custom Edge TTS Proxy** & **Browser Web Speech API** fallback
 - **Rolling lookahead prefetch** + **OPFS offline WAV caching** with chapter timestamps and OS Media Session controls.
-- **Acoustic FX** with configurable **FX Intensity** slider (20%–200%):
+- **Acoustic FX** with configurable **FX Intensity** slider (20%–200%), **independent SFX Volume** slider (0%–150%), **chapter transition stingers**, **mid-chapter ambient crossfades**, and an **Interactive FX Audition strip** (0 API calls using 30 bundled offline Gemini voice preview WAVs):
   - Internal thoughts / telepathy: airy band-limiting + slapback echo
   - Boxed dialogue (`[...]`, `SYS`) & ancient / celestial / spirit speakers: hall reverb
+  - 1st-person MC narration vs. spoken dialogue: subtle close-mic warmth vs. open-air projection (0 extra API calls)
   - Whispers: subtle softening
   - FX are applied live **and** baked into newly cached/downloaded offline WAV files via `OfflineAudioContext`.
-- **Real CC0 Foley SFX engine** (cough, sword clash, thunder, rumble, explosion, `swoosh`/`whoosh`/`fwoosh`, Korean onomatopoeia) with surrounding-sentence context checks (e.g., skips `kugugugu` near laughter).
+- **Real CC0 Foley SFX engine** (47 kinds / 91 clips: cough, sword clash, thunder, rumble, explosion, `swoosh`/`whoosh`/`fwoosh`, Korean onomatopoeia) with surrounding-sentence context checks (e.g., skips `kugugugu` near laughter).
 - **Ambient Scene Soundscapes** (**18 environments**: `rain`, `storm`, `snow`, `wind`, `fire`, `cave`, `forest`, `river`, `night`, `battle`, `temple`, `crowd`, `sandstorm`, `library`, `cafe`, `medieval_city`, `tavern`, `dungeon`) with automatic scene detection, manual override, voice-activity ducking, and speech-frequency EQ carve so ambience stays softly underneath dialogue.
-- **Player conveniences**: Live playback speed pill (`0.85x`–`2.0x` + `+`/`-` shortcuts), sleep timer / end-of-chapter pause with 5s fade-out (fading voices and ambience together), and Wi-Fi background auto-caching (strictly local Phonon/Kokoro).
+- **Player conveniences**: Live playback speed (`0.5x`–`3.0x` in `0.25x` steps preserving `0.85x`, **mouse-wheel** + `+`/`-` shortcuts), **free scrolling & chapter browsing** during playback with a **Jump to Narration** button (`R`) on a solid mini-player, **one-tap Fix Speaker** (`E`), **Listen & Follow focus mode** (`W`), **Local Kokoro voice blending**, sleep timer / end-of-chapter pause with 5s fade-out, and Wi-Fi background auto-caching (strictly local Phonon/Kokoro).
 
 ### AI Speaker Attribution & Cast Studio
 - **BYOK free LLM providers** (Google AI Studio Gemini, Groq, OpenRouter) stored strictly in `localStorage`, plus a deterministic local JS heuristic fallback for offline use.
 - **Built for 1,000+ chapter web novels**: Rolling 10-chapter batches, 1 chapter per API call, polite pacing + exponential backoff on HTTP 429, index-only JSON Schema tagging, sliding cast window, and `ACTIVE_PAIR` cross-chapter conversation memory.
 - **Scene-level conversation memory**: Tracks `sceneCast` + `activePartner` across inner monologues and silence beats, resetting only on explicit scene breaks or long gaps, and classifies chapter ambient environment (`env`) directly from context.
 - **External AI Full-Book Script Builder (`.json` / `.json.gz`)**:
-  - One-click **Copy Full-EPUB Prompt** (pre-filled with your book's title, author, chapter list, live 30 Gemini / 28 Kokoro / 26 Phonon voice catalogs, 18 ambient scenes, SFX kinds, POV/narrator merge rules, and chunking rules for 1,000+ chapter web novels) for Gemini, ChatGPT, Claude, or any chatbot.
-  - Upload (`.json` / `.json.gz`) or paste returned bundles right inside **Settings → AI Casting** or **Cast & Voices → Script**. Bundles merge chapter-by-chapter and store lazily in **OPFS** with zero memory bloat and zero API calls.
+  - One-click **Copy Full-EPUB Prompt** (pre-filled with your book's title, author, chapter list, live 30 Gemini / 28 Kokoro / 26 Phonon voice catalogs, 18 ambient scenes, SFX kinds, POV/narrator merge rules, **per-character `actingProfile`**, **per-chapter `chapterEmotions`**, and chunking rules for 1,000+ chapter web novels) for Gemini, ChatGPT, Claude, or any chatbot.
+  - Built-in **Bundle Merger** (`part*.json` → single `.json.gz`), **Bundle Import Preview & Diff Modal**, and lazy **OPFS** storage with zero memory bloat and zero API calls.
 - **Cast & Voices Studio (`Cast | Script | QA | Glossary`)**:
   - Compact character cards with minimalist monochrome avatars, inline voice selectors, quick Play / AI / Lock controls, and expandable tuning sliders (Speed, Pitch, Voice Depth `-8..+4 st`, Beast preset, aliases, and First/Last-Appearance chapter jump links).
   - **Script tab**: External AI bundle import/copy, AI Voice Finder, POV & Narrator Merge, Gemini TTS model switcher, rolling batch runner, and offline audio downloads.
@@ -83,10 +88,11 @@
 - **Minimalist Home Library**: Flat hairline *Continue Reading* card, single-line library summary (`books · reading · finished · cast ready`), filter & sort bar, inline shelf chips, clean 2:3 book covers with progress indicators, stacked series cards, grid/list views, and multi-select batch actions.
 - **5-Tab Settings Panel** (`Appearance`, `Voice & TTS`, `Sound & FX`, `AI Casting`, `Storage & App`) with collapsible Gemini Quota & Smart Splice options, live daily PT usage meter, and a built-in SFX library browser.
 - **Lazy random-access EPUB loading** via `foliate-js` + `@zip.js/zip.js` (never loads the entire book into memory).
-- **Responsive layouts**: Auto (2-page Book Spread on desktop, Infinite Scroll on mobile), custom themes, Bionic Reading, TTS Focus Dim, auto-scroll, footnotes, highlights & notes, bookmarks, illustration lightbox, and full keyboard shortcuts (`?`).
+- **Responsive layouts**: Auto (2-page Book Spread on desktop, Infinite Scroll on mobile), custom themes, Bionic Reading, TTS Focus Dim, **spoiler-safe "Who Is This?" character lookup**, **glossary tooltips**, **multi-EPUB & recursive folder import**, **Quick Start onboarding guide (`O` / `?`)**, auto-scroll, footnotes, highlights & notes (**Markdown / Obsidian export**), bookmarks, illustration lightbox, and full keyboard shortcuts (`?`, `1–5` Settings, `1–4` Cast, `1–3` TOC).
 - **Full-EPUB lazy search** across all unloaded chapters with progress bar & cancel.
-- **Reading stats** (word count, est. time left, daily streak, total reading minutes).
+- **Reading & Audio Insights + Per-Book Profiles**: Streak, reading minutes, words read, estimated finish date, storage quota bar, and saved audio/typography settings per book.
 - **Importable custom fonts** (`.woff2` / `.ttf` / `.otf`) stored in IndexedDB and loaded via `FontFace` API.
+- **Multi-chapter audiobook `.zip` export** (`manifest.json` + cached chapter WAVs) and **selective/compressed backups** (`all` / `cast` / `glossary` / `notes`, `.json.gz`, plus **optional** AES-GCM-256 encrypted API key backup — off by default).
 - **Storage split**:
   - **IndexedDB (Dexie)**: `books`, `characters`, `chapterScripts`, `audioCacheIndex`, `series`, `shelves`, `bookmarks`, `highlights`, `glossary`, `customFonts`, `readingStats`.
   - **OPFS**: Raw EPUB binaries and stitched chapter WAV files, with TOC `WAV` badges, per-chapter delete, and bulk cleanup (`Keep last 5`, `Unpin finished`, `Clear before Ch. X`).

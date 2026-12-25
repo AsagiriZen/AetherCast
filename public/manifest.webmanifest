@@ -1,12 +1,18 @@
 {
-  "name": "AetherRead — Full-Cast EPUB Reader",
-  "short_name": "AetherRead",
+  "name": "AetherCast — Full-Cast EPUB Reader",
+  "short_name": "AetherCast",
   "description": "100% client-side full-cast EPUB reader with offline reading, Phonon 31M, Kokoro-82M, and Gemini Flash TTS.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#212121",
-  "theme_color": "#212121",
+  "background_color": "#0B110F",
+  "theme_color": "#0B110F",
   "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",

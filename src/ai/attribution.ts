@@ -1186,7 +1186,7 @@ export async function callLlmWithFailover(
     };
     if (provider === 'openrouter') {
       headers['HTTP-Referer'] = window.location.origin;
-      headers['X-Title'] = 'AetherRead';
+      headers['X-Title'] = 'AetherCast';
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {

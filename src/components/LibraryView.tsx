@@ -252,7 +252,7 @@ export default function LibraryView({
     ? seriesList.find((s) => s.id === activeSeriesId)?.name || 'Series'
     : activeShelfId
       ? shelves.find((s) => s.id === activeShelfId)?.name || 'Shelf'
-      : 'AetherReads';
+      : 'AetherCast';
 
   const heroBook = !activeSeriesId && !activeShelfId && libFilter === 'all' && !libSearchQuery ? books[0] : null;
   const heroPct =
@@ -288,7 +288,7 @@ export default function LibraryView({
           )}
           {!libSearchOpen && (
             <div className="flex items-center gap-2 min-w-0">
-              <BookOpen className="w-[18px] h-[18px] text-[var(--text)] shrink-0" />
+              <img src="/icons/icon.svg" alt="" className="w-5 h-5 rounded-md shrink-0" />
               <div className="min-w-0">
                 <h1 className="text-[15px] font-semibold tracking-tight truncate leading-tight">
                   {activeHeaderTitle}
@@ -344,7 +344,7 @@ export default function LibraryView({
             <button
               onClick={onInstallApp}
               aria-label="Install app"
-              title="Install AetherReads"
+              title="Install AetherCast"
               className="px-2 sm:px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-[var(--text-muted)] hover:text-[var(--text)] text-xs font-medium inline-flex items-center gap-1.5 transition"
             >
               <Download className="w-3.5 h-3.5" />
@@ -1021,13 +1021,8 @@ export default function LibraryView({
           <aside className="relative z-10 w-72 max-w-[85vw] h-[100dvh] bg-[var(--surface)] text-[var(--text)] border-r border-[var(--border)] px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col shadow-2xl overscroll-contain">
             <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
               <span className="font-semibold text-base flex items-center gap-2.5">
-                <span
-                  className="w-7 h-7 rounded-lg flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                >
-                  <BookOpen className="w-4 h-4" />
-                </span>
-                AetherReads
+                <img src="/icons/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
+                AetherCast
               </span>
               <button
                 onClick={() => setLibDrawerOpen(false)}

@@ -49,7 +49,7 @@ export interface BundleGlossaryItem {
 }
 
 export interface AetherBookBundle {
-  format: 'aetherreads-book-bundle';
+  format: 'aethercast-book-bundle' | 'aetherreads-book-bundle';
   version: 1;
   title?: string;
   author?: string;
@@ -77,7 +77,7 @@ export interface AetherBookBundle {
 }
 
 export interface StoredBookBundle extends CompactScriptsPayload {
-  format: 'aetherreads-book-bundle';
+  format: 'aethercast-book-bundle' | 'aetherreads-book-bundle';
   version: 1;
   chapterEmotions?: Record<string, Record<string, string>>;
   sceneNotes?: Record<string, string>;
@@ -162,7 +162,7 @@ export async function deleteBookScriptBundle(bookId: string): Promise<void> {
 }
 
 // ============================================================================
-// PROMPT GENERATOR (Live-synced to AetherReads voice, ambient & SFX catalogs)
+// PROMPT GENERATOR (Live-synced to AetherCast voice, ambient & SFX catalogs)
 // ============================================================================
 export function generateFullBookAnalysisPrompt(book?: BookRecord | null): string {
   const validAmbients = AMBIENT_OPTIONS.filter((a) => a.id !== 'auto' && a.id !== 'none')
@@ -188,13 +188,13 @@ export function generateFullBookAnalysisPrompt(book?: BookRecord | null): string
       const tail = chList.slice(-10).map((c) => `  ${c.index}: ${c.title}`).join('\n');
       chSample = `\nCHAPTER INDEX SAMPLE (0-based, ${chList.length} total chapters):\n${head}\n  ... (${chList.length - 35} more chapters) ...\n${tail}`;
     }
-    bookBlock = `BOOK METADATA (from AetherReads):
+    bookBlock = `BOOK METADATA (from AetherCast):
 - Title: ${book.title}
 - Author: ${book.author}
 - Total Chapters: ${book.totalChapters}${chSample}`;
   }
 
-  return `You are an expert audiobook director, literary analyst, and voice-casting engineer creating a complete, zero-text **AetherReads Full-Cast Book Script Bundle** (\`.json\` file, format \`"aetherreads-book-bundle"\`, version \`1\`).
+  return `You are an expert audiobook director, literary analyst, and voice-casting engineer creating a complete, zero-text **AetherCast Full-Cast Book Script Bundle** (\`.json\` file, format \`"aethercast-book-bundle"\`, version \`1\`).
 
 I am providing you with an EPUB book. Analyze the **ENTIRE book with deep scene context** — do NOT skip chapters, do NOT dump raw copyrighted chapter prose into the output, and output **strictly valid JSON** matching the exact schema below.
 
@@ -227,13 +227,13 @@ ${bookBlock}
 4. **Per-Chapter Scene Emotion & Acting Cues (\`chapterEmotions\`):**
    - For EVERY chapter, analyze each active speaking character's **emotional state and scene delivery** (e.g., grief, cold sarcasm, fierce battle strain, amused teasing, trembling fear, solemn awe, ancient mockery).
    - Output compact cues under \`"chapterEmotions": { "<chIdx>": { "<char_key>": "short 3-6 word acting direction" } }\`.
-   - AetherReads sends these automatically via \`speechMetadata.style\` — **zero extra API calls**, dramatically better acting!
+   - AetherCast sends these automatically via \`speechMetadata.style\` — **zero extra API calls**, dramatically better acting!
 5. **Ambient Sound Stage Analysis (per chapter):**
    - Set \`"environments"\` for each chapter to the single dominant ambient scene ID (or \`"none"\` for plain indoor neutral scenes).
    - ONLY use these exact valid IDs:
      ${validAmbients}, "none"
 6. **Sound Effects (SFX) & Optional Immersion Metadata:**
-   - AetherReads automatically intercepts standalone onomatopoeia/sound effects (e.g., *"Fwoosh!"*, *"Kuwa Kwang!"*, *"Squirm."*, *"Summon!"*) and plays real CC0 Foley audio instead of reading them aloud.
+   - AetherCast automatically intercepts standalone onomatopoeia/sound effects (e.g., *"Fwoosh!"*, *"Kuwa Kwang!"*, *"Squirm."*, *"Summon!"*) and plays real CC0 Foley audio instead of reading them aloud.
    - Populate optional \`"sfxCues"\` for book-specific/unusual sound-effect words (Korean/Chinese/Japanese romanized SFX, spells, monster sounds) mapped to our valid \`kind\` names below!
    - Valid SFX \`kind\` names & built-in triggers:
   - ${sfxKinds}
@@ -242,7 +242,7 @@ ${bookBlock}
 8. **Large Web Novels (500–1,500+ Chapters):**
    - If the entire JSON would exceed your output token limit, **NEVER truncate mid-JSON**.
    - First output **Part 1** containing the FULL metadata + \`characters\` + \`keys\` + \`glossary\` + \`sfxCues\` + \`chapters\`/\`environments\` for chapters \`0\`–\`49\` as complete, valid JSON.
-   - When I reply \`"continue"\`, output **Part 2** as a complete valid JSON bundle with the same \`keys\` array and the next batch of \`chapters\`/\`environments\` (AetherReads merges uploaded JSON parts automatically!).
+   - When I reply \`"continue"\`, output **Part 2** as a complete valid JSON bundle with the same \`keys\` array and the next batch of \`chapters\`/\`environments\` (AetherCast merges uploaded JSON parts automatically!).
 
 ---
 
@@ -259,7 +259,7 @@ Output **ONLY** valid JSON (no intro, no trailing notes, no comments):
 
 \`\`\`json
 {
-  "format": "aetherreads-book-bundle",
+  "format": "aethercast-book-bundle",
   "version": 1,
   "title": "Exact Book Title",
   "author": "Author Name",
@@ -370,6 +370,7 @@ export function detectAndParseUploadedJson(rawText: string): ParsedUpload {
   }
 
   const isBundle =
+    data.format === 'aethercast-book-bundle' ||
     data.format === 'aetherreads-book-bundle' ||
     (Array.isArray(data.keys) && data.chapters && typeof data.chapters === 'object') ||
     (Array.isArray(data.characters) && data.characters.some((c: unknown) => !!c && typeof c === 'object' && 'key' in c));
@@ -378,7 +379,7 @@ export function detectAndParseUploadedJson(rawText: string): ParsedUpload {
     return {
       kind: 'bundle',
       bundle: {
-        format: 'aetherreads-book-bundle',
+        format: 'aethercast-book-bundle',
         version: 1,
         ...data
       } as AetherBookBundle
@@ -395,7 +396,7 @@ export function detectAndParseUploadedJson(rawText: string): ParsedUpload {
     return { kind: 'backup', rawJson: cleaned };
   }
 
-  throw new Error('Unrecognized JSON format. Upload an AetherReads Book Script Bundle (.json) or backup file.');
+  throw new Error('Unrecognized JSON format. Upload an AetherCast Book Script Bundle (.json) or backup file.');
 }
 
 function normalizeName(s: string): string {
@@ -596,7 +597,7 @@ export function mergeStoredBundle(
 
   return {
     merged: {
-      format: 'aetherreads-book-bundle',
+      format: 'aethercast-book-bundle',
       version: 1,
       presetId: existing?.presetId || `bundle_${Date.now()}`,
       totalChapters: Math.max(existing?.totalChapters || 0, incoming.totalChapters || 0, totalChaptersFallback),
@@ -848,7 +849,7 @@ export function mergeMultipleBundles(bundles: AetherBookBundle[]): AetherBookBun
   }
 
   return {
-    format: 'aetherreads-book-bundle',
+    format: 'aethercast-book-bundle',
     version: 1,
     title,
     author,

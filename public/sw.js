@@ -1,9 +1,10 @@
-const SHELL_CACHE = 'aetherread-shell-v12';
-const ASSET_CACHE = 'aetherread-assets-v12';
+const SHELL_CACHE = 'aethercast-shell-v13';
+const ASSET_CACHE = 'aethercast-assets-v13';
 const SHELL_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/icons/icon.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
 ];
