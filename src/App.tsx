@@ -43,6 +43,15 @@ import {
 } from './db';
 import { createDemoSeed, generateCoverSvg } from './data/demoBooks';
 import {
+  applyBundleScriptToSegments,
+  buildCharacterRecordsFromBundle,
+  buildGlossaryFromBundle,
+  detectAndParseUploadedJson,
+  loadBookScriptBundle,
+  mergeStoredBundle,
+  saveBookScriptBundle
+} from './utils/aiBundle';
+import {
   disposeFoliateHandle,
   getCachedParsedChapter,
   getRawChapterSource,
@@ -1189,22 +1198,49 @@ export default function App() {
         let detectedEnv: ResolvedAmbient = 'none';
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
+        const importedBundle = await loadBookScriptBundle(bookSnapshot.bookId);
         const bookChars =
           characters.length > 0 && characters[0]?.bookId === bookSnapshot.bookId
             ? characters
             : await db.characters.where('bookId').equals(bookSnapshot.bookId).toArray();
         // Automatically upgrade old preset scripts to v6 (full 888-ch context re-analysis + environments + Kim Hyung/Daoist/Buk aliases!)
-        // Never overwrite manual edits ('user-edited') or explicit single-chapter AI runs ('llm-override').
+        // Never overwrite manual edits ('user-edited'), explicit single-chapter AI runs ('llm-override'), or user-imported bundles ('bundle-imported').
         const needsPresetUpgrade =
           !!preset &&
           saved?.provider !== 'user-edited' &&
           saved?.provider !== 'llm-override' &&
+          saved?.provider !== 'bundle-imported' &&
           (saved?.provider === 'preset-rtoc' ||
             saved?.provider === 'preset-rtoc-v2' ||
             saved?.provider === 'preset-rtoc-v3' ||
             saved?.provider === 'preset-rtoc-v4' ||
             saved?.provider === 'preset-rtoc-v5');
-        if (saved?.segments && !needsPresetUpgrade) {
+        const hasBundleForChapter =
+          !!importedBundle &&
+          (!!importedBundle.chapters?.[String(chapterIndex)]?.length ||
+            !!importedBundle.narration?.[String(chapterIndex)]?.length);
+        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v6') {
+          effectiveSegs = saved.segments;
+          detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
+        } else if (hasBundleForChapter && importedBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
+          const rawBundleSegs = applyBundleScriptToSegments(segments, importedBundle, chapterIndex, bookChars);
+          effectiveSegs = refineDialogueSpeakers(rawBundleSegs, bookChars);
+          detectedEnv =
+            (importedBundle.environments?.[String(chapterIndex)] as ResolvedAmbient) ||
+            (saved?.environment as ResolvedAmbient) ||
+            detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
+          db.chapterScripts
+            .put({
+              id: `${bookSnapshot.bookId}::${chapterIndex}`,
+              bookId: bookSnapshot.bookId,
+              chapterIndex,
+              segments: effectiveSegs,
+              environment: detectedEnv,
+              analyzedAt: Date.now(),
+              provider: 'bundle-imported'
+            })
+            .catch(() => {});
+        } else if (saved?.segments && !needsPresetUpgrade) {
           effectiveSegs = saved.segments;
           detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         } else if (preset) {
@@ -1803,21 +1839,141 @@ export default function App() {
     showToast(`Exported ${scope} backup (${ext.toUpperCase()}).`, 'success');
   };
 
+  const handleImportBundleText = async (rawText: string) => {
+    try {
+      const parsed = detectAndParseUploadedJson(rawText);
+      if (parsed.kind === 'backup') {
+        const { restored, checksumOk } = await importJsonBackupData(parsed.rawJson, activeBookRef.current?.bookId);
+        setSeriesList(await db.series.toArray());
+        setShelves(await db.shelves.orderBy('order').toArray());
+        const nextBooks = await db.books.toArray();
+        setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
+        if (activeBookRef.current) {
+          setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
+          setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
+        }
+        showToast(`Backup restored (${restored} records · integrity ${checksumOk ? 'OK' : 'partial'}).`, 'success');
+        return;
+      }
+
+      const bundle = parsed.bundle;
+      let targetBook = activeBookRef.current;
+      if (!targetBook && bundle.title) {
+        const needle = bundle.title.toLowerCase().replace(/[’‘`]/g, "'").slice(0, 24);
+        const allBooks = await db.books.toArray();
+        targetBook = allBooks.find((b) => b.title.toLowerCase().replace(/[’‘`]/g, "'").includes(needle)) || null;
+      }
+      if (!targetBook) {
+        showToast('Open the target book first so the cast & chapter scripts can be linked to it.', 'error');
+        return;
+      }
+
+      const existingChars = await db.characters.where('bookId').equals(targetBook.bookId).toArray();
+      const { characters: mergedChars, keyToCharId, added: charsAdded, updated: charsUpdated } =
+        buildCharacterRecordsFromBundle(bundle, targetBook.bookId, existingChars);
+
+      if (mergedChars.length > 0) {
+        await db.characters.bulkPut(mergedChars);
+        if (activeBookRef.current?.bookId === targetBook.bookId) {
+          setCharacters(mergedChars);
+        }
+      }
+
+      const existingBundle = await loadBookScriptBundle(targetBook.bookId);
+      const { merged: storedBundle, chaptersAdded, environmentsAdded } =
+        mergeStoredBundle(existingBundle, bundle, targetBook.totalChapters);
+      await saveBookScriptBundle(targetBook.bookId, storedBundle);
+
+      // Optional glossary terms
+      const existingGloss = await db.glossary.where('bookId').equals(targetBook.bookId).toArray();
+      const { entries: newGloss, added: glossAdded } = buildGlossaryFromBundle(bundle, targetBook.bookId, existingGloss);
+      if (newGloss.length > 0) {
+        await db.glossary.bulkPut(newGloss);
+        if (activeBookRef.current?.bookId === targetBook.bookId) {
+          setGlossary([...existingGloss, ...newGloss]);
+        }
+      }
+
+      // Optional narrator / immersion preferences from bundle
+      if (bundle.narrator || bundle.boxFxStyle || bundle.kwangStyle || typeof bundle.recommendedAmbientVolume === 'number') {
+        setVoiceSettings((v) => ({
+          ...v,
+          narratorGeminiVoice: bundle.narrator?.geminiVoice || v.narratorGeminiVoice,
+          narratorKokoroVoice: bundle.narrator?.kokoroVoice || v.narratorKokoroVoice,
+          narratorPhononVoice: bundle.narrator?.phononVoice || v.narratorPhononVoice,
+          narratorOrpheusVoice: bundle.narrator?.orpheusVoice || v.narratorOrpheusVoice,
+          boxFxStyle: bundle.boxFxStyle || v.boxFxStyle,
+          kwangStyle: bundle.kwangStyle || v.kwangStyle,
+          ambientVolume:
+            typeof bundle.recommendedAmbientVolume === 'number'
+              ? Math.max(0.05, Math.min(0.5, bundle.recommendedAmbientVolume))
+              : v.ambientVolume
+        }));
+      }
+
+      // Update book metadata (POV, merged narrator, highest analyzed chapter)
+      const chKeys = Object.keys(storedBundle.chapters || {}).map((k) => Number(k)).filter((n) => !Number.isNaN(n));
+      const maxCh = chKeys.length > 0 ? Math.max(...chKeys) : -1;
+      const mergedCharId =
+        bundle.narratorMergedCharKey === null
+          ? null
+          : bundle.narratorMergedCharKey
+            ? keyToCharId.get(bundle.narratorMergedCharKey) || `bundle_${bundle.narratorMergedCharKey.toLowerCase()}`
+            : targetBook.narratorMergedCharId;
+      const updatedBook: BookRecord = {
+        ...targetBook,
+        povMode: bundle.povMode || targetBook.povMode,
+        narratorMergedCharId: mergedCharId,
+        highestAnalyzedChapter: Math.max(targetBook.highestAnalyzedChapter ?? -1, Math.min(maxCh, targetBook.totalChapters - 1))
+      };
+      await db.books.put(updatedBook);
+      setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
+      if (activeBookRef.current?.bookId === updatedBook.bookId) {
+        activeBookRef.current = updatedBook;
+        setActiveBook(updatedBook);
+        ttsEngineRef.current?.setNarratorMerge(mergedCharId ?? null);
+
+        // Immediately refresh the currently open chapter if present in the bundle
+        const curCh = chapterIndexRef.current;
+        if (storedBundle.chapters?.[String(curCh)]?.length || storedBundle.narration?.[String(curCh)]?.length) {
+          const { segments } = await loadAndParseChapter(updatedBook, curCh, blobUrlCacheRef.current, true);
+          const rawRetagged = applyBundleScriptToSegments(segments, storedBundle, curCh, mergedChars);
+          const retagged = refineDialogueSpeakers(rawRetagged, mergedChars);
+          const nextEnv =
+            (storedBundle.environments?.[String(curCh)] as ResolvedAmbient) || chapterEnvironment;
+          await db.chapterScripts.put({
+            id: `${updatedBook.bookId}::${curCh}`,
+            bookId: updatedBook.bookId,
+            chapterIndex: curCh,
+            segments: retagged,
+            environment: nextEnv,
+            analyzedAt: Date.now(),
+            provider: 'bundle-imported'
+          });
+          ttsEngineRef.current?.clearChunkCache();
+          setChapterEnvironment(nextEnv);
+          setChapterSegments(retagged);
+        }
+      }
+
+      const parts = [
+        `${charsAdded} new / ${charsUpdated} updated chars`,
+        chaptersAdded > 0 ? `${chaptersAdded} ch. scripts` : null,
+        environmentsAdded > 0 ? `${environmentsAdded} scenes` : null,
+        glossAdded > 0 ? `${glossAdded} glossary` : null
+      ].filter(Boolean);
+      showToast(`Imported script bundle (${parts.join(' · ')}).`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid or corrupted JSON file.', 'error');
+    }
+  };
+
   const handleImportBackup = async (file: File) => {
     try {
       const rawText = await decompressBackupFile(file);
-      const { restored, checksumOk } = await importJsonBackupData(rawText, activeBookRef.current?.bookId);
-      setSeriesList(await db.series.toArray());
-      setShelves(await db.shelves.orderBy('order').toArray());
-      const nextBooks = await db.books.toArray();
-      setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
-      if (activeBookRef.current) {
-        setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
-        setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
-      }
-      showToast(`Backup restored (${restored} records · integrity ${checksumOk ? 'OK' : 'partial'}).`, 'success');
+      await handleImportBundleText(rawText);
     } catch {
-      showToast('Invalid or corrupted backup file.', 'error');
+      showToast('Invalid or corrupted backup / bundle file.', 'error');
     }
   };
 
@@ -2108,6 +2264,7 @@ export default function App() {
           onDeleteChapterAudio={handleDeleteSingleChapterAudio}
           onExportPreset={() => handleExportBackup('cast', false, activeBook.bookId)}
           onImportPreset={handleImportBackup}
+          onImportBundleText={handleImportBundleText}
           detectedPov={detectedPov}
           onUpdateBookPov={handleUpdateBookPov}
           onUpdateNarratorMerge={handleUpdateNarratorMerge}
@@ -2140,6 +2297,8 @@ export default function App() {
           onPreloadLocalModel={(engine) => ttsEngineRef.current?.preloadLocalModel(engine)}
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}
+          onImportBundleText={handleImportBundleText}
+          activeBook={activeBook}
           customFonts={customFonts}
           onImportFont={handleImportFont}
           onDeleteFont={handleDeleteFont}

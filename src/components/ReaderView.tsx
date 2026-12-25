@@ -136,6 +136,7 @@ interface ReaderViewProps {
   onDeleteChapterAudio?: (chIdx: number) => void;
   onExportPreset?: () => void;
   onImportPreset?: (file: File) => void;
+  onImportBundleText?: (rawText: string) => void;
   detectedPov?: 'first' | 'third';
   onUpdateBookPov?: (pov: 'auto' | 'first' | 'third') => void;
   onUpdateNarratorMerge?: (charId: string | null) => void;
@@ -638,6 +639,7 @@ export default function ReaderView({
   onDeleteChapterAudio,
   onExportPreset,
   onImportPreset,
+  onImportBundleText,
   detectedPov = 'third',
   onUpdateBookPov,
   onUpdateNarratorMerge,
@@ -2663,7 +2665,9 @@ export default function ReaderView({
         onCleanupAudio={onCleanupAudio}
         onExportPreset={onExportPreset}
         onImportPreset={onImportPreset}
+        onImportBundleText={onImportBundleText}
         detectedPov={detectedPov}
+        onShowToast={onShowToast}
         onUpdateBookPov={onUpdateBookPov}
         onUpdateNarratorMerge={onUpdateNarratorMerge}
       />

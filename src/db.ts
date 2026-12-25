@@ -195,6 +195,19 @@ export async function clearAllAudioCache(onlyUnpinned = false): Promise<number> 
 
 export async function deleteBookCompletely(bookId: string): Promise<void> {
   await deleteEpubBinary(bookId);
+  if (hasOpfs()) {
+    try {
+      const root = await navigator.storage.getDirectory();
+      await root.removeEntry(`bundle_${bookId}.json`);
+    } catch {
+      // Ignore missing bundle
+    }
+  }
+  try {
+    localStorage.removeItem(`aether_bundle_${bookId}`);
+  } catch {
+    // Ignore
+  }
   const audioEntries = await db.audioCacheIndex.where('bookId').equals(bookId).toArray();
   for (const e of audioEntries) {
     if (hasOpfs()) {

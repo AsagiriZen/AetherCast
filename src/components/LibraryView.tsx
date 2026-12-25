@@ -1,7 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, BookOpen, CheckSquare, Folder, FolderPlus, Grid, Keyboard,
-  Layers, Library, List, Menu, MoreVertical, Palette, Play, Plus, Search, Settings, Trash2, Upload, X
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  CheckSquare,
+  Folder,
+  FolderPlus,
+  Grid,
+  Headphones,
+  Keyboard,
+  Layers,
+  Library,
+  List,
+  Menu,
+  MoreVertical,
+  Palette,
+  Play,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Trash2,
+  Upload,
+  X
 } from 'lucide-react';
 import type { AppSettings, BookRecord, SeriesRecord, ShelfRecord } from '../types';
 import type { AppSurfaceMeta, AppThemeMeta } from '../themes';
@@ -75,11 +96,12 @@ export default function LibraryView({
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const statusCounts = useMemo(() => {
-    const counts = { all: books.length, reading: 0, unread: 0, finished: 0 };
+    const counts = { all: books.length, reading: 0, unread: 0, finished: 0, castReady: 0 };
     for (const b of books) {
       if (b.status === 'reading') counts.reading++;
       else if (b.status === 'finished') counts.finished++;
       else counts.unread++;
+      if ((b.highestAnalyzedChapter ?? -1) >= 0) counts.castReady++;
     }
     return counts;
   }, [books]);
@@ -229,14 +251,19 @@ export default function LibraryView({
       : 'AetherReads';
 
   const heroBook = !activeSeriesId && !activeShelfId && libFilter === 'all' && !libSearchQuery ? books[0] : null;
-  const heroPct = heroBook && heroBook.totalChapters > 0
-    ? Math.min(100, Math.round((((heroBook.currentChapterIndex || 0) + 1) / heroBook.totalChapters) * 100))
+  const heroPct =
+    heroBook && heroBook.totalChapters > 0
+      ? Math.min(100, Math.round((((heroBook.currentChapterIndex || 0) + 1) / heroBook.totalChapters) * 100))
+      : 0;
+  const heroRemaining = heroBook
+    ? Math.max(0, heroBook.totalChapters - ((heroBook.currentChapterIndex || 0) + 1))
     : 0;
+  const heroAnalyzed = heroBook ? Math.max(0, (heroBook.highestAnalyzedChapter ?? -1) + 1) : 0;
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[var(--bg)] text-[var(--text)] overflow-x-hidden">
       {/* Frosted Studio Top Bar */}
-      <header className="sticky top-0 z-30 min-h-[3.75rem] pt-[env(safe-area-inset-top)] px-3 sm:px-6 ar-header flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 min-h-[3.85rem] pt-[env(safe-area-inset-top)] px-3 sm:px-6 ar-header flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {activeSeriesId ? (
             <button
@@ -258,7 +285,7 @@ export default function LibraryView({
           {!libSearchOpen && (
             <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-sm border border-[var(--border)]"
                 style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
               >
                 <BookOpen className="w-4 h-4" />
@@ -269,7 +296,7 @@ export default function LibraryView({
                 </h1>
                 {!activeSeriesId && !activeShelfId && (
                   <p className="text-[10px] text-[var(--text-dim)] leading-tight hidden sm:block">
-                    {books.length} {books.length === 1 ? 'book' : 'books'} · Local Library
+                    Full-Cast Local Audiobook Reader
                   </p>
                 )}
               </div>
@@ -296,12 +323,12 @@ export default function LibraryView({
               setLibSearchOpen(true);
               setTimeout(() => searchInputRef.current?.focus(), 20);
             }}
-            className="hidden md:flex items-center gap-2.5 px-3.5 py-2 rounded-xl ar-input text-xs text-[var(--text-dim)] w-64 hover:border-[var(--border-strong)]"
+            className="hidden md:flex items-center gap-2.5 px-3.5 py-2 rounded-full ar-input text-xs text-[var(--text-dim)] w-72 hover:border-[var(--border-strong)]"
             aria-label="Search books"
           >
             <Search className="w-3.5 h-3.5" />
-            <span className="flex-1 text-left">Search library...</span>
-            <kbd className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--kbd-bg)] text-[var(--text-muted)]">/</kbd>
+            <span className="flex-1 text-left">Search your library...</span>
+            <kbd className="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--kbd-bg)] text-[var(--text-muted)]">/</kbd>
           </button>
         )}
 
@@ -319,7 +346,6 @@ export default function LibraryView({
             {libSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
           </button>
 
-          {/* Quick Theme Switcher */}
           <button
             onClick={() => {
               setThemePopoverOpen((o) => !o);
@@ -378,7 +404,6 @@ export default function LibraryView({
             <MoreVertical className="w-[18px] h-[18px]" />
           </button>
 
-          {/* Theme Quick-Switch Popover */}
           {themePopoverOpen && (
             <div className="fixed sm:absolute right-3 sm:right-0 top-[calc(3.9rem+env(safe-area-inset-top))] sm:top-12 w-72 max-w-[calc(100vw-24px)] p-3.5 rounded-2xl ar-surface-elevated z-50 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -459,10 +484,10 @@ export default function LibraryView({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-28">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-7 pb-28 space-y-6">
         {/* Multi-Select Batch Bar */}
         {multiSelect && selectedBookIds.size > 0 && (
-          <div className="mb-5 p-3 rounded-2xl ar-surface flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="p-3 rounded-2xl ar-surface flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold px-1">{selectedBookIds.size} selected</span>
             <div className="flex items-center gap-2">
               <select
@@ -490,7 +515,7 @@ export default function LibraryView({
                   setSelectedBookIds(new Set());
                   setMultiSelect(false);
                 }}
-                className="px-3.5 py-1.5 rounded-xl ar-btn-accent font-medium"
+                className="px-3.5 py-1.5 rounded-xl ar-btn-accent font-semibold"
               >
                 Delete
               </button>
@@ -498,110 +523,236 @@ export default function LibraryView({
           </div>
         )}
 
-        {/* Elevated Continue Reading Hero */}
+        {/* Cinematic Continue Reading Spotlight */}
         {heroBook && (
-          <button
-            onClick={() => onOpenBook(heroBook)}
-            className="group w-full text-left mb-7 p-4 sm:p-5 rounded-2xl ar-hero-glow border border-[var(--border)] hover:border-[var(--border-strong)] shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-elevated)] flex items-center gap-4 sm:gap-5 transition-all duration-200 relative overflow-hidden"
-          >
-            <div className="relative shrink-0">
-              <img
-                src={heroBook.coverDataUrl}
-                alt={heroBook.title}
-                loading="lazy"
-                decoding="async"
-                className="w-16 h-24 sm:w-[76px] sm:h-[112px] rounded-xl object-cover shadow-lg ring-1 ring-white/10 group-hover:scale-[1.03] transition-transform duration-200"
-              />
-            </div>
-            <div className="flex-1 min-w-0 space-y-1.5">
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          <section className="relative rounded-3xl overflow-hidden border border-[var(--border)] hover:border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-elevated)] transition-all">
+            {/* Subtle blurred cover ambient backdrop */}
+            <img
+              src={heroBook.coverDataUrl}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover blur-3xl scale-125 opacity-[0.18] pointer-events-none select-none"
+            />
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  'linear-gradient(120deg, var(--surface) 0%, transparent 55%, var(--glow) 100%)'
+              }}
+            />
+            <div className="relative z-10 p-5 sm:p-7 flex flex-col sm:flex-row items-start sm:items-center gap-5 sm:gap-7">
+              <button
+                onClick={() => onOpenBook(heroBook)}
+                className="group relative shrink-0 rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/15 focus-visible:outline-none"
               >
-                Continue Reading
-              </span>
-              <h2 className="text-base sm:text-xl font-semibold tracking-tight truncate">
-                {heroBook.title}
-              </h2>
-              <p className="text-xs text-[var(--text-muted)] truncate">
-                {heroBook.author} · Ch. {(heroBook.currentChapterIndex || 0) + 1} of {heroBook.totalChapters}
-              </p>
-              <div className="pt-1 flex items-center gap-3 max-w-sm">
-                <div className="flex-1 h-1.5 rounded-full bg-[var(--chip-hover)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${Math.max(4, heroPct)}%`, backgroundColor: 'var(--accent)' }}
-                  />
+                <img
+                  src={heroBook.coverDataUrl}
+                  alt={heroBook.title}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-24 h-36 sm:w-28 sm:h-[168px] object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition flex items-center justify-center">
+                  <span className="w-10 h-10 rounded-full bg-black/65 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition backdrop-blur-sm">
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  </span>
                 </div>
-                <span className="text-[11px] font-mono text-[var(--text-dim)]">{heroPct}%</span>
+              </button>
+
+              <div className="flex-1 min-w-0 space-y-2.5 w-full">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    <Headphones className="w-3 h-3" /> Continue Reading
+                  </span>
+                  {heroAnalyzed > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--chip-bg)] border border-[var(--border)] text-[10px] font-medium text-[var(--text-muted)]">
+                      <Sparkles className="w-3 h-3" style={{ color: 'var(--accent-2)' }} />
+                      {heroAnalyzed} ch. cast ready
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight line-clamp-2 leading-tight">
+                    {heroBook.title}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--text-muted)] truncate">
+                    {heroBook.author}
+                  </p>
+                </div>
+
+                <div className="pt-1 space-y-1.5 max-w-md">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                    <span className="font-medium text-[var(--text)]">
+                      Chapter {(heroBook.currentChapterIndex || 0) + 1}{' '}
+                      <span className="text-[var(--text-dim)] font-normal">
+                        of {heroBook.totalChapters}
+                      </span>
+                    </span>
+                    <span className="font-mono">
+                      {heroPct}%{heroRemaining > 0 ? ` · ${heroRemaining} left` : ''}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[var(--chip-hover)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${Math.max(4, heroPct)}%`, backgroundColor: 'var(--accent)' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                  <button
+                    onClick={() => onOpenBook(heroBook)}
+                    className="px-5 py-2.5 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-2"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" /> Resume Reading
+                  </button>
+                  <button
+                    onClick={onImportClick}
+                    className="px-4 py-2.5 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--border)] text-xs font-medium inline-flex items-center gap-1.5 transition"
+                  >
+                    <Upload className="w-3.5 h-3.5" /> Import EPUB
+                  </button>
+                </div>
               </div>
             </div>
-            <span className="hidden sm:inline-flex items-center gap-2 px-4 py-2.5 rounded-xl ar-btn-accent text-xs font-semibold shrink-0">
-              <Play className="w-3.5 h-3.5 fill-current" /> Resume
-            </span>
-          </button>
+          </section>
         )}
 
-        {/* Filter Bar + View Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-          {!activeSeriesId ? (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {(['all', 'reading', 'unread', 'finished'] as const).map((chip) => (
+        {/* Quick Library Pulse Strip (compact reading overview) */}
+        {!activeSeriesId && books.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {[
+              { label: 'Total Books', val: statusCounts.all, icon: BookOpen },
+              { label: 'Reading Now', val: statusCounts.reading, icon: Headphones },
+              { label: 'Finished', val: statusCounts.finished, icon: CheckCircle2 },
+              { label: 'Cast Ready', val: statusCounts.castReady, icon: Sparkles }
+            ].map((stat) => {
+              const Icon = stat.icon;
+              return (
+                <div
+                  key={stat.label}
+                  className="px-3.5 py-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3"
+                >
+                  <div
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-base font-bold leading-none font-mono">{stat.val}</p>
+                    <p className="text-[10px] text-[var(--text-dim)] mt-1 truncate">{stat.label}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Filter Bar, Shelf Chips & View Controls */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {!activeSeriesId ? (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {(['all', 'reading', 'unread', 'finished'] as const).map((chip) => (
+                  <button
+                    key={chip}
+                    onClick={() => {
+                      setLibFilter(chip);
+                      setActiveShelfId(null);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium capitalize whitespace-nowrap flex items-center gap-1.5 ${
+                      libFilter === chip && !activeShelfId ? 'ar-pill-active' : 'ar-pill'
+                    }`}
+                  >
+                    <span>{chip}</span>
+                    <span
+                      className={`text-[10px] font-mono ${
+                        libFilter === chip && !activeShelfId ? 'opacity-85' : 'opacity-60'
+                      }`}
+                    >
+                      {statusCounts[chip]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-[var(--text-muted)]">
+                {filteredBooks.length} {filteredBooks.length === 1 ? 'volume' : 'volumes'}
+              </span>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() =>
+                  setLibSort((s) => (s === 'recent' ? 'title' : s === 'title' ? 'author' : 'recent'))
+                }
+                className="px-3 py-1.5 rounded-xl ar-pill text-xs font-medium capitalize hidden sm:inline-flex items-center gap-1.5"
+                title="Change sort order"
+              >
+                <Layers className="w-3.5 h-3.5" /> {libSort}
+              </button>
+              <div className="flex items-center p-0.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--border)]">
                 <button
-                  key={chip}
-                  onClick={() => setLibFilter(chip)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium capitalize whitespace-nowrap flex items-center gap-1.5 ${
-                    libFilter === chip ? 'ar-pill-active' : 'ar-pill'
+                  onClick={() => setLibViewMode('grid')}
+                  aria-label="Grid view"
+                  className={`p-1.5 rounded-lg transition ${
+                    libViewMode === 'grid'
+                      ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm'
+                      : 'text-[var(--text-dim)]'
                   }`}
                 >
-                  <span>{chip}</span>
-                  <span className={`text-[10px] font-mono ${libFilter === chip ? 'opacity-85' : 'opacity-60'}`}>
-                    {statusCounts[chip]}
-                  </span>
+                  <Grid className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => setLibViewMode('list')}
+                  aria-label="List view"
+                  className={`p-1.5 rounded-lg transition ${
+                    libViewMode === 'list'
+                      ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm'
+                      : 'text-[var(--text-dim)]'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {!heroBook && (
+                <button
+                  onClick={onImportClick}
+                  className="px-3.5 py-1.5 rounded-xl ar-btn-accent text-xs font-semibold hidden sm:inline-flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5" /> Import EPUB
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Inline Shelf Quick-Switch Pills */}
+          {!activeSeriesId && shelves.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)] pr-1 shrink-0">
+                Shelves
+              </span>
+              {shelves.map((sh) => (
+                <button
+                  key={sh.id}
+                  onClick={() => setActiveShelfId((prev) => (prev === sh.id ? null : sh.id))}
+                  className={`px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition border ${
+                    activeShelfId === sh.id
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                      : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--chip-hover)]'
+                  }`}
+                >
+                  {sh.name}
                 </button>
               ))}
             </div>
-          ) : (
-            <span className="text-xs text-[var(--text-muted)]">
-              {filteredBooks.length} {filteredBooks.length === 1 ? 'volume' : 'volumes'}
-            </span>
           )}
-
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setLibSort((s) => (s === 'recent' ? 'title' : s === 'title' ? 'author' : 'recent'))}
-              className="px-3 py-1.5 rounded-xl ar-pill text-xs font-medium capitalize hidden sm:inline-flex items-center gap-1.5"
-              title="Change sort order"
-            >
-              <Layers className="w-3.5 h-3.5" /> {libSort}
-            </button>
-            <div className="flex items-center p-0.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--border)]">
-              <button
-                onClick={() => setLibViewMode('grid')}
-                aria-label="Grid view"
-                className={`p-1.5 rounded-lg transition ${
-                  libViewMode === 'grid' ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm' : 'text-[var(--text-dim)]'
-                }`}
-              >
-                <Grid className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setLibViewMode('list')}
-                aria-label="List view"
-                className={`p-1.5 rounded-lg transition ${
-                  libViewMode === 'list' ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm' : 'text-[var(--text-dim)]'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <button
-              onClick={onImportClick}
-              className="px-3.5 py-1.5 rounded-xl ar-btn-accent text-xs font-semibold hidden sm:inline-flex items-center gap-1.5"
-            >
-              <Upload className="w-3.5 h-3.5" /> Import EPUB
-            </button>
-          </div>
         </div>
 
         {/* Books & Stacked Series */}
@@ -614,36 +765,41 @@ export default function LibraryView({
             <p className="text-xs">Loading your library...</p>
           </div>
         ) : libraryDisplayItems.length === 0 ? (
-          <div className="py-20 px-6 rounded-2xl ar-surface text-center space-y-3">
+          <div className="py-20 px-6 rounded-3xl bg-[var(--surface)] border-2 border-dashed border-[var(--border)] text-center space-y-3">
             <div
-              className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
+              className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
             >
-              <BookOpen className="w-6 h-6" />
+              <BookOpen className="w-7 h-7" />
             </div>
-            <p className="text-sm font-medium">No books match your view</p>
-            <p className="text-xs text-[var(--text-muted)] max-w-xs mx-auto">
-              Drop a DRM-free .epub anywhere on this screen or tap Import to get started.
+            <h3 className="text-base font-semibold">Your shelf is waiting</h3>
+            <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto leading-relaxed">
+              Drop any DRM-free <code className="font-mono">.epub</code> file right onto this page — books, character casts, and audio live 100% locally in your browser.
             </p>
             <button
               onClick={onImportClick}
-              className="mt-2 px-4 py-2 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
+              className="mt-2 px-5 py-2.5 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" /> Import EPUB
             </button>
           </div>
         ) : libViewMode === 'grid' ? (
-          <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">
+          <div
+            ref={gridRef}
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5"
+          >
             {libraryDisplayItems.map((item, idx) => {
               if (item.kind === 'series') {
                 const topBook = item.books[0];
                 return (
                   <button
                     key={item.series.id}
-                    ref={(el) => { itemRefs.current[idx] = el; }}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => setActiveSeriesId(item.series.id)}
-                    className="group text-left relative pt-2.5 rounded-2xl"
+                    className="group text-left relative pt-2.5 rounded-2xl transition-transform duration-200 hover:-translate-y-0.5"
                   >
                     <div className="absolute top-0 left-3.5 right-3.5 h-4 rounded-t-xl bg-[var(--surface-3)] border border-[var(--border)]" />
                     <div className="absolute top-1.5 left-2 right-2 h-4 rounded-t-xl bg-[var(--surface-2)] border border-[var(--border)]" />
@@ -654,15 +810,19 @@ export default function LibraryView({
                           alt={item.series.name}
                           loading="lazy"
                           decoding="async"
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
                         />
                         <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-semibold backdrop-blur-md">
                           {item.books.length} vols
                         </span>
                       </div>
                       <div className="p-3">
-                        <h3 className="text-[13px] font-semibold line-clamp-2 leading-snug">{item.series.name}</h3>
-                        <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{topBook.author}</p>
+                        <h3 className="text-[13px] font-semibold line-clamp-2 leading-snug">
+                          {item.series.name}
+                        </h3>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                          {topBook.author}
+                        </p>
                       </div>
                     </div>
                   </button>
@@ -671,18 +831,22 @@ export default function LibraryView({
 
               const b = item.book;
               const isSel = selectedBookIds.has(b.bookId);
-              const pct = b.totalChapters > 0 && (b.currentChapterIndex || 0) > 0
-                ? Math.min(100, Math.round((((b.currentChapterIndex || 0) + 1) / b.totalChapters) * 100))
-                : 0;
+              const pct =
+                b.totalChapters > 0 && (b.currentChapterIndex || 0) > 0
+                  ? Math.min(100, Math.round((((b.currentChapterIndex || 0) + 1) / b.totalChapters) * 100))
+                  : 0;
+              const hasCast = (b.highestAnalyzedChapter ?? -1) >= 0;
               return (
                 <div
                   key={b.bookId}
-                  className={`group rounded-2xl overflow-hidden ar-card relative ${
+                  className={`group rounded-2xl overflow-hidden ar-card relative transition-all duration-200 hover:-translate-y-0.5 ${
                     isSel ? 'ring-2 ring-[var(--accent)]' : ''
                   }`}
                 >
                   <button
-                    ref={(el) => { itemRefs.current[idx] = el; }}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => {
                       if (multiSelect) {
@@ -704,24 +868,43 @@ export default function LibraryView({
                         alt={b.title}
                         loading="lazy"
                         decoding="async"
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                        className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
                       />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition pointer-events-none" />
                       {b.volumeNumber && (
                         <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/70 text-[10px] font-semibold text-white backdrop-blur-md">
                           Vol. {b.volumeNumber}
                         </span>
                       )}
+                      {hasCast && (
+                        <span
+                          title="Cast script ready"
+                          className="absolute bottom-3 left-2.5 px-2 py-0.5 rounded-full bg-black/70 text-[9px] font-semibold text-white backdrop-blur-md inline-flex items-center gap-1"
+                        >
+                          <Sparkles className="w-2.5 h-2.5 text-amber-300" /> Cast
+                        </span>
+                      )}
+                      <span className="absolute bottom-3 right-2.5 px-2 py-0.5 rounded-full bg-black/70 text-[9px] font-mono text-white/95 backdrop-blur-md">
+                        {pct > 0 ? `${pct}%` : `Ch. ${(b.currentChapterIndex || 0) + 1}`}
+                      </span>
                       {pct > 0 && (
                         <div className="absolute bottom-0 inset-x-0 h-1 bg-black/45">
-                          <div className="h-full" style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }} />
+                          <div
+                            className="h-full"
+                            style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
+                          />
                         </div>
                       )}
                     </div>
                     <div className="p-3">
-                      <h3 className="text-[13px] font-semibold line-clamp-2 leading-snug">{b.title}</h3>
-                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{b.author}</p>
+                      <h3 className="text-[13px] font-semibold line-clamp-2 leading-snug">
+                        {b.title}
+                      </h3>
+                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                        {b.author}
+                      </p>
                       <p className="text-[10px] text-[var(--text-dim)] font-mono mt-1.5">
-                        Ch. {(b.currentChapterIndex || 0) + 1}/{b.totalChapters}
+                        Ch. {(b.currentChapterIndex || 0) + 1} / {b.totalChapters}
                       </p>
                     </div>
                   </button>
@@ -742,45 +925,71 @@ export default function LibraryView({
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredBooks.map((b, idx) => (
-              <div
-                key={b.bookId}
-                className="p-2.5 rounded-2xl ar-card flex items-center gap-3"
-              >
-                <button
-                  ref={(el) => { itemRefs.current[idx] = el; }}
-                  onFocus={() => setFocusedIdx(idx)}
-                  onClick={() => onOpenBook(b)}
-                  className="flex-1 flex items-center gap-3.5 text-left min-w-0 rounded-xl"
+            {filteredBooks.map((b, idx) => {
+              const pct =
+                b.totalChapters > 0
+                  ? Math.min(100, Math.round((((b.currentChapterIndex || 0) + 1) / b.totalChapters) * 100))
+                  : 0;
+              return (
+                <div
+                  key={b.bookId}
+                  className="p-2.5 rounded-2xl ar-card flex items-center gap-3 hover:border-[var(--border-strong)] transition"
                 >
-                  <img
-                    src={b.coverDataUrl}
-                    alt={b.title}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-12 h-16 rounded-lg object-cover shrink-0 shadow"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold truncate">{b.title}</p>
-                    <p className="text-xs text-[var(--text-muted)] truncate">{b.author}</p>
-                    <p className="text-[11px] text-[var(--text-dim)] font-mono mt-0.5">
-                      Ch. {(b.currentChapterIndex || 0) + 1}/{b.totalChapters}
-                      {b.storageBackend ? ` · ${b.storageBackend.toUpperCase()}` : ''}
-                    </p>
-                  </div>
-                </button>
-                <button
-                  onClick={() => {
-                    setAssignSeriesBook(b);
-                    setAssignVolDraft(b.volumeNumber ? String(b.volumeNumber) : '');
-                  }}
-                  aria-label={`Series & options for ${b.title}`}
-                  className="p-2 rounded-xl hover:bg-[var(--chip-hover)]"
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <button
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    onFocus={() => setFocusedIdx(idx)}
+                    onClick={() => onOpenBook(b)}
+                    className="flex-1 flex items-center gap-3.5 text-left min-w-0 rounded-xl"
+                  >
+                    <img
+                      src={b.coverDataUrl}
+                      alt={b.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-12 h-[68px] rounded-lg object-cover shrink-0 shadow"
+                    />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <p className="text-sm font-semibold truncate">{b.title}</p>
+                      <p className="text-xs text-[var(--text-muted)] truncate">{b.author}</p>
+                      <div className="flex items-center gap-2 max-w-xs">
+                        <div className="flex-1 h-1 rounded-full bg-[var(--chip-hover)] overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${Math.max(3, pct)}%`, backgroundColor: 'var(--accent)' }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-[var(--text-dim)] font-mono shrink-0">
+                          Ch. {(b.currentChapterIndex || 0) + 1}/{b.totalChapters}
+                          {b.storageBackend ? ` · ${b.storageBackend.toUpperCase()}` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAssignSeriesBook(b);
+                      setAssignVolDraft(b.volumeNumber ? String(b.volumeNumber) : '');
+                    }}
+                    aria-label={`Series & options for ${b.title}`}
+                    className="p-2 rounded-xl hover:bg-[var(--chip-hover)]"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Subtle local-first drop hint footer */}
+        {books.length > 0 && (
+          <div className="pt-2 text-center">
+            <p className="text-[11px] text-[var(--text-dim)] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)]">
+              <Upload className="w-3 h-3" />
+              Drop a DRM-free <code className="font-mono">.epub</code> anywhere to add it · 100% local &amp; private
+            </p>
           </div>
         )}
       </main>
@@ -797,8 +1006,16 @@ export default function LibraryView({
 
       {/* Left Library Drawer */}
       {libDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Library Navigation">
-          <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={() => setLibDrawerOpen(false)} />
+        <div
+          className="fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Library Navigation"
+        >
+          <div
+            className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+            onClick={() => setLibDrawerOpen(false)}
+          />
           <aside className="relative z-10 w-72 max-w-[85vw] h-[100dvh] bg-[var(--surface)] text-[var(--text)] border-r border-[var(--border)] px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col shadow-2xl overscroll-contain">
             <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
               <span className="font-semibold text-base flex items-center gap-2.5">
@@ -810,7 +1027,11 @@ export default function LibraryView({
                 </span>
                 AetherReads
               </span>
-              <button onClick={() => setLibDrawerOpen(false)} aria-label="Close drawer" className="p-1.5 rounded-xl hover:bg-[var(--chip-hover)]">
+              <button
+                onClick={() => setLibDrawerOpen(false)}
+                aria-label="Close drawer"
+                className="p-1.5 rounded-xl hover:bg-[var(--chip-hover)]"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -841,7 +1062,9 @@ export default function LibraryView({
                     setLibDrawerOpen(false);
                   }}
                   className={`w-full text-left px-3 py-2.5 rounded-xl text-xs capitalize flex items-center justify-between ${
-                    libFilter === f ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'hover:bg-[var(--chip-hover)]'
+                    libFilter === f
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'hover:bg-[var(--chip-hover)]'
                   }`}
                 >
                   <span>{f}</span>
@@ -851,7 +1074,9 @@ export default function LibraryView({
 
               {appSettings.showSeriesInDrawer && seriesList.length > 0 && (
                 <div className="pt-3 mt-2 border-t border-[var(--border)]">
-                  <p className="px-3 text-[10px] font-semibold text-[var(--text-dim)] uppercase tracking-wider mb-1.5">Series</p>
+                  <p className="px-3 text-[10px] font-semibold text-[var(--text-dim)] uppercase tracking-wider mb-1.5">
+                    Series
+                  </p>
                   {seriesList.map((s) => (
                     <button
                       key={s.id}
@@ -861,7 +1086,9 @@ export default function LibraryView({
                         setLibDrawerOpen(false);
                       }}
                       className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate ${
-                        activeSeriesId === s.id ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'hover:bg-[var(--chip-hover)]'
+                        activeSeriesId === s.id
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                          : 'hover:bg-[var(--chip-hover)]'
                       }`}
                     >
                       {s.name}
@@ -883,7 +1110,9 @@ export default function LibraryView({
                       setLibDrawerOpen(false);
                     }}
                     className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate ${
-                      activeShelfId === sh.id ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'hover:bg-[var(--chip-hover)]'
+                      activeShelfId === sh.id
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                        : 'hover:bg-[var(--chip-hover)]'
                     }`}
                   >
                     {sh.name}
@@ -923,12 +1152,26 @@ export default function LibraryView({
 
       {/* Manage Series Modal */}
       {seriesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Manage Series">
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px]" onClick={() => setSeriesModalOpen(false)} />
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Series"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setSeriesModalOpen(false)}
+          />
           <div className="relative z-10 w-96 max-w-full p-5 rounded-2xl ar-surface-elevated space-y-4 text-sm">
             <div className="flex justify-between items-center">
               <span className="font-semibold">Manage Series</span>
-              <button onClick={() => setSeriesModalOpen(false)} aria-label="Close" className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"><X className="w-4 h-4" /></button>
+              <button
+                onClick={() => setSeriesModalOpen(false)}
+                aria-label="Close"
+                className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <div className="flex gap-2">
               <input
@@ -956,7 +1199,10 @@ export default function LibraryView({
             </div>
             <div className="space-y-2 max-h-56 overflow-y-auto">
               {seriesList.map((s) => (
-                <div key={s.id} className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex justify-between items-center text-xs">
+                <div
+                  key={s.id}
+                  className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex justify-between items-center text-xs"
+                >
                   <span className="truncate pr-2">{s.name}</span>
                   <button
                     onClick={() => onDeleteSeries(s.id)}
@@ -974,12 +1220,26 @@ export default function LibraryView({
 
       {/* Assign Book to Series / Delete Modal */}
       {assignSeriesBook && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Book Options">
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px]" onClick={() => setAssignSeriesBook(null)} />
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Book Options"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setAssignSeriesBook(null)}
+          />
           <div className="relative z-10 w-80 p-5 rounded-2xl ar-surface-elevated space-y-3 text-sm">
             <div className="flex justify-between items-center">
               <span className="font-semibold truncate pr-2">{assignSeriesBook.title}</span>
-              <button onClick={() => setAssignSeriesBook(null)} aria-label="Close" className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"><X className="w-4 h-4" /></button>
+              <button
+                onClick={() => setAssignSeriesBook(null)}
+                aria-label="Close"
+                className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <label className="block text-xs space-y-1">
               <span className="text-[var(--text-muted)]">Series</span>
@@ -994,7 +1254,9 @@ export default function LibraryView({
               >
                 <option value="">No Series (Standalone)</option>
                 {seriesList.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
                 ))}
               </select>
             </label>
