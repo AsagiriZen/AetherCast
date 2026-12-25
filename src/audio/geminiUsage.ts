@@ -5,19 +5,30 @@ const STORAGE_KEY = 'aether_gemini_tts_usage_v1';
 const COOLDOWN_KEY = 'aether_gemini_key_cooldowns_v1';
 
 export interface ModelUsageEntry {
-  requests: number;
-  rateLimits: number;
+  requests: number;      // Succeeded HTTP 200 calls with audio
+  failed?: number;       // Non-429 HTTP errors / 400 retries / empty-audio responses
+  rateLimits: number;    // HTTP 429 responses
   chars: number;
-  estTokens: number;
+  estTokens: number;     // Uses real usageMetadata.totalTokenCount when available, else chars/4
+  exactTokens?: boolean; // true once at least one response reported usageMetadata
+}
+
+export interface KeyUsageEntry {
+  requests: number;
+  failed: number;
+  rateLimits: number;
+  last4: string;
 }
 
 export interface GeminiTtsDailyUsage {
-  dateKey: string;
+  dateKey: string;       // YYYY-MM-DD in America/Los_Angeles (matches Google AI Studio RPD reset!)
   requests: number;
+  failed?: number;
   rateLimits: number;
   chars: number;
   estTokens: number;
   byModel: Record<string, ModelUsageEntry>;
+  byKey?: Record<string, KeyUsageEntry>;
 }
 
 interface KeyCooldownEntry {
@@ -30,9 +41,32 @@ interface StoredCooldowns {
   keys: Record<string, KeyCooldownEntry>;
 }
 
+// Google AI Studio resets daily Gemini API quotas at midnight Pacific Time (PT), NOT local browser midnight!
 function todayKey(): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to UTC if Intl timezone is unsupported
+  }
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+export const GEMINI_USAGE_EVENT = 'aether_gemini_usage_updated';
+
+function emitUsageUpdate(usage: GeminiTtsDailyUsage) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(GEMINI_USAGE_EVENT, { detail: usage }));
+  }
 }
 
 // Short non-secret fingerprint so raw API keys are never written into the cooldown tracker
@@ -120,32 +154,72 @@ export function getGeminiTtsUsage(): GeminiTtsDailyUsage {
   } catch {
     // Ignore corrupt storage
   }
-  return { dateKey: key, requests: 0, rateLimits: 0, chars: 0, estTokens: 0, byModel: {} };
+  return { dateKey: key, requests: 0, failed: 0, rateLimits: 0, chars: 0, estTokens: 0, byModel: {}, byKey: {} };
 }
 
-export function recordGeminiTtsCall(modelId: string, chars: number, isRateLimit = false): GeminiTtsDailyUsage {
-  const usage = getGeminiTtsUsage();
-  const estTokens = Math.max(0, Math.round(chars / 4));
-  const entry = usage.byModel[modelId] || { requests: 0, rateLimits: 0, chars: 0, estTokens: 0 };
+export interface RecordCallOptions {
+  outcome?: 'ok' | 'rate_limit' | 'error';
+  rawKey?: string;
+  actualTokens?: number;
+}
 
-  if (isRateLimit) {
+export function recordGeminiTtsCall(
+  modelId: string,
+  chars: number,
+  isRateLimitOrOpts: boolean | RecordCallOptions = false
+): GeminiTtsDailyUsage {
+  const opts: RecordCallOptions =
+    typeof isRateLimitOrOpts === 'boolean'
+      ? { outcome: isRateLimitOrOpts ? 'rate_limit' : 'ok' }
+      : isRateLimitOrOpts;
+  const outcome = opts.outcome || 'ok';
+  const usage = getGeminiTtsUsage();
+  usage.failed = usage.failed || 0;
+  usage.byKey = usage.byKey || {};
+
+  const hasActual = typeof opts.actualTokens === 'number' && Number.isFinite(opts.actualTokens) && opts.actualTokens > 0;
+  const tok = outcome === 'ok' ? (hasActual ? Math.round(opts.actualTokens!) : Math.max(0, Math.round(chars / 4))) : 0;
+  const entry: ModelUsageEntry = usage.byModel[modelId] || {
+    requests: 0,
+    failed: 0,
+    rateLimits: 0,
+    chars: 0,
+    estTokens: 0
+  };
+  entry.failed = entry.failed || 0;
+
+  if (outcome === 'rate_limit') {
     usage.rateLimits += 1;
     entry.rateLimits += 1;
+  } else if (outcome === 'error') {
+    usage.failed += 1;
+    entry.failed += 1;
   } else {
     usage.requests += 1;
     usage.chars += chars;
-    usage.estTokens += estTokens;
+    usage.estTokens += tok;
     entry.requests += 1;
     entry.chars += chars;
-    entry.estTokens += estTokens;
+    entry.estTokens += tok;
+    if (hasActual) entry.exactTokens = true;
   }
   usage.byModel[modelId] = entry;
+
+  if (opts.rawKey) {
+    const fp = keyFingerprint(opts.rawKey);
+    const prevKey = usage.byKey[fp] || { requests: 0, failed: 0, rateLimits: 0, last4: opts.rawKey.trim().slice(-4) };
+    if (outcome === 'rate_limit') prevKey.rateLimits += 1;
+    else if (outcome === 'error') prevKey.failed += 1;
+    else prevKey.requests += 1;
+    usage.byKey[fp] = prevKey;
+  }
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(usage));
   } catch {
     // Ignore quota errors
   }
+  emitUsageUpdate(usage);
   return usage;
 }
 
@@ -153,10 +227,12 @@ export function resetGeminiTtsUsage(): GeminiTtsDailyUsage {
   const fresh: GeminiTtsDailyUsage = {
     dateKey: todayKey(),
     requests: 0,
+    failed: 0,
     rateLimits: 0,
     chars: 0,
     estTokens: 0,
-    byModel: {}
+    byModel: {},
+    byKey: {}
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
@@ -164,6 +240,7 @@ export function resetGeminiTtsUsage(): GeminiTtsDailyUsage {
     // Ignore
   }
   clearGeminiKeyCooldowns();
+  emitUsageUpdate(fresh);
   return fresh;
 }
 

@@ -150,7 +150,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   modeFxIntensity: 1.0,
   ambientEnabled: false,
   ambientMode: 'auto',
-  ambientVolume: 0.14,
+  ambientVolume: 0.34,
   autoCacheOnWifi: false,
   autoCacheCount: 3,
   spoilerSafeCast: false

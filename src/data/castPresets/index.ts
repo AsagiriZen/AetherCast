@@ -41,6 +41,7 @@ export function buildCharactersFromPreset(preset: CastPreset, bookId: string): C
     phononVoice: c.phononVoice,
     kokoroVoice: c.kokoroVoice,
     pitch: c.pitch,
+    depth: c.depth ?? 0,
     speed: c.speed,
     isUserLocked: true,
     firstSeenChapter: c.firstSeenChapter,

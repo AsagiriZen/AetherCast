@@ -141,7 +141,13 @@ export type AmbientSoundscapeId =
   | 'night'
   | 'battle'
   | 'temple'
-  | 'crowd';
+  | 'crowd'
+  | 'sandstorm'
+  | 'library'
+  | 'cafe'
+  | 'medieval_city'
+  | 'tavern'
+  | 'dungeon';
 
 export interface ChapterScriptRecord {
   id: string; // `${bookId}::${chapterIndex}`

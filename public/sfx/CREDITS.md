@@ -88,3 +88,8 @@ All audio clips in this directory are sourced from [Robj1925/free-sfx-library](h
 | `hurt_3.ogg` | `sounds/plinkfx/hit/hurt-3.ogg` | 6.1 KB |
 | `gasp_1.ogg` | `sounds/lavender-cc0-sounds/warfork-cc0/sounds/players/female/gasp.ogg` | 47.1 KB |
 | `muffled_sub_drop.wav` | `sounds/soundkit/sfx/muffled-sub-drop.wav` *(downsampled to 16 kHz mono)* | 81.6 KB |
+| `eerie_wind.ogg` | `sounds/redeclipse-ambience/eerie_wind.ogg` | 448.2 KB |
+| `room_tone.ogg` | `sounds/barty-motion-graphics/ambience/fs-329533-room-tone-in-an-apartment-livi.ogg` | 141.4 KB |
+| `water_drops.ogg` | `sounds/redeclipse-ambience/water_drops.ogg` | 107.9 KB |
+| `ominous.ogg` | `sounds/redeclipse-ambience/ominous.ogg` | 506.7 KB |
+| `loop_water_02.ogg` | `sounds/lavender-cc0-sounds/40-cc0-water-splash-slime-sfx/loop_water_02.ogg` | 263.1 KB |

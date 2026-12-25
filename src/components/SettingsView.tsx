@@ -26,6 +26,7 @@ import {
   PHONON_DEFAULT_VOICES
 } from '../audio/audioUtils';
 import {
+  GEMINI_USAGE_EVENT,
   getEstimatedDailyCap,
   getGeminiTtsUsage,
   parseGeminiKeyList,
@@ -116,6 +117,12 @@ export default function SettingsView({
 
   useEffect(() => {
     refreshStats();
+    const onUsageUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<GeminiTtsDailyUsage>).detail;
+      setTtsUsage(detail || getGeminiTtsUsage());
+    };
+    window.addEventListener(GEMINI_USAGE_EVENT, onUsageUpdate);
+    return () => window.removeEventListener(GEMINI_USAGE_EVENT, onUsageUpdate);
   }, []);
 
   useEffect(() => {
@@ -235,11 +242,11 @@ export default function SettingsView({
                     min={0.02}
                     max={0.45}
                     step={0.02}
-                    value={voiceSettings.ambientVolume ?? 0.14}
+                    value={voiceSettings.ambientVolume ?? 0.34}
                     onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
                     className="flex-1 accent-[#F07178]"
                   />
-                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.34) * 100)}%</span>
                 </label>
               </div>
             </div>
@@ -413,7 +420,7 @@ export default function SettingsView({
                       className="w-full px-2 py-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
                     >
                       <option value="auto">Auto (2-speaker batching + fallback)</option>
-                      <option value="per_speaker">Per-Speaker Calls (100% distinct voices, more RPD)</option>
+                      <option value="per_speaker">Per-Speaker Calls (splits every speaker/box — most RPD!)</option>
                       <option value="multi_only">Multi-Only (Max quota saver, no burst split)</option>
                     </select>
                   </label>
@@ -577,18 +584,28 @@ export default function SettingsView({
                   </label>
                 </div>
 
-                {/* Daily Gemini TTS Quota / Token Meter */}
+                {/* Daily Gemini TTS Quota / Token Meter (PT reset + exact HTTP attempts + per-model/key breakdown) */}
                 {(() => {
                   const activeId = voiceSettings.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
                   const keyCount = Math.max(1, parseGeminiKeyList(aiSettings.apiKey, aiSettings.backupApiKeys).length);
+                  const activeModelUsage = ttsUsage.byModel[activeId];
+                  const failedCount = ttsUsage.failed || 0;
+                  const totalAttempts = ttsUsage.requests + failedCount + ttsUsage.rateLimits;
                   const estCap = getEstimatedDailyCap(activeId, keyCount, voiceSettings.geminiCustomRpdLimit || 0);
-                  const remaining = Math.max(0, estCap - ttsUsage.requests);
-                  const pct = Math.min(100, Math.round((ttsUsage.requests / Math.max(1, estCap)) * 100));
+                  const trackedForCap =
+                    voiceSettings.geminiTtsModel && activeModelUsage
+                      ? activeModelUsage.requests + (activeModelUsage.failed || 0)
+                      : ttsUsage.requests + failedCount;
+                  const remaining = Math.max(0, estCap - trackedForCap);
+                  const pct = Math.min(100, Math.round((trackedForCap / Math.max(1, estCap)) * 100));
+                  const modelEntries = Object.entries(ttsUsage.byModel);
+                  const keyEntries = Object.entries(ttsUsage.byKey || {});
+                  const anyExactTokens = modelEntries.some(([, m]) => !!m.exactTokens);
                   return (
                     <div className="p-2.5 rounded-lg bg-[#2B2B2B] border border-white/10 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-medium text-white/85">
-                          Today&apos;s Gemini TTS Usage ({keyCount} {keyCount === 1 ? 'key' : 'keys'})
+                          Gemini TTS Usage ({ttsUsage.dateKey} PT · {keyCount} {keyCount === 1 ? 'key' : 'keys'})
                         </span>
                         <div className="flex items-center gap-1.5">
                           <button
@@ -608,9 +625,16 @@ export default function SettingsView({
                           </button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-white/65 font-mono">
-                        <span>{ttsUsage.requests} / ~{estCap} req ({remaining} left)</span>
-                        <span>~{ttsUsage.estTokens.toLocaleString()} tok</span>
+                      <div className="flex items-center justify-between text-[10px] text-white/75 font-mono gap-2 flex-wrap">
+                        <span>
+                          {ttsUsage.requests} ok
+                          {failedCount > 0 ? ` · ${failedCount} err/retry` : ''}
+                          {ttsUsage.rateLimits > 0 ? ` · ${ttsUsage.rateLimits}× 429` : ''}
+                          {` (${totalAttempts} HTTP)`}
+                        </span>
+                        <span>
+                          {anyExactTokens ? '' : '~'}{ttsUsage.estTokens.toLocaleString()} tok
+                        </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-black/40 overflow-hidden">
                         <div
@@ -618,10 +642,29 @@ export default function SettingsView({
                           style={{ width: `${Math.max(2, pct)}%` }}
                         />
                       </div>
-                      {ttsUsage.rateLimits > 0 && (
-                        <p className="text-[10px] text-amber-300/85">
-                          HTTP 429 hits today: {ttsUsage.rateLimits} (Google enforces exact caps per project in AI Studio.)
-                        </p>
+                      <p className="text-[10px] text-white/50">
+                        Est. cap {voiceSettings.geminiCustomRpdLimit ? '' : '~'}{estCap}/day ({remaining} left if separate projects). Resets midnight Pacific Time. Tracks TTS only (excludes AI attribution &amp; other apps).
+                      </p>
+                      {modelEntries.length > 0 && (
+                        <div className="text-[10px] font-mono text-white/60 space-y-0.5 pt-0.5 border-t border-white/5">
+                          {modelEntries.map(([mId, m]) => (
+                            <div key={mId} className="flex justify-between gap-2">
+                              <span className="truncate">{mId}</span>
+                              <span className="shrink-0">
+                                {m.requests} ok{m.failed ? ` · ${m.failed} err` : ''}{m.rateLimits ? ` · ${m.rateLimits}×429` : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {keyEntries.length > 0 && (
+                        <div className="text-[10px] font-mono text-white/55 flex flex-wrap gap-x-2.5 gap-y-0.5 pt-0.5 border-t border-white/5">
+                          {keyEntries.map(([fp, k], i) => (
+                            <span key={fp}>
+                              K{i + 1}(…{k.last4}): {k.requests} ok{k.failed ? `/${k.failed} err` : ''}{k.rateLimits ? `/${k.rateLimits}×429` : ''}
+                            </span>
+                          ))}
+                        </div>
                       )}
                     </div>
                   );
@@ -972,11 +1015,11 @@ export default function SettingsView({
                     min={0.02}
                     max={0.45}
                     step={0.02}
-                    value={voiceSettings.ambientVolume ?? 0.14}
+                    value={voiceSettings.ambientVolume ?? 0.34}
                     onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
                     className="flex-1 accent-[#F07178]"
                   />
-                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.34) * 100)}%</span>
                 </label>
               </div>
             </div>
@@ -1211,11 +1254,11 @@ export default function SettingsView({
                     min={0.02}
                     max={0.45}
                     step={0.02}
-                    value={voiceSettings.ambientVolume ?? 0.14}
+                    value={voiceSettings.ambientVolume ?? 0.34}
                     onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
                     className="flex-1 accent-[#F07178]"
                   />
-                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.34) * 100)}%</span>
                 </label>
               </div>
             </div>
@@ -1316,11 +1359,11 @@ export default function SettingsView({
                     min={0.02}
                     max={0.45}
                     step={0.02}
-                    value={voiceSettings.ambientVolume ?? 0.14}
+                    value={voiceSettings.ambientVolume ?? 0.34}
                     onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
                     className="flex-1 accent-[#F07178]"
                   />
-                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.34) * 100)}%</span>
                 </label>
               </div>
             </div>

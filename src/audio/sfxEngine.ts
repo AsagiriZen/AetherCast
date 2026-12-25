@@ -168,7 +168,7 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
 
   // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash") — allow unambiguous KR/EN onomatopoeia!
   const hasSfxPunct = /[!…~]|\.{2,}/.test(inner);
-  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+)$/i;
+  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|ku+w?a+n?g|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+)$/i;
   if (words.length === 1 && !hasSfxPunct && !unambiguousSfxWord.test(words[0])) return null;
 
   const repeats = Math.min(4, Math.max(1, words.length));
@@ -189,17 +189,24 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
     return { kind: 'rumble', repeats: 1 };
   }
 
-  // Thunder / explosion / kwang / kwaang / kwagwagwang / tukwang (configurable metal-hit style!)
+  // Thunder / explosion / kwang / kuwa kwang kwang / kwaang / kwagwagwang / tukwang
   if (allMatch(/^(?:kwa(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|thunder)$/i)) return { kind: 'thunder', repeats: 1 };
-  if (allMatch(/^(?:kwa+n?g|kwang)$/i)) {
+  const kwangCoreRe = /^(?:ku+w?a+n?g|kwa+n?g)$/i;
+  const kwangPrefixRe = /^(?:ku+w?a+|kwa+|tu+|ku+gwa+)$/i;
+  if (
+    words.some((w) => kwangCoreRe.test(w)) &&
+    words.every((w) => kwangCoreRe.test(w) || kwangPrefixRe.test(w))
+  ) {
+    const kwangCount = words.filter((w) => kwangCoreRe.test(w)).length;
     const style = options?.kwangStyle || 'metal_hit';
     const mapped: SfxKind =
       style === 'boom' ? 'boom' :
       style === 'gong' ? 'gong' :
       style === 'anvil' ? 'anvil' :
       style === 'clash' ? 'sword_clash' :
+      SWORD_CTX_RE.test(ctx) ? 'sword_clash' :
       'metal_hit';
-    return { kind: mapped, repeats: Math.min(3, repeats) };
+    return { kind: mapped, repeats: Math.min(3, Math.max(1, kwangCount)) };
   }
   if (allMatch(/^(?:boom|bang|kaboom|ku(?:gwa)+g?wa*n?g?|kwa+(?:gwa)*g?wa*n?g?|kwa+k|ku+ng|tukwang|crash|smash|blast)$/i)) {
     return { kind: 'boom', repeats: 1 };

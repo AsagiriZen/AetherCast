@@ -325,12 +325,13 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "gender": "M",
       "age": "elder"
     },
-    "voiceDescription": "Canon: rough masked voice that bursts into laughter; gravelly, sinister, ancient villain",
+    "voiceDescription": "Canon: rough masked voice that bursts into laughter; deep, harsh, gravelly ancient monster",
     "geminiVoice": "Algenib",
     "kokoroVoice": "am_santa",
     "phononVoice": "Russell",
-    "pitch": 0.88,
-    "speed": 0.95,
+    "pitch": 0.8,
+    "depth": -4,
+    "speed": 0.92,
     "lineCount": 625,
     "firstSeenChapter": 95,
     "lastSeenChapter": 832

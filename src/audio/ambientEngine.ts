@@ -19,7 +19,13 @@ export const AMBIENT_OPTIONS: Array<{ id: AmbientSoundscapeId; label: string }> 
   { id: 'night', label: 'Quiet Night' },
   { id: 'battle', label: 'Battlefield Rumble' },
   { id: 'temple', label: 'Temple / Hall' },
-  { id: 'crowd', label: 'City / Market' }
+  { id: 'crowd', label: 'Market / Bazaar' },
+  { id: 'sandstorm', label: 'Desert / Sandstorm' },
+  { id: 'library', label: 'Library / Quiet Study' },
+  { id: 'cafe', label: 'Cafe / Teahouse' },
+  { id: 'medieval_city', label: 'Medieval City' },
+  { id: 'tavern', label: 'Tavern / Inn' },
+  { id: 'dungeon', label: 'Dungeon / Crypt' }
 ];
 
 const ENV_PATTERNS: Array<{ id: ResolvedAmbient; re: RegExp; weight: number }> = [
@@ -34,6 +40,12 @@ const ENV_PATTERNS: Array<{ id: ResolvedAmbient; re: RegExp; weight: number }> =
   { id: 'temple', re: /\b(?:temple|monastery|shrine|incense|altar|sect\s+hall|dharma\s+hall|pavilion|conference\s+room|tea)\b/gi, weight: 1.2 },
   { id: 'crowd', re: /\b(?:marketplace|market|tavern|inn|festival|bustling\s+street|crowd\s+murmurs|busy\s+city|auction\s+hall)\b/gi, weight: 1.7 },
   { id: 'battle', re: /\b(?:battlefield|swords?\s+clash|army\s+charges|warriors?\s+clash|blood\s+splatters|explosion\s+shakes|duel|sparring|formless\s+sword)\b/gi, weight: 1.3 },
+  { id: 'sandstorm', re: /\b(?:sandstorm|desert\s+storm|swirling\s+sand|blowing\s+sand|sand\s+dunes?|arid\s+desert|scorching\s+desert|wasteland\s+wind)\b/gi, weight: 2.3 },
+  { id: 'library', re: /\b(?:library|archive|archives|bookshelves|scripture\s+pavilion|reading\s+room|quiet\s+study|turning\s+pages|dusty\s+tomes?)\b/gi, weight: 1.8 },
+  { id: 'cafe', re: /\b(?:cafe|coffee\s+shop|teahouse|tea\s+house|tea\s+shop|espresso|bistro|bakery)\b/gi, weight: 1.8 },
+  { id: 'tavern', re: /\b(?:tavern|alehouse|pub|innkeeper|clinking\s+mugs|boisterous\s+inn|wine\s+shop)\b/gi, weight: 1.8 },
+  { id: 'medieval_city', re: /\b(?:medieval\s+(?:city|town)|cobblestone\s+streets?|city\s+gates?|castle\s+town|harbor|harbour|village\s+square|town\s+square)\b/gi, weight: 1.7 },
+  { id: 'dungeon', re: /\b(?:dungeon|crypt|catacomb|catacombs|prison\s+cell|damp\s+stone|iron\s+bars|mausoleum|tomb)\b/gi, weight: 1.8 },
   { id: 'night', re: /\b(?:midnight|moonlight|starry\s+sky|deep\s+night|night\s+sky|late\s+at\s+night|crickets?|quiet\s+night)\b/gi, weight: 1.2 }
 ];
 
@@ -54,15 +66,11 @@ export function detectAmbientFromText(text: string): ResolvedAmbient {
 }
 
 const SAMPLE_BY_ENV: Partial<Record<ResolvedAmbient, string>> = {
-  rain: 'rain_1.ogg',
-  storm: 'rain_1.ogg',
-  snow: 'wind_2.ogg',
-  wind: 'wind_1.ogg',
-  fire: 'fire_1.ogg',
-  forest: 'wind_2.ogg',
-  river: 'wind_1.ogg',
-  battle: 'rumble_1.ogg',
-  cave: 'rumble_2.ogg'
+  battle: 'eerie_wind.ogg',
+  library: 'room_tone.ogg',
+  dungeon: 'water_drops.ogg',
+  cave: 'ominous.ogg',
+  river: 'loop_water_02.ogg'
 };
 
 interface NoiseProfile {
@@ -83,10 +91,16 @@ const NOISE_PROFILES: Record<Exclude<ResolvedAmbient, 'none'>, NoiseProfile> = {
   cave: { freq: 130, q: 1.1, type: 'lowpass', gain: 0.55, lfoHz: 0.05, lfoDepth: 35 },
   forest: { freq: 920, q: 1.2, type: 'bandpass', gain: 0.25, lfoHz: 0.15, lfoDepth: 220 },
   river: { freq: 640, q: 0.9, type: 'lowpass', gain: 0.42, lfoHz: 0.22, lfoDepth: 180 },
-  night: { freq: 240, q: 1.4, type: 'lowpass', gain: 0.18, lfoHz: 0.07, lfoDepth: 40 },
-  battle: { freq: 110, q: 0.9, type: 'lowpass', gain: 0.45, lfoHz: 0.28, lfoDepth: 55 },
-  temple: { freq: 180, q: 2.4, type: 'bandpass', gain: 0.16, lfoHz: 0.06, lfoDepth: 30 },
-  crowd: { freq: 460, q: 0.8, type: 'bandpass', gain: 0.24, lfoHz: 0.6, lfoDepth: 130 }
+  night: { freq: 240, q: 1.4, type: 'lowpass', gain: 0.16, lfoHz: 0.07, lfoDepth: 40 },
+  battle: { freq: 110, q: 0.9, type: 'lowpass', gain: 0.34, lfoHz: 0.28, lfoDepth: 55 },
+  temple: { freq: 180, q: 2.4, type: 'bandpass', gain: 0.14, lfoHz: 0.06, lfoDepth: 30 },
+  crowd: { freq: 440, q: 0.85, type: 'bandpass', gain: 0.18, lfoHz: 0.6, lfoDepth: 110 },
+  sandstorm: { freq: 620, q: 1.1, type: 'bandpass', gain: 0.34, lfoHz: 0.19, lfoDepth: 280 },
+  library: { freq: 190, q: 0.9, type: 'lowpass', gain: 0.12, lfoHz: 0.05, lfoDepth: 25 },
+  cafe: { freq: 520, q: 0.75, type: 'bandpass', gain: 0.16, lfoHz: 0.45, lfoDepth: 95 },
+  medieval_city: { freq: 380, q: 0.8, type: 'bandpass', gain: 0.17, lfoHz: 0.22, lfoDepth: 85 },
+  tavern: { freq: 360, q: 0.8, type: 'bandpass', gain: 0.18, lfoHz: 0.75, lfoDepth: 110 },
+  dungeon: { freq: 145, q: 1.2, type: 'lowpass', gain: 0.30, lfoHz: 0.06, lfoDepth: 32 }
 };
 
 function createPinkNoiseBuffer(ctx: AudioContext, seconds = 4): AudioBuffer {
@@ -112,6 +126,7 @@ export class AmbientSoundscapeEngine {
   private ctx: AudioContext | null = null;
   private currentEnv: ResolvedAmbient = 'none';
   private volume = 0.14;
+  private ducked = false;
   private masterGain: GainNode | null = null;
   private activeNodes: AudioNode[] = [];
   private activeSource: AudioBufferSourceNode | null = null;
@@ -119,13 +134,29 @@ export class AmbientSoundscapeEngine {
   private sampleCache = new Map<string, AudioBuffer>();
   private token = 0;
 
+  // Keep ambient strictly underneath dialogue: safe ceiling + automatic ducking during speech!
+  private effectiveGain(): number {
+    const safeBase = Math.min(0.18, Math.max(0, this.volume) * 0.48);
+    return this.ducked ? safeBase * 0.42 : safeBase;
+  }
+
+  public setDucking(active: boolean) {
+    if (this.ducked === active) return;
+    this.ducked = active;
+    if (this.masterGain && this.ctx) {
+      // Duck swiftly when voice starts, gently swell back during pauses
+      const tc = active ? 0.16 : 0.65;
+      this.masterGain.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, tc);
+    }
+  }
+
   public setTarget(ctx: AudioContext, env: ResolvedAmbient, volume: number, dest?: AudioNode) {
     this.ctx = ctx;
-    this.volume = Math.max(0, Math.min(0.5, volume));
+    this.volume = Math.max(0, Math.min(0.45, volume));
 
     if (env === this.currentEnv) {
       if (this.masterGain && this.ctx) {
-        this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.25);
+        this.masterGain.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, 0.25);
       }
       return;
     }
@@ -139,8 +170,20 @@ export class AmbientSoundscapeEngine {
     const myToken = ++this.token;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(this.volume, ctx.currentTime + 1.1);
-    gain.connect(dest || ctx.destination);
+    gain.gain.linearRampToValueAtTime(this.effectiveGain(), ctx.currentTime + 1.1);
+    // Carve a vocal presence pocket (-7.5 dB @ 2.1 kHz) + gentle top rolloff so speech always stays clear on top!
+    const voiceCarve = ctx.createBiquadFilter();
+    voiceCarve.type = 'peaking';
+    voiceCarve.frequency.value = 2100;
+    voiceCarve.Q.value = 0.85;
+    voiceCarve.gain.value = -7.5;
+    const airShelf = ctx.createBiquadFilter();
+    airShelf.type = 'highshelf';
+    airShelf.frequency.value = 4600;
+    airShelf.gain.value = -4.5;
+    gain.connect(voiceCarve);
+    voiceCarve.connect(airShelf);
+    airShelf.connect(dest || ctx.destination);
     this.masterGain = gain;
 
     const sampleFile = SAMPLE_BY_ENV[env];
@@ -160,15 +203,25 @@ export class AmbientSoundscapeEngine {
         src.loop = true;
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = env === 'cave' || env === 'battle' ? 420 : env === 'rain' || env === 'storm' ? 2800 : 1800;
+        lp.frequency.value =
+          env === 'cave' ? 550 :
+          env === 'library' ? 1100 :
+          env === 'battle' ? 1200 :
+          env === 'dungeon' ? 2200 :
+          env === 'river' ? 1900 : 1700;
         const subGain = ctx.createGain();
-        subGain.gain.value = env === 'cave' ? 0.55 : env === 'storm' ? 0.72 : 0.6;
+        subGain.gain.value =
+          env === 'library' ? 0.52 :
+          env === 'cave' ? 0.38 :
+          env === 'battle' ? 0.36 :
+          env === 'dungeon' ? 0.38 :
+          env === 'river' ? 0.40 : 0.36;
         src.connect(lp);
         lp.connect(subGain);
         subGain.connect(gain);
         src.start();
         this.activeSource = src;
-        this.activeNodes = [src, lp, subGain, gain];
+        this.activeNodes = [src, lp, subGain, gain, voiceCarve, airShelf];
         return;
       } catch {
         // Fall through to gentle procedural soundscape
@@ -207,7 +260,7 @@ export class AmbientSoundscapeEngine {
     subGain.connect(gain);
     src.start();
     this.activeSource = src;
-    this.activeNodes.push(src, filter, subGain, gain);
+    this.activeNodes.push(src, filter, subGain, gain, voiceCarve, airShelf);
   }
 
   public stop() {

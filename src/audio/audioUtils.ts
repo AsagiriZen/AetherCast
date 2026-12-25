@@ -397,6 +397,7 @@ export interface MergedPlaybackOptions {
   narratorAliasId?: string | null; // merge 'N' into protagonist so 1st-person books cut Gemini calls in half!
   smartSplice?: boolean; // Keep SFX & FX modes inside ONE Gemini call, silence-splicing audio locally!
   overflowLocalSpeaker?: boolean; // Voice 3rd+ speaker interjections locally (Phonon/Kokoro) to stay in 1 Gemini call!
+  hybridLocalNarrator?: boolean; // When Hybrid Mode is ON with smartSplice, voice 'N' locally inside the same group!
   includeSfx?: boolean; // false when user disabled SFX completely (even under smartSplice)
   kwangStyle?: SfxOptions['kwangStyle'];
 }
@@ -486,6 +487,7 @@ export function buildMergedPlaybackGroups(
   const isolateFxModes = options?.isolateFxModes !== false;
   const smartSplice = !!options?.smartSplice;
   const overflowLocalSpeaker = smartSplice && !!options?.overflowLocalSpeaker;
+  const hybridLocalNarrator = smartSplice && !!options?.hybridLocalNarrator;
   const narratorAlias = options?.narratorAliasId || '';
   const effSpk = (id: string) => (narratorAlias && id === 'N' ? narratorAlias : id);
   if (!enabled) {
@@ -585,6 +587,22 @@ export function buildMergedPlaybackGroups(
         grpOverflowStreak = 0;
         continue;
       }
+      // Hybrid Mode + Smart Splice: route pure 3rd-person 'N' lines to local TTS inside the active group
+      // instead of disabling 2-speaker batching and shattering every box into separate API calls!
+      if (hybridLocalNarrator && segEff === 'N' && prev.text) {
+        prev.embeddedItems.push({
+          kind: 'local_speech',
+          speakerId: segEff,
+          mode: seg.mode,
+          text: seg.text,
+          isBox: segIsBox,
+          segmentIndex: idx,
+          segmentId: seg.segmentId
+        });
+        prev.segmentIndices.push(idx);
+        prev.endBlockIndex = seg.blockIndex;
+        continue;
+      }
       const speakers = new Set<string>([prevEff]);
       if (prev.secondarySpeakerId) speakers.add(effSpk(prev.secondarySpeakerId));
       const existingTurns = prev.turns || [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
@@ -666,6 +684,22 @@ export function buildMergedPlaybackGroups(
     // Never pack thoughts ('t'), whispers ('w'), boxed ([...]/SYS), or reverb/deity speakers into a
     // dry Gemini multi-speaker group when smartSplice is OFF.
     if (!smartSplice && !segIsSfx && !prevIsSfx && !segNeedsFx && !prevNeedsFx && allowMultiSpeaker && prev && fits) {
+      // Hybrid Mode + Smart Splice: route pure 3rd-person 'N' lines to local TTS inside the active group
+      // instead of disabling 2-speaker batching and shattering every box into separate API calls!
+      if (hybridLocalNarrator && segEff === 'N' && prev.text) {
+        prev.embeddedItems.push({
+          kind: 'local_speech',
+          speakerId: segEff,
+          mode: seg.mode,
+          text: seg.text,
+          isBox: segIsBox,
+          segmentIndex: idx,
+          segmentId: seg.segmentId
+        });
+        prev.segmentIndices.push(idx);
+        prev.endBlockIndex = seg.blockIndex;
+        continue;
+      }
       const speakers = new Set<string>([prevEff]);
       if (prev.secondarySpeakerId) speakers.add(effSpk(prev.secondarySpeakerId));
       const existingTurns = prev.turns || [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
