@@ -42,6 +42,7 @@ import {
   type BackupScope
 } from './db';
 import { createDemoSeed, generateCoverSvg } from './data/demoBooks';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import {
   applyBundleScriptToSegments,
   buildCharacterRecordsFromBundle,
@@ -283,6 +284,7 @@ export default function App() {
 
   // Batch Queue & Offline Audio Download Status
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const { canInstall: canInstallPwa, promptInstall: promptPwaInstall } = usePwaInstall();
   const [audioCacheEntries, setAudioCacheEntries] = useState<AudioCacheIndexRecord[]>([]);
   const [audioDownloadStatus, setAudioDownloadStatus] = useState({
     running: false,
@@ -2182,6 +2184,15 @@ export default function App() {
           onAssignBookToSeries={handleAssignBookToSeries}
           onCreateShelf={handleCreateShelf}
           onDeleteBooks={handleDeleteBooks}
+          canInstallApp={canInstallPwa}
+          onInstallApp={async () => {
+            const outcome = await promptPwaInstall();
+            if (outcome === 'accepted') {
+              showToast('AetherReads installed!', 'success');
+            } else if (outcome === 'ios') {
+              showToast('Tap Share → Add to Home Screen to install AetherReads.', 'info');
+            }
+          }}
         />
       )}
 

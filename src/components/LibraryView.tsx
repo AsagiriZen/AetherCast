@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookOpen,
   CheckSquare,
+  Download,
   Folder,
   FolderPlus,
   Grid,
@@ -43,6 +44,8 @@ interface LibraryViewProps {
   onAssignBookToSeries: (book: BookRecord, seriesId: string | null, volNum: number | null) => void;
   onCreateShelf: (name: string) => void;
   onDeleteBooks: (bookIds: string[]) => void;
+  canInstallApp?: boolean;
+  onInstallApp?: () => void;
 }
 
 type DisplayItem =
@@ -66,7 +69,9 @@ export default function LibraryView({
   onDeleteSeries,
   onAssignBookToSeries,
   onCreateShelf,
-  onDeleteBooks
+  onDeleteBooks,
+  canInstallApp = false,
+  onInstallApp
 }: LibraryViewProps) {
   const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
   const [activeShelfId, setActiveShelfId] = useState<string | null>(null);
@@ -333,6 +338,18 @@ export default function LibraryView({
             {libSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
           </button>
 
+          {canInstallApp && onInstallApp && (
+            <button
+              onClick={onInstallApp}
+              aria-label="Install app"
+              title="Install AetherReads"
+              className="px-2 sm:px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-[var(--text-muted)] hover:text-[var(--text)] text-xs font-medium inline-flex items-center gap-1.5 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Install</span>
+            </button>
+          )}
+
           <button
             onClick={() => {
               setThemePopoverOpen((o) => !o);
@@ -456,6 +473,17 @@ export default function LibraryView({
                 <Layers className="w-4 h-4" /> Sort: <span className="capitalize font-medium">{libSort}</span>
               </button>
               <div className="my-1 border-t border-[var(--border)]" />
+              {canInstallApp && onInstallApp && (
+                <button
+                  onClick={() => {
+                    onInstallApp();
+                    setLibMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-left rounded-xl hover:bg-[var(--chip-hover)] flex items-center gap-2.5 text-xs"
+                >
+                  <Download className="w-4 h-4" /> Install App
+                </button>
+              )}
               <button
                 onClick={() => {
                   onOpenSettings();
