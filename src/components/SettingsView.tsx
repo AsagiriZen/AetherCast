@@ -286,23 +286,19 @@ export default function SettingsView({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-3 transition border ${
+                  className={`w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 transition border ${
                     active
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--text)]'
+                      ? 'bg-[var(--surface-2)] border-[var(--border)] text-[var(--text)]'
                       : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--chip-bg)] hover:text-[var(--text)]'
                   }`}
                 >
-                  <span
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${
-                      active
-                        ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                        : 'bg-[var(--surface-2)] text-[var(--text-muted)]'
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? 'text-[var(--text)]' : 'text-[var(--text-dim)]'
                     }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </span>
+                  />
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold truncate">{t.label}</p>
+                    <p className="text-xs font-medium truncate">{t.label}</p>
                     <p className="text-[10px] text-[var(--text-dim)] truncate">{t.desc}</p>
                   </div>
                 </button>

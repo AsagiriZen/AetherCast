@@ -2,12 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
-  CheckCircle2,
   CheckSquare,
   Folder,
   FolderPlus,
   Grid,
-  Headphones,
   Keyboard,
   Layers,
   Library,
@@ -19,7 +17,6 @@ import {
   Plus,
   Search,
   Settings,
-  Sparkles,
   Trash2,
   Upload,
   X
@@ -283,22 +280,12 @@ export default function LibraryView({
             </button>
           )}
           {!libSearchOpen && (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-sm border border-[var(--border)]"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-              >
-                <BookOpen className="w-4 h-4" />
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
+              <BookOpen className="w-[18px] h-[18px] text-[var(--text)] shrink-0" />
               <div className="min-w-0">
-                <h1 className="text-[15px] sm:text-base font-semibold tracking-tight truncate leading-tight">
+                <h1 className="text-[15px] font-semibold tracking-tight truncate leading-tight">
                   {activeHeaderTitle}
                 </h1>
-                {!activeSeriesId && !activeShelfId && (
-                  <p className="text-[10px] text-[var(--text-dim)] leading-tight hidden sm:block">
-                    Full-Cast Local Audiobook Reader
-                  </p>
-                )}
               </div>
             </div>
           )}
@@ -523,60 +510,31 @@ export default function LibraryView({
           </div>
         )}
 
-        {/* Cinematic Continue Reading Spotlight */}
+        {/* Minimalist Continue Reading Card (flat hairline, zero glow/blur) */}
         {heroBook && (
-          <section className="relative rounded-3xl overflow-hidden border border-[var(--border)] hover:border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-elevated)] transition-all">
-            {/* Subtle blurred cover ambient backdrop */}
-            <img
-              src={heroBook.coverDataUrl}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover blur-3xl scale-125 opacity-[0.18] pointer-events-none select-none"
-            />
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{
-                background:
-                  'linear-gradient(120deg, var(--surface) 0%, transparent 55%, var(--glow) 100%)'
-              }}
-            />
-            <div className="relative z-10 p-5 sm:p-7 flex flex-col sm:flex-row items-start sm:items-center gap-5 sm:gap-7">
+          <section className="rounded-xl border border-[var(--border)] hover:border-[var(--border-strong)] bg-[var(--surface)] transition-colors">
+            <div className="p-4 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center gap-5 sm:gap-6">
               <button
                 onClick={() => onOpenBook(heroBook)}
-                className="group relative shrink-0 rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/15 focus-visible:outline-none"
+                className="group relative shrink-0 rounded-lg overflow-hidden border border-[var(--border)] focus-visible:outline-none"
               >
                 <img
                   src={heroBook.coverDataUrl}
                   alt={heroBook.title}
                   loading="lazy"
                   decoding="async"
-                  className="w-24 h-36 sm:w-28 sm:h-[168px] object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                  className="w-20 h-[120px] sm:w-24 sm:h-36 object-cover transition-opacity group-hover:opacity-90"
                 />
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition flex items-center justify-center">
-                  <span className="w-10 h-10 rounded-full bg-black/65 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition backdrop-blur-sm">
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  </span>
-                </div>
               </button>
 
-              <div className="flex-1 min-w-0 space-y-2.5 w-full">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    <Headphones className="w-3 h-3" /> Continue Reading
-                  </span>
-                  {heroAnalyzed > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--chip-bg)] border border-[var(--border)] text-[10px] font-medium text-[var(--text-muted)]">
-                      <Sparkles className="w-3 h-3" style={{ color: 'var(--accent-2)' }} />
-                      {heroAnalyzed} ch. cast ready
-                    </span>
-                  )}
-                </div>
+              <div className="flex-1 min-w-0 space-y-2 w-full">
+                <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--text-dim)]">
+                  Continue Reading
+                  {heroAnalyzed > 0 ? ` · ${heroAnalyzed} ch. cast ready` : ''}
+                </p>
 
-                <div className="space-y-1">
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight line-clamp-2 leading-tight">
+                <div className="space-y-0.5">
+                  <h2 className="text-xl sm:text-2xl font-semibold tracking-tight line-clamp-2 leading-tight">
                     {heroBook.title}
                   </h2>
                   <p className="text-xs sm:text-sm text-[var(--text-muted)] truncate">
@@ -584,19 +542,16 @@ export default function LibraryView({
                   </p>
                 </div>
 
-                <div className="pt-1 space-y-1.5 max-w-md">
+                <div className="pt-1 space-y-1.5 max-w-sm">
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                    <span className="font-medium text-[var(--text)]">
-                      Chapter {(heroBook.currentChapterIndex || 0) + 1}{' '}
-                      <span className="text-[var(--text-dim)] font-normal">
-                        of {heroBook.totalChapters}
-                      </span>
+                    <span>
+                      Ch. {(heroBook.currentChapterIndex || 0) + 1} of {heroBook.totalChapters}
                     </span>
-                    <span className="font-mono">
+                    <span className="font-mono text-[var(--text-dim)]">
                       {heroPct}%{heroRemaining > 0 ? ` · ${heroRemaining} left` : ''}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--chip-hover)] overflow-hidden">
+                  <div className="h-1 rounded-full bg-[var(--chip-hover)] overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{ width: `${Math.max(4, heroPct)}%`, backgroundColor: 'var(--accent)' }}
@@ -604,16 +559,16 @@ export default function LibraryView({
                   </div>
                 </div>
 
-                <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                <div className="pt-2 flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => onOpenBook(heroBook)}
-                    className="px-5 py-2.5 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-2"
+                    className="px-4 py-2 rounded-lg ar-btn-accent text-xs font-medium inline-flex items-center gap-2"
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" /> Resume Reading
+                    <Play className="w-3.5 h-3.5 fill-current" /> Resume
                   </button>
                   <button
                     onClick={onImportClick}
-                    className="px-4 py-2.5 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--border)] text-xs font-medium inline-flex items-center gap-1.5 transition"
+                    className="px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 transition"
                   >
                     <Upload className="w-3.5 h-3.5" /> Import EPUB
                   </button>
@@ -623,34 +578,19 @@ export default function LibraryView({
           </section>
         )}
 
-        {/* Quick Library Pulse Strip (compact reading overview) */}
+        {/* Quiet Single-Line Library Summary */}
         {!activeSeriesId && books.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {[
-              { label: 'Total Books', val: statusCounts.all, icon: BookOpen },
-              { label: 'Reading Now', val: statusCounts.reading, icon: Headphones },
-              { label: 'Finished', val: statusCounts.finished, icon: CheckCircle2 },
-              { label: 'Cast Ready', val: statusCounts.castReady, icon: Sparkles }
-            ].map((stat) => {
-              const Icon = stat.icon;
-              return (
-                <div
-                  key={stat.label}
-                  className="px-3.5 py-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3"
-                >
-                  <div
-                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-base font-bold leading-none font-mono">{stat.val}</p>
-                    <p className="text-[10px] text-[var(--text-dim)] mt-1 truncate">{stat.label}</p>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)] text-xs text-[var(--text-muted)]">
+            <h2 className="font-medium text-[var(--text)]">Library</h2>
+            <p className="font-mono text-[11px] text-[var(--text-dim)]">
+              {statusCounts.all} {statusCounts.all === 1 ? 'book' : 'books'}
+              {' · '}
+              {statusCounts.reading} reading
+              {' · '}
+              {statusCounts.finished} finished
+              {' · '}
+              {statusCounts.castReady} cast ready
+            </p>
           </div>
         )}
 
@@ -799,25 +739,25 @@ export default function LibraryView({
                     }}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => setActiveSeriesId(item.series.id)}
-                    className="group text-left relative pt-2.5 rounded-2xl transition-transform duration-200 hover:-translate-y-0.5"
+                    className="group text-left relative pt-2 rounded-xl"
                   >
-                    <div className="absolute top-0 left-3.5 right-3.5 h-4 rounded-t-xl bg-[var(--surface-3)] border border-[var(--border)]" />
-                    <div className="absolute top-1.5 left-2 right-2 h-4 rounded-t-xl bg-[var(--surface-2)] border border-[var(--border)]" />
-                    <div className="relative rounded-2xl overflow-hidden ar-card">
+                    <div className="absolute top-0 left-3 right-3 h-3 rounded-t-lg bg-[var(--surface-3)] border border-[var(--border)]" />
+                    <div className="absolute top-1 left-1.5 right-1.5 h-3 rounded-t-lg bg-[var(--surface-2)] border border-[var(--border)]" />
+                    <div className="relative rounded-xl overflow-hidden ar-card">
                       <div className="aspect-[2/3] relative overflow-hidden">
                         <img
                           src={topBook.coverDataUrl}
                           alt={item.series.name}
                           loading="lazy"
                           decoding="async"
-                          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                          className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
                         />
-                        <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-semibold backdrop-blur-md">
+                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-medium">
                           {item.books.length} vols
                         </span>
                       </div>
-                      <div className="p-3">
-                        <h3 className="text-[13px] font-semibold line-clamp-2 leading-snug">
+                      <div className="p-2.5">
+                        <h3 className="text-[13px] font-medium line-clamp-2 leading-snug">
                           {item.series.name}
                         </h3>
                         <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
@@ -839,8 +779,8 @@ export default function LibraryView({
               return (
                 <div
                   key={b.bookId}
-                  className={`group rounded-2xl overflow-hidden ar-card relative transition-all duration-200 hover:-translate-y-0.5 ${
-                    isSel ? 'ring-2 ring-[var(--accent)]' : ''
+                  className={`group rounded-xl overflow-hidden ar-card relative ${
+                    isSel ? 'ring-1 ring-[var(--accent)]' : ''
                   }`}
                 >
                   <button
@@ -868,27 +808,15 @@ export default function LibraryView({
                         alt={b.title}
                         loading="lazy"
                         decoding="async"
-                        className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                        className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition pointer-events-none" />
                       {b.volumeNumber && (
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/70 text-[10px] font-semibold text-white backdrop-blur-md">
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white">
                           Vol. {b.volumeNumber}
                         </span>
                       )}
-                      {hasCast && (
-                        <span
-                          title="Cast script ready"
-                          className="absolute bottom-3 left-2.5 px-2 py-0.5 rounded-full bg-black/70 text-[9px] font-semibold text-white backdrop-blur-md inline-flex items-center gap-1"
-                        >
-                          <Sparkles className="w-2.5 h-2.5 text-amber-300" /> Cast
-                        </span>
-                      )}
-                      <span className="absolute bottom-3 right-2.5 px-2 py-0.5 rounded-full bg-black/70 text-[9px] font-mono text-white/95 backdrop-blur-md">
-                        {pct > 0 ? `${pct}%` : `Ch. ${(b.currentChapterIndex || 0) + 1}`}
-                      </span>
                       {pct > 0 && (
-                        <div className="absolute bottom-0 inset-x-0 h-1 bg-black/45">
+                        <div className="absolute bottom-0 inset-x-0 h-[3px] bg-black/50">
                           <div
                             className="h-full"
                             style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
@@ -896,15 +824,16 @@ export default function LibraryView({
                         </div>
                       )}
                     </div>
-                    <div className="p-3">
-                      <h3 className="text-[13px] font-semibold line-clamp-2 leading-snug">
+                    <div className="p-2.5">
+                      <h3 className="text-[13px] font-medium line-clamp-2 leading-snug">
                         {b.title}
                       </h3>
                       <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                         {b.author}
                       </p>
                       <p className="text-[10px] text-[var(--text-dim)] font-mono mt-1.5">
-                        Ch. {(b.currentChapterIndex || 0) + 1} / {b.totalChapters}
+                        Ch. {(b.currentChapterIndex || 0) + 1}/{b.totalChapters}
+                        {hasCast ? ' · Cast' : ''}
                       </p>
                     </div>
                   </button>

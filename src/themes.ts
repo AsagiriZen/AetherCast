@@ -55,7 +55,7 @@ export const APP_ACCENTS: AppAccentMeta[] = [
 ];
 
 export const APP_THEMES: AppThemeMeta[] = [
-  { id: 'obsidian', name: 'Obsidian', tagline: 'Dark · Coral', mode: 'dark', surfaceMode: 'dark', bg: '#0E1014', surface: '#161920', surface2: '#1E232D', accent: '#F07178', accent2: '#60A5FA', text: '#F1F5F9', readerTheme: 'darkgrey' },
+  { id: 'obsidian', name: 'Obsidian', tagline: 'Dark · Mono', mode: 'dark', surfaceMode: 'dark', bg: '#0F0F11', surface: '#17171A', surface2: '#202024', accent: '#E4E4E7', accent2: '#A1A1AA', text: '#F4F4F5', readerTheme: 'darkgrey' },
   { id: 'midnight', name: 'Midnight', tagline: 'Indigo · Sky', mode: 'dark', surfaceMode: 'dark', bg: '#0B1020', surface: '#121A31', surface2: '#1B2645', accent: '#60A5FA', accent2: '#A78BFA', text: '#E6ECF5', readerTheme: 'custom' },
   { id: 'catppuccin', name: 'Catppuccin', tagline: 'Soft · Lavender', mode: 'dark', surfaceMode: 'soft', bg: '#1E1E2E', surface: '#26263A', surface2: '#313244', accent: '#CBA6F7', accent2: '#F5C2E7', text: '#CDD6F4', readerTheme: 'custom' },
   { id: 'nord', name: 'Nord', tagline: 'Soft · Frost', mode: 'dark', surfaceMode: 'soft', bg: '#242933', surface: '#2E3440', surface2: '#3B4252', accent: '#88C0D0', accent2: '#81A1C1', text: '#ECEFF4', readerTheme: 'custom' },
@@ -127,9 +127,9 @@ export function applyAppThemeToDom(
     const hover = shiftHexBrightness(accent, mode === 'light' ? -18 : 16);
     root.style.setProperty('--accent', accent);
     root.style.setProperty('--accent-hover', hover);
-    root.style.setProperty('--accent-soft', hexToRgba(accent, mode === 'light' ? 0.12 : 0.17));
+    root.style.setProperty('--accent-soft', hexToRgba(accent, mode === 'light' ? 0.09 : 0.12));
     root.style.setProperty('--accent-ink', ink);
-    root.style.setProperty('--glow', hexToRgba(accent, mode === 'light' ? 0.14 : 0.18));
+    root.style.setProperty('--glow', 'transparent');
   } else {
     root.style.removeProperty('--accent');
     root.style.removeProperty('--accent-hover');

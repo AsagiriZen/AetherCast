@@ -22,15 +22,20 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/library.png" alt="AetherReads Library View (Catppuccin Theme)" width="100%" />
+  <img src="docs/images/library.png" alt="AetherReads Redesigned Home Library View" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/images/reader.png" alt="AetherReads Two-Page Book Spread Reader (Sepia Theme)" width="49%" />
-  <img src="docs/images/themes.png" alt="AetherReads 8 Curated App Themes in Settings" width="49%" />
+  <img src="docs/images/reader.png" alt="AetherReads Two-Page Book Spread Reader" width="49%" />
+  <img src="docs/images/cast-studio.png" alt="AetherReads 4-Tab Cast and Voices Studio Drawer" width="49%" />
 </p>
 
-> **Composable Theme System:** **5 Surface Modes** (`Light`, `Warm`, `Soft`, `Dark`, `OLED`) × **10 Accent Colors** (+ custom hex picker) **+ 8 Quick Presets** (`Obsidian`, `Midnight`, `Catppuccin`, `Nord`, `Forest`, `Sepia`, `Paper`, `OLED Black`), with automatic WCAG-contrast button ink and synced reader pages.
+<p align="center">
+  <img src="docs/images/themes.png" alt="AetherReads 5-Tab Settings — Appearance and Composable Theme Customizer" width="49%" />
+  <img src="docs/images/settings-ai.png" alt="AetherReads 5-Tab Settings — External AI Full-Book Script Builder" width="49%" />
+</p>
+
+> **Composable Theme System:** **5 Surface Modes** (`Light`, `Warm`, `Soft`, `Dark`, `OLED`) × **10 Accent Colors** (+ custom hex picker) **+ 8 Quick Presets** (`Obsidian`, `Midnight`, `Catppuccin`, `Nord`, `Forest`, `Sepia`, `Paper`, `OLED Black`), with automatic WCAG-contrast button ink and unified CSS-variable theming across Library, Reader, Settings, and Cast Studio.
 
 ---
 
@@ -58,21 +63,25 @@
   - Whispers: subtle softening
   - FX are applied live **and** baked into newly cached/downloaded offline WAV files via `OfflineAudioContext`.
 - **Real CC0 Foley SFX engine** (cough, sword clash, thunder, rumble, explosion, `swoosh`/`whoosh`/`fwoosh`, Korean onomatopoeia) with surrounding-sentence context checks (e.g., skips `kugugugu` near laughter).
-- **Ambient Scene Soundscapes** (12 environments: `rain`, `storm`, `snow`, `wind`, `fire`, `cave`, `forest`, `river`, `night`, `battle`, `temple`, `crowd`) with automatic scene detection, manual override, and volume control.
+- **Ambient Scene Soundscapes** (**18 environments**: `rain`, `storm`, `snow`, `wind`, `fire`, `cave`, `forest`, `river`, `night`, `battle`, `temple`, `crowd`, `sandstorm`, `library`, `cafe`, `medieval_city`, `tavern`, `dungeon`) with automatic scene detection, manual override, voice-activity ducking, and speech-frequency EQ carve so ambience stays softly underneath dialogue.
 - **Player conveniences**: Live playback speed pill (`0.85x`–`2.0x` + `+`/`-` shortcuts), sleep timer / end-of-chapter pause with 5s fade-out (fading voices and ambience together), and Wi-Fi background auto-caching (strictly local Phonon/Kokoro).
 
 ### AI Speaker Attribution & Cast Studio
 - **BYOK free LLM providers** (Google AI Studio Gemini, Groq, OpenRouter) stored strictly in `localStorage`, plus a deterministic local JS heuristic fallback for offline use.
 - **Built for 1,000+ chapter web novels**: Rolling 10-chapter batches, 1 chapter per API call, polite pacing + exponential backoff on HTTP 429, index-only JSON Schema tagging, sliding cast window, and `ACTIVE_PAIR` cross-chapter conversation memory.
 - **Scene-level conversation memory**: Tracks `sceneCast` + `activePartner` across inner monologues and silence beats, resetting only on explicit scene breaks or long gaps, and classifies chapter ambient environment (`env`) directly from context.
-- **Cast Drawer (`Cast | QA Review | Glossary`)**:
-  - Dialogue QA Review flags unattributed lines and 6+ same-speaker streaks with quick dropdown reassignment.
-  - One-click **AI Re-analyze This Chapter** (`llm-override`, works even on preset books).
-  - 10-step undo stack for speaker edits & character merges.
-  - **Pronunciation Dictionary (Glossary)** applied strictly before TTS (display text is untouched), with RToC cultivation defaults.
-  - Spoiler-safe cast filter (`firstSeenChapter`), First/Last-Appearance chapter jump pills, and zero-text Cast Preset Export/Import JSON.
+- **External AI Full-Book Script Builder (`.json` / `.json.gz`)**:
+  - One-click **Copy Full-EPUB Prompt** (pre-filled with your book's title, author, chapter list, live 30 Gemini / 28 Kokoro / 26 Phonon voice catalogs, 18 ambient scenes, SFX kinds, POV/narrator merge rules, and chunking rules for 1,000+ chapter web novels) for Gemini, ChatGPT, Claude, or any chatbot.
+  - Upload (`.json` / `.json.gz`) or paste returned bundles right inside **Settings → AI Casting** or **Cast & Voices → Script**. Bundles merge chapter-by-chapter and store lazily in **OPFS** with zero memory bloat and zero API calls.
+- **Cast & Voices Studio (`Cast | Script | QA | Glossary`)**:
+  - Compact character cards with minimalist monochrome avatars, inline voice selectors, quick Play / AI / Lock controls, and expandable tuning sliders (Speed, Pitch, Voice Depth `-8..+4 st`, Beast preset, aliases, and First/Last-Appearance chapter jump links).
+  - **Script tab**: External AI bundle import/copy, AI Voice Finder, POV & Narrator Merge, Gemini TTS model switcher, rolling batch runner, and offline audio downloads.
+  - **QA tab**: Dialogue QA Review flagging unattributed lines and 6+ same-speaker streaks with inline speaker reassignment + one-click **AI Re-analyze This Chapter** (`llm-override`).
+  - **Glossary tab**: Pronunciation Dictionary applied strictly before TTS (display text is untouched), plus a 10-step undo stack, spoiler-safe cast filter, collapsible manual merge bar, and zero-text Cast Preset Export/Import JSON.
 
 ### Reader & Storage
+- **Minimalist Home Library**: Flat hairline *Continue Reading* card, single-line library summary (`books · reading · finished · cast ready`), filter & sort bar, inline shelf chips, clean 2:3 book covers with progress indicators, stacked series cards, grid/list views, and multi-select batch actions.
+- **5-Tab Settings Panel** (`Appearance`, `Voice & TTS`, `Sound & FX`, `AI Casting`, `Storage & App`) with collapsible Gemini Quota & Smart Splice options, live daily PT usage meter, and a built-in SFX library browser.
 - **Lazy random-access EPUB loading** via `foliate-js` + `@zip.js/zip.js` (never loads the entire book into memory).
 - **Responsive layouts**: Auto (2-page Book Spread on desktop, Infinite Scroll on mobile), custom themes, Bionic Reading, TTS Focus Dim, auto-scroll, footnotes, highlights & notes, bookmarks, illustration lightbox, and full keyboard shortcuts (`?`).
 - **Full-EPUB lazy search** across all unloaded chapters with progress bar & cancel.

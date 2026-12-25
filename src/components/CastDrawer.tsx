@@ -155,10 +155,14 @@ function getInitials(name: string): string {
   return (parts[0] || '?').slice(0, 2).toUpperCase();
 }
 
-function avatarClasses(gender?: 'M' | 'F' | 'U'): string {
-  if (gender === 'F') return 'bg-rose-500/15 text-rose-400 border-rose-500/25';
-  if (gender === 'M') return 'bg-sky-500/15 text-sky-400 border-sky-500/25';
-  return 'bg-amber-500/15 text-amber-400 border-amber-500/25';
+function avatarClasses(_gender?: 'M' | 'F' | 'U'): string {
+  return 'bg-[var(--surface-2)] text-[var(--text-muted)] border-[var(--border)]';
+}
+
+function genderDotColor(gender?: 'M' | 'F' | 'U'): string {
+  if (gender === 'F') return 'bg-rose-400/80';
+  if (gender === 'M') return 'bg-sky-400/80';
+  return 'bg-[var(--text-dim)]';
 }
 
 const INPUT_CLS =
@@ -231,11 +235,16 @@ const CharacterCard = memo(function CharacterCard({
       {/* Compact Identity Row */}
       <div className="flex items-center gap-2.5">
         <div
-          className={`w-8 h-8 rounded-xl border text-[10px] font-bold flex items-center justify-center shrink-0 ${avatarClasses(
+          className={`relative w-8 h-8 rounded-lg border text-[10px] font-semibold flex items-center justify-center shrink-0 ${avatarClasses(
             c.traits?.gender
           )}`}
         >
           {getInitials(c.canonicalName)}
+          <span
+            className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--surface)] ${genderDotColor(
+              c.traits?.gender
+            )}`}
+          />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -833,16 +842,11 @@ export default function CastDrawer({
       data-no-swipe="true"
     >
       <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={onClose} />
-      <aside className="relative z-10 w-[410px] max-w-[95vw] h-[100dvh] bg-[var(--bg)] text-[var(--text)] border-l border-[var(--border)] px-3.5 pt-[max(0.9rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col shadow-2xl will-change-transform">
+      <aside className="relative z-10 w-[400px] max-w-[95vw] h-[100dvh] bg-[var(--bg)] text-[var(--text)] border-l border-[var(--border)] px-3.5 pt-[max(0.9rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col will-change-transform">
         {/* Clean Header */}
         <div className="flex items-center justify-between pb-3 mb-2.5 border-b border-[var(--border)] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-            >
-              <Users className="w-4 h-4" />
-            </div>
+            <Users className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
             <div className="min-w-0">
               <h2 className="font-semibold text-sm leading-tight truncate">Cast &amp; Voices</h2>
               <p className="text-[10px] text-[var(--text-dim)] truncate">
@@ -1041,14 +1045,7 @@ export default function CastDrawer({
               <div className="p-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] text-xs space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 text-[10px] font-bold"
-                      style={{
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--accent)',
-                        borderColor: 'var(--border)'
-                      }}
-                    >
+                    <div className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] flex items-center justify-center shrink-0 text-[10px] font-semibold">
                       N
                     </div>
                     <div className="min-w-0">

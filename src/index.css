@@ -2,27 +2,27 @@
 
 :root,
 [data-app-theme="obsidian"] {
-  --bg: #0e1014;
-  --surface: #161920;
-  --surface-2: #1e232d;
-  --surface-3: #272d3a;
-  --header-bg: rgba(14, 16, 20, 0.82);
+  --bg: #0f0f11;
+  --surface: #17171a;
+  --surface-2: #202024;
+  --surface-3: #2a2a30;
+  --header-bg: rgba(15, 15, 17, 0.88);
   --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #f1f5f9;
-  --text-muted: rgba(241, 245, 249, 0.68);
-  --text-dim: rgba(241, 245, 249, 0.45);
-  --accent: #f07178;
-  --accent-hover: #f4848a;
-  --accent-soft: rgba(240, 113, 120, 0.15);
-  --accent-ink: #ffffff;
-  --accent-2: #60a5fa;
-  --chip-bg: rgba(255, 255, 255, 0.06);
-  --chip-hover: rgba(255, 255, 255, 0.11);
-  --shadow-card: 0 6px 24px -10px rgba(0, 0, 0, 0.55);
-  --shadow-elevated: 0 18px 48px -12px rgba(0, 0, 0, 0.72);
-  --kbd-bg: #262c38;
-  --glow: rgba(240, 113, 120, 0.16);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text: #f4f4f5;
+  --text-muted: rgba(244, 244, 245, 0.68);
+  --text-dim: rgba(244, 244, 245, 0.44);
+  --accent: #e4e4e7;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.08);
+  --accent-ink: #111113;
+  --accent-2: #a1a1aa;
+  --chip-bg: rgba(255, 255, 255, 0.05);
+  --chip-hover: rgba(255, 255, 255, 0.1);
+  --shadow-card: none;
+  --shadow-elevated: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  --kbd-bg: #27272a;
+  --glow: transparent;
   color-scheme: dark;
 }
 
@@ -434,18 +434,17 @@ textarea:focus-visible,
 [data-theme-mode="light"] .text-\[\#ECECEC\] kbd,
 [data-theme-mode="light"] kbd { color: var(--text) !important; }
 
-/* Reusable refined UI utility classes */
+/* Reusable minimalist UI utility classes (flat hairline surfaces, zero neon glow) */
 .ar-header {
   background: var(--header-bg);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
 
 .ar-surface {
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
 }
 
 .ar-surface-elevated {
@@ -457,27 +456,22 @@ textarea:focus-visible,
 .ar-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .ar-card:hover {
-  transform: translateY(-2px);
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-elevated);
 }
 
 .ar-pill {
-  background: var(--chip-bg);
+  background: transparent;
   border: 1px solid var(--border);
   color: var(--text-muted);
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
 .ar-pill:hover {
-  background: var(--chip-hover);
+  background: var(--chip-bg);
   color: var(--text);
 }
 
@@ -485,22 +479,20 @@ textarea:focus-visible,
   background: var(--accent);
   border: 1px solid transparent;
   color: var(--accent-ink);
-  box-shadow: 0 4px 14px -4px var(--glow);
 }
 
 .ar-btn-accent {
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 6px 18px -6px var(--accent);
-  transition: background-color 150ms ease, transform 120ms ease, filter 150ms ease;
+  transition: opacity 150ms ease, transform 120ms ease;
 }
 
 .ar-btn-accent:hover {
-  filter: brightness(1.06);
+  opacity: 0.9;
 }
 
 .ar-btn-accent:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
 }
 
 .ar-input {
@@ -511,23 +503,21 @@ textarea:focus-visible,
 }
 
 .ar-input:focus {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
   outline: none;
 }
 
 .ar-mini-player {
   background: var(--header-bg);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-elevated);
   color: var(--text);
 }
 
 .ar-hero-glow {
-  background:
-    radial-gradient(600px circle at 10% 0%, var(--glow), transparent 65%),
-    var(--surface);
+  background: var(--surface);
 }
 
 /* Literary two-column paginated spread styling
