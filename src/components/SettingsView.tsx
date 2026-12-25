@@ -449,10 +449,10 @@ export default function SettingsView({
                   </div>
 
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span>Don&apos;t split Gemini chunks on SFX</span>
+                    <span>Don&apos;t split Gemini chunks on SFX (saves API calls, reads SFX aloud)</span>
                     <input
                       type="checkbox"
-                      checked={voiceSettings.geminiSkipSfxSplit !== false}
+                      checked={!!voiceSettings.geminiSkipSfxSplit}
                       onChange={(e) => setVoiceSettings((v) => ({ ...v, geminiSkipSfxSplit: e.target.checked }))}
                       className="accent-[#F07178] w-4 h-4"
                     />

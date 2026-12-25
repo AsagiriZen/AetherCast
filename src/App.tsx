@@ -137,7 +137,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   geminiHybridLocalEngine: 'phonon',
   geminiCustomRpdLimit: 0,
   geminiMaxChunkChars: 4200,
-  geminiSkipSfxSplit: true,
+  geminiSkipSfxSplit: false,
   geminiDisableSplitFallback: true,
   modeFxEnabled: true,
   modeFxIntensity: 1.0,
@@ -209,9 +209,18 @@ export default function App() {
   const [aiSettings, setAiSettings] = useState<AiSettings>(() =>
     readStored('aether_ai_v3', DEFAULT_AI_SETTINGS)
   );
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() =>
-    readStored('aether_voice_v3', DEFAULT_VOICE_SETTINGS)
-  );
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => {
+    const loaded = readStored('aether_voice_v3', DEFAULT_VOICE_SETTINGS);
+    try {
+      if (!localStorage.getItem('aether_sfx_split_fix_v1')) {
+        loaded.geminiSkipSfxSplit = false;
+        localStorage.setItem('aether_sfx_split_fix_v1', '1');
+      }
+    } catch {
+      // Ignore
+    }
+    return loaded;
+  });
 
   // Gemini Live Model Discovery & Failover State (persisted so scanned 3.x models survive reloads!)
   const [geminiTextPool, setGeminiTextPool] = useState<ModelEntry[]>(() => {

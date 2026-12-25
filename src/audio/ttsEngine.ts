@@ -2415,7 +2415,7 @@ export class FullCastAudioEngine {
     const geminiChars = Math.max(1200, Math.min(4800, this.config.voiceSettings.geminiMaxChunkChars || 4200));
     const maxChunkChars = isGemini ? geminiChars : isOrpheus ? 185 : isKokoro ? 180 : 420;
     const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
-    const geminiSkipSfxSplit = isGemini && this.config.voiceSettings.geminiSkipSfxSplit !== false;
+    const geminiSkipSfxSplit = isGemini && !!this.config.voiceSettings.geminiSkipSfxSplit;
     const isolateSfx = this.config.voiceSettings.sfxEnabled !== false && !geminiSkipSfxSplit;
     const allowMulti = isGemini && !this.config.voiceSettings.geminiHybridMode && this.config.voiceSettings.geminiMultiSpeakerMode !== 'per_speaker';
     const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, allowMulti, isolateSfx, { maxMultiTurns: 24 });
