@@ -441,6 +441,16 @@ function normalizePeak(pcm: Float32Array, peak = 0.86): Float32Array {
 }
 
 // Render real CC0 clips into one mono Float32Array (multi-take double-coughs, layered sword fights, booms, etc.)
+let sfxMasterVolume = 1.0;
+
+export function setSfxMasterVolume(vol: number) {
+  sfxMasterVolume = Math.max(0, Math.min(1.5, Number.isFinite(vol) ? vol : 1.0));
+}
+
+export function getSfxMasterVolume(): number {
+  return sfxMasterVolume;
+}
+
 export async function renderRealSfxPcm(
   match: SfxMatch,
   ctx: AudioContext,
@@ -542,7 +552,13 @@ export async function renderRealSfxPcm(
   for (const l of layers) {
     mixInto(out, l.pcm, Math.floor(l.startSec * sampleRate), l.gain);
   }
-  return { pcm: normalizePeak(out, 0.86), sampleRate };
+  const scaled = normalizePeak(out, 0.86);
+  if (Math.abs(sfxMasterVolume - 1.0) > 0.01) {
+    for (let i = 0; i < scaled.length; i++) {
+      scaled[i] = Math.max(-0.98, Math.min(0.98, scaled[i] * sfxMasterVolume));
+    }
+  }
+  return { pcm: scaled, sampleRate };
 }
 
 export const detectStandaloneSfx = detectContextualSfx;

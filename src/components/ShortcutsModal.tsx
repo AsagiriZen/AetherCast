@@ -5,6 +5,7 @@ interface ShortcutsModalProps {
   open: boolean;
   onClose: () => void;
   context: 'library' | 'reader' | 'settings';
+  onOpenGuide?: () => void;
 }
 
 const READER_GROUPS = [
@@ -23,8 +24,13 @@ const READER_GROUPS = [
     title: 'Audio, Layout & Controls',
     items: [
       { keys: 'P', desc: 'Toggle Full-Cast Audio (Read Aloud) Play / Pause' },
+      { keys: 'R', desc: 'Jump back to active narration line / chapter' },
+      { keys: 'E', desc: 'Quick Fix Speaker on currently playing line' },
+      { keys: 'W', desc: 'Toggle full-screen Listen & Follow focus mode' },
+      { keys: 'M', desc: 'Toggle Ambient Soundscape on / off' },
+      { keys: 'Q', desc: 'Cycle Sleep Timer (Off / 15m / 30m / 60m / Ch.)' },
       { keys: 'A', desc: 'Toggle smooth Auto-Scroll' },
-      { keys: '+ / -', desc: 'Adjust Auto-Scroll speed (or TTS speed when active)' },
+      { keys: '+ / -', desc: 'Adjust TTS speed (0.5x–3x) or Auto-Scroll / text size' },
       { keys: 'L', desc: 'Toggle Book Spread (Paginated) ↔ Infinite Scroll' },
       { keys: 'F', desc: 'Toggle Fullscreen' },
       { keys: 'H', desc: 'Show / Hide reader bars' },
@@ -53,12 +59,13 @@ const LIBRARY_GROUPS = [
       { keys: 'I', desc: 'Import .epub files' },
       { keys: 'M', desc: 'Open Library drawer' },
       { keys: 'S', desc: 'Open Settings' },
+      { keys: 'O', desc: 'Open Quick Start Guide' },
       { keys: '?', desc: 'Toggle this shortcuts guide' }
     ]
   }
 ];
 
-export default function ShortcutsModal({ open, onClose, context }: ShortcutsModalProps) {
+export default function ShortcutsModal({ open, onClose, context, onOpenGuide }: ShortcutsModalProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -123,9 +130,22 @@ export default function ShortcutsModal({ open, onClose, context }: ShortcutsModa
           ))}
         </div>
 
-        <p className="mt-4 text-[11px] text-[var(--text-dim)] text-center">
-          Press <kbd className="px-1.5 py-0.5 rounded bg-[var(--kbd-bg)] border border-[var(--border)] font-mono">?</kbd> anytime to open or close this guide.
-        </p>
+        <div className="mt-4 flex items-center justify-between gap-3 text-[11px] text-[var(--text-dim)]">
+          <span>
+            Press <kbd className="px-1.5 py-0.5 rounded bg-[var(--kbd-bg)] border border-[var(--border)] font-mono">?</kbd> anytime to open or close this guide.
+          </span>
+          {onOpenGuide && (
+            <button
+              onClick={() => {
+                onClose();
+                onOpenGuide();
+              }}
+              className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-[var(--text)] font-medium whitespace-nowrap"
+            >
+              Reopen Guide
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

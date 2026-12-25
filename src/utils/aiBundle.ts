@@ -24,6 +24,7 @@ export interface BundleCharacter {
   personality?: string;
   archetype?: string;
   voiceDescription?: string;
+  actingProfile?: string;
   geminiVoice?: string;
   kokoroVoice?: string;
   phononVoice?: string;
@@ -69,6 +70,7 @@ export interface AetherBookBundle {
   chapters?: Record<string, [number, TextSegment['mode']][]>;
   narration?: Record<string, [number, number][]>;
   environments?: Record<string, string>;
+  chapterEmotions?: Record<string, Record<string, string>>;
   sceneNotes?: Record<string, string>;
   sfxCues?: BundleSfxCue[];
   glossary?: BundleGlossaryItem[];
@@ -77,6 +79,7 @@ export interface AetherBookBundle {
 export interface StoredBookBundle extends CompactScriptsPayload {
   format: 'aetherreads-book-bundle';
   version: 1;
+  chapterEmotions?: Record<string, Record<string, string>>;
   sceneNotes?: Record<string, string>;
   sfxCues?: BundleSfxCue[];
   importedAt: number;
@@ -215,24 +218,28 @@ ${bookBlock}
    - Set \`"povMode"\` to \`"first"\` if prose uses first-person *"I/my"* (saves ~50% TTS calls by merging narrator with MC), \`"third"\` for omniscient/third-person, or \`"auto"\`.
    - For \`"first"\` person books, set \`"narratorMergedCharKey"\` to the protagonist's \`key\`. For \`"third"\`, set \`null\`.
    - Optional \`"narration"\` RLE map encodes \`[keyIdx, runCount]\` across non-dialogue paragraphs when POV shifts mid-book (e.g., MC POV vs side-character interlude).
-3. **Complete Unique Voice Casting (Age + Personality + Acoustic Depth):**
+3. **Complete Unique Voice Casting (Age + Personality + Acting Profile + Acoustic Depth):**
    - Give EVERY recurring character a **distinct, unique** voice pairing across all 3 engines (avoid reusing the same voice ID across main characters!).
-   - Match **gender**, **age** (\`"child" | "young" | "adult" | "elder"\`), **personality**, **archetype**, and **pitch/depth/speed**:
+   - Match **gender**, **age** (\`"child" | "young" | "adult" | "elder"\`), **personality**, **archetype**, **actingProfile** (short persistent Gemini acting direction e.g. \`"earnest, humble, quietly resolute delivery with restrained fatigue"\` — sent automatically on every line with 0 extra API calls!), and **pitch/depth/speed**:
      - \`"pitch"\`: \`0.7\` to \`1.4\` (default \`1.0\`)
      - \`"depth"\`: \`-8\` to \`+4\` semitones bass shift (\`0\` normal; \`-3\` to \`-6\` for ancient monsters, booming generals, demons, beasts!)
      - \`"speed"\`: \`0.7\` to \`1.5\` (\`0.90\`–\`0.95\` stoic/elder/imposing, \`1.03\`–\`1.12\` energetic/youthful)
-4. **Ambient Sound Stage Analysis (per chapter):**
+4. **Per-Chapter Scene Emotion & Acting Cues (\`chapterEmotions\`):**
+   - For EVERY chapter, analyze each active speaking character's **emotional state and scene delivery** (e.g., grief, cold sarcasm, fierce battle strain, amused teasing, trembling fear, solemn awe, ancient mockery).
+   - Output compact cues under \`"chapterEmotions": { "<chIdx>": { "<char_key>": "short 3-6 word acting direction" } }\`.
+   - AetherReads sends these automatically via \`speechMetadata.style\` — **zero extra API calls**, dramatically better acting!
+5. **Ambient Sound Stage Analysis (per chapter):**
    - Set \`"environments"\` for each chapter to the single dominant ambient scene ID (or \`"none"\` for plain indoor neutral scenes).
    - ONLY use these exact valid IDs:
      ${validAmbients}, "none"
-5. **Sound Effects (SFX) & Optional Immersion Metadata:**
+6. **Sound Effects (SFX) & Optional Immersion Metadata:**
    - AetherReads automatically intercepts standalone onomatopoeia/sound effects (e.g., *"Fwoosh!"*, *"Kuwa Kwang!"*, *"Squirm."*, *"Summon!"*) and plays real CC0 Foley audio instead of reading them aloud.
    - Populate optional \`"sfxCues"\` for book-specific/unusual sound-effect words (Korean/Chinese/Japanese romanized SFX, spells, monster sounds) mapped to our valid \`kind\` names below!
    - Valid SFX \`kind\` names & built-in triggers:
   - ${sfxKinds}
-6. **Pronunciation Glossary (optional but recommended):**
+7. **Pronunciation Glossary (optional but recommended):**
    - Add tricky names, cultivation/magic terms, titles, or non-English words in \`"glossary"\` so TTS pronounces them accurately (e.g., \`{ "pattern": "Qi", "replacement": "Chee" }\`).
-7. **Large Web Novels (500–1,500+ Chapters):**
+8. **Large Web Novels (500–1,500+ Chapters):**
    - If the entire JSON would exceed your output token limit, **NEVER truncate mid-JSON**.
    - First output **Part 1** containing the FULL metadata + \`characters\` + \`keys\` + \`glossary\` + \`sfxCues\` + \`chapters\`/\`environments\` for chapters \`0\`–\`49\` as complete, valid JSON.
    - When I reply \`"continue"\`, output **Part 2** as a complete valid JSON bundle with the same \`keys\` array and the next batch of \`chapters\`/\`environments\` (AetherReads merges uploaded JSON parts automatically!).
@@ -277,6 +284,7 @@ Output **ONLY** valid JSON (no intro, no trailing notes, no comments):
       "personality": "Earnest, resilient, calm under pressure",
       "archetype": "Protagonist / Swordsman",
       "voiceDescription": "28yo calm, warm, slightly weary resolute baritone",
+      "actingProfile": "earnest, calm, humble delivery with quiet stubborn resolve",
       "geminiVoice": "Iapetus",
       "kokoroVoice": "am_echo",
       "phononVoice": "Easton",
@@ -300,6 +308,14 @@ Output **ONLY** valid JSON (no intro, no trailing notes, no comments):
   "environments": {
     "0": "rain",
     "1": "battle"
+  },
+  "chapterEmotions": {
+    "0": {
+      "protagonist_key": "quiet, watchful, damp exhaustion"
+    },
+    "1": {
+      "protagonist_key": "fierce, breathless, strained resolve"
+    }
   },
   "sceneNotes": {
     "0": "Opening scene in rain-soaked courtyard",
@@ -460,6 +476,7 @@ export function buildCharacterRecordsFromBundle(
       aliases: mergedAliases,
       traits: { gender, age },
       voiceDescription: mergedDesc,
+      actingProfile: bc.actingProfile?.trim() || match?.actingProfile,
       voiceId: match?.voiceId || '',
       geminiVoice: bc.geminiVoice || match?.geminiVoice || gPool[idx % gPool.length].id,
       kokoroVoice: bc.kokoroVoice || match?.kokoroVoice || kPool[idx % kPool.length].id,
@@ -557,6 +574,19 @@ export function mergeStoredBundle(
     }
   }
 
+  const chapterEmotions: Record<string, Record<string, string>> = { ...(existing?.chapterEmotions || {}) };
+  if (incoming.chapterEmotions && typeof incoming.chapterEmotions === 'object') {
+    for (const [chKey, charMap] of Object.entries(incoming.chapterEmotions)) {
+      if (!charMap || typeof charMap !== 'object') continue;
+      const mergedMap: Record<string, string> = { ...(chapterEmotions[chKey] || {}) };
+      for (const [ck, cue] of Object.entries(charMap)) {
+        const cleanCue = String(cue || '').trim().slice(0, 120);
+        if (cleanCue) mergedMap[ck] = cleanCue;
+      }
+      if (Object.keys(mergedMap).length > 0) chapterEmotions[chKey] = mergedMap;
+    }
+  }
+
   const sceneNotes: Record<string, string> = { ...(existing?.sceneNotes || {}), ...(incoming.sceneNotes || {}) };
   const sfxCues: BundleSfxCue[] = [
     ...(existing?.sfxCues || []),
@@ -574,6 +604,7 @@ export function mergeStoredBundle(
       chapters,
       narration,
       environments,
+      chapterEmotions,
       sceneNotes,
       sfxCues: dedupSfx,
       importedAt: Date.now()
@@ -664,6 +695,180 @@ export function applyBundleScriptToSegments(
     if (speakerId === seg.speakerId && validMode === seg.mode) return seg;
     return { ...seg, speakerId, mode: validMode };
   });
+}
+
+export interface BundleDiffSummary {
+  newChars: number;
+  updatedChars: number;
+  chaptersCount: number;
+  environmentsCount: number;
+  emotionChaptersCount: number;
+  glossaryCount: number;
+  sfxCuesCount: number;
+  warnings: string[];
+}
+
+export function previewBundleDiff(
+  bundle: AetherBookBundle,
+  targetBook: BookRecord | null,
+  existingChars: CharacterRecord[]
+): BundleDiffSummary {
+  const existingNames = new Set<string>();
+  for (const c of existingChars) {
+    existingNames.add(normalizeName(c.canonicalName));
+    for (const al of c.aliases || []) existingNames.add(normalizeName(al));
+  }
+  let newChars = 0;
+  let updatedChars = 0;
+  for (const bc of bundle.characters || []) {
+    if (existingNames.has(normalizeName(bc.canonicalName || bc.key))) updatedChars++;
+    else newChars++;
+  }
+  const warnings: string[] = [];
+  const chEntries = Object.keys(bundle.chapters || {});
+  if (targetBook) {
+    const outOfRange = chEntries.filter((k) => Number(k) >= targetBook.totalChapters || Number(k) < 0);
+    if (outOfRange.length > 0) warnings.push(`${outOfRange.length} chapter index(es) exceed book total (${targetBook.totalChapters}).`);
+  }
+  let invalidAmb = 0;
+  for (const env of Object.values(bundle.environments || {})) {
+    const id = String(env || '').toLowerCase().trim();
+    if (id && id !== 'none' && !VALID_AMBIENT_SET.has(id as Parameters<typeof VALID_AMBIENT_SET.has>[0])) {
+      invalidAmb++;
+    }
+  }
+  if (invalidAmb > 0) warnings.push(`${invalidAmb} invalid ambient scene ID(s) will be skipped.`);
+  const maxIdx = (bundle.keys?.length || 1) - 1;
+  let badRefs = 0;
+  for (const list of Object.values(bundle.chapters || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const tup of list) {
+      if (Array.isArray(tup) && Number(tup[0]) > maxIdx) badRefs++;
+    }
+  }
+  if (badRefs > 0) warnings.push(`${badRefs} speaker index ref(s) exceed keys array (will default to Narrator).`);
+  return {
+    newChars,
+    updatedChars,
+    chaptersCount: chEntries.length,
+    environmentsCount: Object.keys(bundle.environments || {}).length,
+    emotionChaptersCount: Object.keys(bundle.chapterEmotions || {}).length,
+    glossaryCount: (bundle.glossary || []).length,
+    sfxCuesCount: (bundle.sfxCues || []).length,
+    warnings
+  };
+}
+
+// Merge multiple partial part*.json chatbot outputs into ONE clean shareable AetherBookBundle
+export function mergeMultipleBundles(bundles: AetherBookBundle[]): AetherBookBundle {
+  const keys: string[] = ['N', 'SYS', 'U_M', 'U_F'];
+  const keyIndex = new Map<string, number>();
+  keys.forEach((k, i) => keyIndex.set(k, i));
+
+  const charMap = new Map<string, BundleCharacter>();
+  const chapters: Record<string, [number, TextSegment['mode']][]> = {};
+  const narration: Record<string, [number, number][]> = {};
+  const environments: Record<string, string> = {};
+  const chapterEmotions: Record<string, Record<string, string>> = {};
+  const sceneNotes: Record<string, string> = {};
+  const sfxMap = new Map<string, BundleSfxCue>();
+  const glossMap = new Map<string, BundleGlossaryItem>();
+
+  let title: string | undefined;
+  let author: string | undefined;
+  let totalChapters = 0;
+  let povMode: AetherBookBundle['povMode'];
+  let narratorMergedCharKey: AetherBookBundle['narratorMergedCharKey'];
+  let narrator: AetherBookBundle['narrator'];
+  let boxFxStyle: AetherBookBundle['boxFxStyle'];
+  let kwangStyle: AetherBookBundle['kwangStyle'];
+  let recommendedAmbientVolume: number | undefined;
+
+  for (const b of bundles) {
+    title = title || b.title;
+    author = author || b.author;
+    totalChapters = Math.max(totalChapters, b.totalChapters || 0);
+    povMode = povMode || b.povMode;
+    if (narratorMergedCharKey === undefined && b.narratorMergedCharKey !== undefined) {
+      narratorMergedCharKey = b.narratorMergedCharKey;
+    }
+    narrator = narrator || b.narrator;
+    boxFxStyle = boxFxStyle || b.boxFxStyle;
+    kwangStyle = kwangStyle || b.kwangStyle;
+    if (recommendedAmbientVolume === undefined && typeof b.recommendedAmbientVolume === 'number') {
+      recommendedAmbientVolume = b.recommendedAmbientVolume;
+    }
+
+    for (const c of b.characters || []) {
+      const k = (c.key || c.canonicalName || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+      if (!k) continue;
+      const prev = charMap.get(k);
+      charMap.set(k, prev ? { ...prev, ...c, aliases: Array.from(new Set([...(prev.aliases || []), ...(c.aliases || [])])) } : c);
+    }
+
+    const remap = new Map<number, number>();
+    (b.keys || []).forEach((rawKey, oldIdx) => {
+      const k = String(rawKey || 'N');
+      let ni = keyIndex.get(k);
+      if (ni === undefined) {
+        ni = keys.length;
+        keys.push(k);
+        keyIndex.set(k, ni);
+      }
+      remap.set(oldIdx, ni);
+    });
+
+    for (const [chKey, list] of Object.entries(b.chapters || {})) {
+      if (!Array.isArray(list)) continue;
+      chapters[chKey] = list
+        .filter((t) => Array.isArray(t) && t.length >= 1)
+        .map((t) => [remap.get(Number(t[0]) || 0) ?? 0, VALID_MODES.has(t[1] as TextSegment['mode']) ? (t[1] as TextSegment['mode']) : 'd']);
+    }
+    for (const [chKey, runs] of Object.entries(b.narration || {})) {
+      if (!Array.isArray(runs)) continue;
+      narration[chKey] = runs
+        .filter((t) => Array.isArray(t) && t.length >= 2)
+        .map((t) => [remap.get(Number(t[0]) || 0) ?? 0, Math.max(0, Number(t[1]) || 0)]);
+    }
+    for (const [chKey, env] of Object.entries(b.environments || {})) {
+      const id = String(env || '').toLowerCase().trim();
+      if (VALID_AMBIENT_SET.has(id as Parameters<typeof VALID_AMBIENT_SET.has>[0])) environments[chKey] = id;
+    }
+    for (const [chKey, map] of Object.entries(b.chapterEmotions || {})) {
+      if (!map || typeof map !== 'object') continue;
+      chapterEmotions[chKey] = { ...(chapterEmotions[chKey] || {}), ...map };
+    }
+    Object.assign(sceneNotes, b.sceneNotes || {});
+    for (const s of b.sfxCues || []) {
+      if (s?.word && s?.kind) sfxMap.set(s.word.toLowerCase(), s);
+    }
+    for (const g of b.glossary || []) {
+      if (g?.pattern?.trim()) glossMap.set(g.pattern.trim().toLowerCase(), g);
+    }
+  }
+
+  return {
+    format: 'aetherreads-book-bundle',
+    version: 1,
+    title,
+    author,
+    totalChapters: Math.max(totalChapters, Object.keys(chapters).length),
+    povMode,
+    narratorMergedCharKey,
+    narrator,
+    boxFxStyle,
+    kwangStyle,
+    recommendedAmbientVolume,
+    characters: Array.from(charMap.values()),
+    keys,
+    chapters,
+    narration,
+    environments,
+    chapterEmotions,
+    sceneNotes,
+    sfxCues: Array.from(sfxMap.values()),
+    glossary: Array.from(glossMap.values())
+  };
 }
 
 export type { BackupScope };

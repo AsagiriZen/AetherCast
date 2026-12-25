@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignJustify, AlignLeft, ArrowLeft, Bookmark, Check,
-  ChevronLeft, ChevronRight, CloudRain, Columns, Copy, Folder, Highlighter,
-  Keyboard, List, Maximize2, MessageSquarePlus, Minimize2, Moon, MoreHorizontal,
-  Palette, Pause, PenLine, Play, ScrollText, Search, Settings,
-  SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, Volume2,
+  ChevronLeft, ChevronRight, CloudRain, Columns, Copy, Download, Folder,
+  Headphones, Highlighter, Keyboard, List, LocateFixed, Maximize2, MessageSquarePlus,
+  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, ScrollText, Search, Settings,
+  SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, UserPen, Volume2,
   X, ZoomIn, ZoomOut
 } from 'lucide-react';
 import type {
@@ -35,7 +35,47 @@ import type {
 import { AMBIENT_OPTIONS, type ResolvedAmbient } from '../audio/ambientEngine';
 import { memo } from 'react';
 import { type SpeakerVoiceInfo } from '../audio/ttsEngine';
+import { exportHighlightsToMarkdown } from '../utils/audiobookExport';
 import CastDrawer from './CastDrawer';
+import ListenFocusOverlay from './ListenFocusOverlay';
+
+const SPEED_STEPS = [0.5, 0.75, 0.85, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0];
+
+function stepPlaybackSpeed(cur: number, delta: 1 | -1): number {
+  if (delta > 0) {
+    return SPEED_STEPS.find((s) => s > cur + 0.01) ?? SPEED_STEPS[SPEED_STEPS.length - 1];
+  }
+  for (let i = SPEED_STEPS.length - 1; i >= 0; i--) {
+    if (SPEED_STEPS[i] < cur - 0.01) return SPEED_STEPS[i];
+  }
+  return SPEED_STEPS[0];
+}
+
+function speedIndexOf(cur: number): number {
+  let best = 0;
+  let bestDist = Infinity;
+  SPEED_STEPS.forEach((s, i) => {
+    const d = Math.abs(s - cur);
+    if (d < bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+function formatSpeed(rate: number): string {
+  return rate.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+interface InlineTermMatcher {
+  regex: RegExp;
+  lookup: Map<string, { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }>;
+}
 
 interface ReaderViewProps {
   activeBook: BookRecord;
@@ -74,6 +114,7 @@ interface ReaderViewProps {
       phononVoice?: string;
       kokoroVoice?: string;
       pitch?: number;
+      depth?: number;
       speed?: number;
     }
   ) => void;
@@ -91,6 +132,11 @@ interface ReaderViewProps {
   ttsPlaying: boolean;
   ttsBuffering: boolean;
   activeSegmentIdx: number;
+  narrationChapterIndex?: number;
+  narrationSegments?: TextSegment[];
+  jumpNarrationSignal?: number;
+  onJumpToNarration?: () => void;
+  onOpenGuide?: () => void;
   getSpeakerInfo: (speakerId: string) => SpeakerVoiceInfo;
   onStartTts: (fromIdx: number) => void;
   onStopTts: (closePanel?: boolean) => void;
@@ -158,7 +204,7 @@ function renderBionicText(text: string) {
   });
 }
 
-// Safely highlight saved excerpts inside a plain text string
+// Safely highlight saved excerpts, or annotate spoiler-safe character names & glossary terms
 function renderTextWithHighlights(text: string, chapterHighlights: HighlightRecord[]) {
   if (!chapterHighlights.length || !text) return text;
   const lower = text.toLowerCase();
@@ -190,6 +236,51 @@ function renderTextWithHighlights(text: string, chapterHighlights: HighlightReco
   return nodes;
 }
 
+function renderAnnotatedText(
+  text: string,
+  matcher: InlineTermMatcher | null,
+  onTermClick: (info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }, rect: DOMRect) => void
+) {
+  if (!matcher || !text) return text;
+  const nodes: React.ReactNode[] = [];
+  matcher.regex.lastIndex = 0;
+  let last = 0;
+  let count = 0;
+  let m: RegExpExecArray | null;
+  while ((m = matcher.regex.exec(text)) !== null && count < 12) {
+    if (m[0].length === 0) break;
+    const entry = matcher.lookup.get(m[0].toLowerCase());
+    if (!entry) continue;
+    if (m.index > last) nodes.push(text.slice(last, m.index));
+    const matchedText = m[0];
+    nodes.push(
+      <button
+        key={`${m.index}_${count}`}
+        type="button"
+        data-interactive="true"
+        onClick={(e) => {
+          if (window.getSelection()?.toString().trim()) return;
+          e.stopPropagation();
+          onTermClick(entry, e.currentTarget.getBoundingClientRect());
+        }}
+        className={`inline p-0 m-0 font-inherit text-inherit align-baseline cursor-pointer bg-transparent border-0 border-b border-dotted ${
+          entry.kind === 'char'
+            ? 'border-current/35 hover:border-current/80'
+            : 'border-sky-400/45 hover:border-sky-400'
+        }`}
+        title={entry.kind === 'char' ? `Who is ${entry.char.canonicalName}?` : `Glossary: ${entry.gloss.pattern}`}
+      >
+        {matchedText}
+      </button>
+    );
+    last = m.index + matchedText.length;
+    count++;
+  }
+  if (nodes.length === 0) return text;
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes;
+}
+
 interface IndexedSegment extends TextSegment {
   flatIdx: number;
 }
@@ -205,6 +296,8 @@ interface ChapterBlockViewProps {
   bionicReading?: boolean;
   ttsFocusDim?: boolean;
   spreadMaxImgHeight?: number;
+  termMatcher: InlineTermMatcher | null;
+  onTermClick: (info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }, rect: DOMRect) => void;
   onImageLoad: () => void;
   onImageClick: (src: string, alt: string) => void;
   onSegmentClick: (seg: IndexedSegment, rect: DOMRect) => void;
@@ -223,6 +316,8 @@ const ChapterBlockView = memo(function ChapterBlockView({
   bionicReading,
   ttsFocusDim,
   spreadMaxImgHeight,
+  termMatcher,
+  onTermClick,
   onImageLoad,
   onImageClick,
   onSegmentClick,
@@ -310,7 +405,11 @@ const ChapterBlockView = memo(function ChapterBlockView({
           >
             {bionicReading && !isBracketBox && chapterHighlights.length === 0
               ? renderBionicText(seg.text)
-              : renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
+              : chapterHighlights.length > 0
+                ? renderTextWithHighlights(seg.text, chapterHighlights)
+                : !isBracketBox
+                  ? renderAnnotatedText(seg.text, termMatcher, onTermClick)
+                  : seg.text}{' '}
           </span>
         );
       })}
@@ -344,6 +443,8 @@ interface ChapterContentProps {
   bionicReading?: boolean;
   ttsFocusDim?: boolean;
   spreadMaxImgHeight?: number;
+  termMatcher: InlineTermMatcher | null;
+  onTermClick: (info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }, rect: DOMRect) => void;
   chapterIndex: number;
   totalChapters: number;
   onPrevChapter: () => void;
@@ -369,6 +470,8 @@ const ChapterContent = memo(function ChapterContent({
   bionicReading,
   ttsFocusDim,
   spreadMaxImgHeight,
+  termMatcher,
+  onTermClick,
   chapterIndex,
   totalChapters,
   onPrevChapter,
@@ -394,6 +497,8 @@ const ChapterContent = memo(function ChapterContent({
           bionicReading={bionicReading}
           ttsFocusDim={ttsFocusDim}
           spreadMaxImgHeight={spreadMaxImgHeight}
+          termMatcher={termMatcher}
+          onTermClick={onTermClick}
           onImageLoad={onImageLoad}
           onImageClick={onImageClick}
           onSegmentClick={onSegmentClick}
@@ -598,6 +703,11 @@ export default function ReaderView({
   ttsPlaying,
   ttsBuffering,
   activeSegmentIdx,
+  narrationChapterIndex = chapterIndex,
+  narrationSegments = [],
+  jumpNarrationSignal = 0,
+  onJumpToNarration,
+  onOpenGuide,
   getSpeakerInfo,
   onStartTts,
   onStopTts,
@@ -648,6 +758,19 @@ export default function ReaderView({
   const [diagOpen, setDiagOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
   const [ambientOpen, setAmbientOpen] = useState(false);
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const [fixSpeakerOpen, setFixSpeakerOpen] = useState(false);
+  const [fixSpeakerFilter, setFixSpeakerFilter] = useState('');
+  const [focusOverlayOpen, setFocusOverlayOpen] = useState(false);
+  const [followNarration, setFollowNarration] = useState(true);
+  const [termTooltip, setTermTooltip] = useState<{
+    info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry };
+    x: number;
+    y: number;
+  } | null>(null);
+  const speedPillRef = useRef<HTMLButtonElement>(null);
+  const speedPopoverRef = useRef<HTMLDivElement>(null);
+  const programmaticScrollRef = useRef(false);
   const [rawSearchProgress, setRawSearchProgress] = useState<{ running: boolean; done: number; total: number }>({ running: false, done: 0, total: 0 });
   const rawSearchAbortRef = useRef<AbortController | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -840,19 +963,51 @@ export default function ReaderView({
     }, 350);
   }, [currentSpread, totalSpreads, isSpreadMode, chapterIndex, chapterLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // AUTO PAGE TURN / FOLLOW-ALONG when TTS advances to a new segment
+  // Pause follow-along whenever user switches away from narration chapter; resume on explicit Jump
   useEffect(() => {
-    if (!ttsActive || !voiceSettings.autoPageTurn) return;
+    if (ttsActive && chapterIndex !== narrationChapterIndex) {
+      setFollowNarration(false);
+    }
+  }, [chapterIndex, narrationChapterIndex, ttsActive]);
+
+  useEffect(() => {
+    if (jumpNarrationSignal > 0) {
+      setFollowNarration(true);
+    }
+  }, [jumpNarrationSignal]);
+
+  // Attach non-passive mouse-wheel listener on speed pill & popover so scrolling adjusts 0.5x–3.0x smoothly
+  const rateRef = useRef(voiceSettings.globalRate || 1.0);
+  rateRef.current = voiceSettings.globalRate || 1.0;
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = stepPlaybackSpeed(rateRef.current, e.deltaY < 0 ? 1 : -1);
+      if (onLiveSpeedChange) onLiveSpeedChange(next);
+      else setVoiceSettings((v) => ({ ...v, globalRate: next }));
+    };
+    const pill = speedPillRef.current;
+    const pop = speedPopoverRef.current;
+    pill?.addEventListener('wheel', onWheel, { passive: false });
+    pop?.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      pill?.removeEventListener('wheel', onWheel);
+      pop?.removeEventListener('wheel', onWheel);
+    };
+  }, [ttsActive, speedOpen, onLiveSpeedChange, setVoiceSettings]);
+
+  // AUTO PAGE TURN / FOLLOW-ALONG (ONLY when followNarration is ON and viewing narrationChapterIndex!)
+  useEffect(() => {
+    if (!ttsActive || !voiceSettings.autoPageTurn || !followNarration || chapterIndex !== narrationChapterIndex) return;
     const seg = chapterSegments[activeSegmentIdx];
     if (!seg) return;
     const el = document.getElementById(`seg_${seg.segmentId}`);
     if (!el) return;
 
     if (isSpreadMode && spreadArticleRef.current && spreadFrameRef.current) {
-      // Measure against the non-moving parent frame + active spread offset so CSS transitions NEVER miscalculate!
       const frameRect = spreadFrameRef.current.getBoundingClientRect();
       const firstBox = el.getClientRects()[0] || el.getBoundingClientRect();
-      // Read actual rendered translateX (even mid-transition) to recover exact untransformed column X
       const matrix = window.getComputedStyle(spreadArticleRef.current).transform;
       let tx = -currentSpreadRef.current * spreadMetrics.stepWidth;
       if (matrix && matrix !== 'none') {
@@ -871,9 +1026,11 @@ export default function ReaderView({
         setCurrentSpread(targetSpread);
       }
     } else if (!isSpreadMode) {
+      programmaticScrollRef.current = true;
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => { programmaticScrollRef.current = false; }, 600);
     }
-  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads]);
+  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, followNarration, chapterIndex, narrationChapterIndex, jumpNarrationSignal, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads]);
 
   // Turn page / chapter helpers
   const goNextPageOrChapter = useCallback(() => {
@@ -977,6 +1134,9 @@ export default function ReaderView({
   }, [autoScrollActive, autoScrollPaused, autoScrollSpeed, isSpreadMode, chapterIndex, activeBook.totalChapters, appSettings.keepScreenAwake, requestWakeLock, releaseWakeLock, setChapterIndex]);
 
   const handleManualScrollOverride = () => {
+    if (ttsActive && !programmaticScrollRef.current) {
+      setFollowNarration(false);
+    }
     if (!autoScrollActive) return;
     setAutoScrollPaused(true);
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
@@ -1010,6 +1170,7 @@ export default function ReaderView({
       }
 
       if (e.key === 'Escape') {
+        if (focusOverlayOpen) { setFocusOverlayOpen(false); return; }
         if (lightboxImg) { setLightboxImg(null); return; }
         if (customThemeModalOpen) { setCustomThemeModalOpen(false); return; }
         if (inBookSearchOpen) { setInBookSearchOpen(false); return; }
@@ -1018,8 +1179,11 @@ export default function ReaderView({
         if (aaOpen) { setAaOpen(false); return; }
         if (ambientOpen) { setAmbientOpen(false); return; }
         if (sleepOpen) { setSleepOpen(false); return; }
+        if (speedOpen) { setSpeedOpen(false); return; }
+        if (fixSpeakerOpen) { setFixSpeakerOpen(false); return; }
         if (diagOpen) { setDiagOpen(false); return; }
         if (overflowMenuOpen) { setOverflowMenuOpen(false); return; }
+        if (termTooltip) { setTermTooltip(null); return; }
         if (editingSegment) { setEditingSegment(null); return; }
         if (selectionPopover) { setSelectionPopover(null); return; }
         if (activeFootnote) { setActiveFootnote(null); return; }
@@ -1122,7 +1286,41 @@ export default function ReaderView({
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         if (ttsPlaying) onStopTts(false);
-        else onStartTts(ttsActive ? activeSegmentIdx : 0);
+        else {
+          setFollowNarration(true);
+          onStartTts(ttsActive ? (chapterIndex === narrationChapterIndex ? activeSegmentIdx : -1) : 0);
+        }
+      } else if (e.key === 'r' || e.key === 'R') {
+        if (ttsActive) {
+          e.preventDefault();
+          setFollowNarration(true);
+          onJumpToNarration?.();
+        }
+      } else if (e.key === 'e' || e.key === 'E') {
+        if (ttsActive && chapterIndex === narrationChapterIndex) {
+          e.preventDefault();
+          setFixSpeakerFilter('');
+          setFixSpeakerOpen((v) => !v);
+          setAmbientOpen(false);
+          setSleepOpen(false);
+          setSpeedOpen(false);
+          setDiagOpen(false);
+        }
+      } else if (e.key === 'w' || e.key === 'W') {
+        if (ttsActive) {
+          e.preventDefault();
+          setFocusOverlayOpen((v) => !v);
+        }
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        const nextEn = !voiceSettings.ambientEnabled;
+        onAmbientChange?.(voiceSettings.ambientMode || 'auto', nextEn, voiceSettings.ambientVolume ?? 0.34);
+        onShowToast(nextEn ? 'Ambient soundscape ON' : 'Ambient soundscape OFF');
+      } else if (e.key === 'q' || e.key === 'Q') {
+        e.preventDefault();
+        const order: Array<number | 'chapter' | null> = [null, 15, 30, 60, 'chapter'];
+        const idx = order.indexOf(sleepTimer);
+        onSetSleepTimer?.(order[(idx + 1) % order.length]);
       } else if (e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         if (isSpreadMode) {
@@ -1164,14 +1362,14 @@ export default function ReaderView({
       } else if (e.key === '+' || e.key === '=') {
         if (autoScrollActive && !isSpreadMode) setAutoScrollSpeed((s) => Math.min(10, s + 1));
         else if (ttsActive) {
-          const next = Math.min(2.0, Number(((voiceSettings.globalRate || 1.0) + 0.1).toFixed(1)));
+          const next = stepPlaybackSpeed(voiceSettings.globalRate || 1.0, 1);
           if (onLiveSpeedChange) onLiveSpeedChange(next);
           else setVoiceSettings((v) => ({ ...v, globalRate: next }));
         } else setDisplaySettings((d) => ({ ...d, textSizePct: Math.min(180, d.textSizePct + 10) }));
       } else if (e.key === '-' || e.key === '_') {
         if (autoScrollActive && !isSpreadMode) setAutoScrollSpeed((s) => Math.max(1, s - 1));
         else if (ttsActive) {
-          const next = Math.max(0.5, Number(((voiceSettings.globalRate || 1.0) - 0.1).toFixed(1)));
+          const next = stepPlaybackSpeed(voiceSettings.globalRate || 1.0, -1);
           if (onLiveSpeedChange) onLiveSpeedChange(next);
           else setVoiceSettings((v) => ({ ...v, globalRate: next }));
         } else setDisplaySettings((d) => ({ ...d, textSizePct: Math.max(70, d.textSizePct - 10) }));
@@ -1182,10 +1380,12 @@ export default function ReaderView({
   }, [
     aaOpen, activeBook.totalChapters, activeFootnote, activeSegmentIdx, ambientOpen, autoScrollActive,
     castDrawerOpen, chapterIndex, currentSpread, customThemeModalOpen, diagOpen, editingSegment,
-    goNextPageOrChapter, goPrevPageOrChapter, inBookSearchOpen, isSpreadMode, lightboxImg,
-    navDrawerOpen, onAddBookmark, onBackToLibrary, onLiveSpeedChange, onOpenSettings, onShowToast, onStartTts,
+    fixSpeakerOpen, focusOverlayOpen, goNextPageOrChapter, goPrevPageOrChapter, inBookSearchOpen, isSpreadMode, lightboxImg,
+    narrationChapterIndex, navDrawerOpen, onAddBookmark, onAmbientChange, onBackToLibrary, onJumpToNarration,
+    onLiveSpeedChange, onOpenSettings, onSetSleepTimer, onShowToast, onStartTts,
     onStopTts, overflowMenuOpen, selectionPopover, setChapterIndex, setDisplaySettings,
-    setVoiceSettings, sleepOpen, toggleFullscreen, totalSpreads, ttsActive, ttsPlaying, voiceSettings.globalRate
+    setVoiceSettings, sleepOpen, sleepTimer, speedOpen, termTooltip, toggleFullscreen, totalSpreads, ttsActive, ttsPlaying,
+    voiceSettings.ambientEnabled, voiceSettings.ambientMode, voiceSettings.ambientVolume, voiceSettings.globalRate
   ]);
 
   // Swipe gestures (angle-locked, ignored inside overlays/controls, zero per-pixel React state churn)
@@ -1344,6 +1544,53 @@ export default function ReaderView({
     setActiveFootnote(fn);
   }, []);
 
+  const handleTermClick = useCallback(
+    (
+      info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry },
+      rect: DOMRect
+    ) => {
+      setTermTooltip({
+        info,
+        x: Math.min(window.innerWidth - 268, Math.max(12, rect.left)),
+        y: Math.min(window.innerHeight - 210, Math.max(56, rect.bottom + 8))
+      });
+    },
+    []
+  );
+
+  // Single-pass spoiler-safe character name + glossary matcher (#9 & #15)
+  const termMatcher = useMemo<InlineTermMatcher | null>(() => {
+    const lookup = new Map<string, { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }>();
+    const patterns: string[] = [];
+    for (const g of glossary) {
+      if (!g.enabled || g.isRegex || !g.pattern || g.pattern.trim().length < 2) continue;
+      const key = g.pattern.trim().toLowerCase();
+      if (!lookup.has(key)) {
+        lookup.set(key, { kind: 'gloss', gloss: g });
+        patterns.push(escapeRegExp(g.pattern.trim()));
+      }
+    }
+    const safeChars = [...characters]
+      .filter((c) => (c.firstSeenChapter === undefined || c.firstSeenChapter <= chapterIndex) && c.canonicalName.trim().length >= 3)
+      .sort((a, b) => (b.lineCount || 0) - (a.lineCount || 0))
+      .slice(0, 45);
+    for (const c of safeChars) {
+      const name = c.canonicalName.trim();
+      const key = name.toLowerCase();
+      if (!lookup.has(key)) {
+        lookup.set(key, { kind: 'char', char: c });
+        patterns.push(escapeRegExp(name));
+      }
+    }
+    if (patterns.length === 0) return null;
+    patterns.sort((a, b) => b.length - a.length);
+    try {
+      return { regex: new RegExp(`\\b(?:${patterns.join('|')})\\b`, 'gi'), lookup };
+    } catch {
+      return null;
+    }
+  }, [characters, chapterIndex, glossary]);
+
   const chapterContentEl = (
     <ChapterContent
       chapterBlocks={chapterBlocks}
@@ -1351,12 +1598,14 @@ export default function ReaderView({
       chapterHighlights={chapterHighlights}
       isSpreadMode={isSpreadMode}
       isLightTheme={isLightTheme}
-      ttsActive={ttsActive}
-      activeSegmentIdx={ttsActive ? activeSegmentIdx : -1}
-      activeBlockIndex={activeBlockIndex}
+      ttsActive={ttsActive && chapterIndex === narrationChapterIndex}
+      activeSegmentIdx={ttsActive && chapterIndex === narrationChapterIndex ? activeSegmentIdx : -1}
+      activeBlockIndex={ttsActive && chapterIndex === narrationChapterIndex ? activeBlockIndex : -1}
       bionicReading={displaySettings.bionicReading}
       ttsFocusDim={displaySettings.ttsFocusDim}
       spreadMaxImgHeight={spreadMaxImgHeight}
+      termMatcher={termMatcher}
+      onTermClick={handleTermClick}
       chapterIndex={chapterIndex}
       totalChapters={activeBook.totalChapters}
       onPrevChapter={handlePrevChapter}
@@ -1393,11 +1642,14 @@ export default function ReaderView({
     if ((e.target as HTMLElement).closest('[data-interactive]')) return;
     if (window.getSelection()?.toString().trim()) return;
     setEditingSegment(null);
+    setTermTooltip(null);
     setSelectionPopover(null);
     setActiveFootnote(null);
     setAaOpen(false);
     setAmbientOpen(false);
     setSleepOpen(false);
+    setSpeedOpen(false);
+    setFixSpeakerOpen(false);
     setDiagOpen(false);
     setOverflowMenuOpen(false);
 
@@ -1641,6 +1893,17 @@ export default function ReaderView({
               >
                 <Keyboard className="w-4 h-4" /> Keyboard Shortcuts (?)
               </button>
+              {onOpenGuide && (
+                <button
+                  onClick={() => {
+                    onOpenGuide();
+                    setOverflowMenuOpen(false);
+                  }}
+                  className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+                >
+                  <Sparkles className="w-4 h-4" /> Quick Start Guide (O)
+                </button>
+              )}
               <div className="my-1 border-t border-white/10" />
               <button
                 onClick={() => {
@@ -1909,6 +2172,7 @@ export default function ReaderView({
             data-interactive="true"
             onClick={(e) => {
               e.stopPropagation();
+              if (ttsActive) setFollowNarration(false);
               goPrevPageOrChapter();
             }}
             disabled={chapterIndex === 0 && currentSpread === 0}
@@ -1960,6 +2224,7 @@ export default function ReaderView({
             data-interactive="true"
             onClick={(e) => {
               e.stopPropagation();
+              if (ttsActive) setFollowNarration(false);
               goNextPageOrChapter();
             }}
             disabled={chapterIndex >= activeBook.totalChapters - 1 && currentSpread >= totalSpreads - 1}
@@ -2086,12 +2351,18 @@ export default function ReaderView({
         </footer>
       )}
 
-      {/* Full-Cast TTS Mini-Player (positioned cleanly above footer + safe area on mobile!) */}
-      {ttsActive && (
+      {/* Full-Cast TTS Mini-Player (solid surface, free-scroll Jump button, 0.5x–3x wheel speed, Fix Speaker & Focus Mode) */}
+      {ttsActive && (() => {
+        const isViewingNarration = chapterIndex === narrationChapterIndex;
+        const activeList = isViewingNarration ? chapterSegments : narrationSegments;
+        const curSpkSeg = activeList[activeSegmentIdx] || chapterSegments[0];
+        const info = getSpeakerInfo(curSpkSeg?.speakerId || 'N');
+        const awayFromNarration = !followNarration || !isViewingNarration;
+        return (
         <div
           data-interactive="true"
           data-no-swipe="true"
-          className={`fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[560px] z-40 px-3.5 py-2.5 rounded-2xl ar-mini-player flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
+          className={`fixed inset-x-2.5 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[660px] z-40 px-3 py-2 rounded-2xl ar-mini-player flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
             !chromeVisible
               ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
               : isSpreadMode
@@ -2099,24 +2370,26 @@ export default function ReaderView({
                 : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
           }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            {(() => {
-              const info = getSpeakerInfo(chapterSegments[activeSegmentIdx]?.speakerId || 'N');
-              return (
-                <span className={`px-2 py-0.5 rounded text-[11px] font-semibold truncate max-w-[130px] ${info.badgeColor}`}>
-                  {info.name}
-                </span>
-              );
-            })()}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className={`px-2 py-0.5 rounded text-[11px] font-semibold truncate max-w-[116px] ${info.badgeColor}`}>
+              {info.name}
+            </span>
+            {!isViewingNarration && (
+              <span className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border)] text-[9px] font-mono text-[var(--text-muted)] shrink-0">
+                Ch.{narrationChapterIndex + 1}
+              </span>
+            )}
             <button
               onClick={() => {
                 if (voiceSettings.engine === 'gemini_tts') {
                   setDiagOpen((o) => !o);
                   setAmbientOpen(false);
                   setSleepOpen(false);
+                  setSpeedOpen(false);
+                  setFixSpeakerOpen(false);
                 }
               }}
-              className="text-[10px] text-white/60 hover:text-white truncate hidden sm:inline font-mono text-left"
+              className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text)] truncate hidden md:inline font-mono text-left"
               title="Tap for Gemini diagnostics & voice-switching options"
             >
               {ttsBuffering
@@ -2128,75 +2401,180 @@ export default function ReaderView({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 relative">
-            {/* Live Playback Speed Pill */}
+          <div className="flex items-center gap-0.5 sm:gap-1 relative">
+            {/* Speed Pill: click for slider popover, mouse-wheel directly adjusts 0.5x–3.0x */}
             <button
+              ref={speedPillRef}
               onClick={() => {
-                const speeds = [0.85, 1.0, 1.25, 1.5, 2.0];
-                const cur = voiceSettings.globalRate || 1.0;
-                const idx = speeds.findIndex((s) => Math.abs(s - cur) < 0.05);
-                const next = speeds[(idx + 1) % speeds.length];
-                onLiveSpeedChange?.(next);
+                setSpeedOpen((o) => !o);
+                setAmbientOpen(false);
+                setSleepOpen(false);
+                setDiagOpen(false);
+                setFixSpeakerOpen(false);
               }}
-              aria-label="Cycle playback speed"
-              title="Playback speed (click to cycle)"
-              className="px-1.5 py-1 rounded bg-white/10 hover:bg-white/15 text-[10px] font-mono"
+              aria-label="Playback speed"
+              title="Click for 0.5x–3x slider, or scroll mouse wheel"
+              className={`px-1.5 py-1 rounded text-[10px] font-mono transition ${
+                speedOpen ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-[var(--text)]'
+              }`}
             >
-              {(voiceSettings.globalRate || 1.0).toFixed(2).replace(/\.00$/, '')}x
+              {formatSpeed(voiceSettings.globalRate || 1.0)}x
             </button>
+
+            {/* One-Tap Fix Speaker (#10, hotkey E) */}
+            {isViewingNarration && (
+              <button
+                onClick={() => {
+                  setFixSpeakerFilter('');
+                  setFixSpeakerOpen((o) => !o);
+                  setSpeedOpen(false);
+                  setAmbientOpen(false);
+                  setSleepOpen(false);
+                  setDiagOpen(false);
+                }}
+                aria-label="Fix current speaker"
+                title="Fix speaker (E)"
+                className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] ${
+                  fixSpeakerOpen ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <UserPen className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             {/* Ambient Soundscape Quick Popover */}
             <button
-              onClick={() => { setAmbientOpen((o) => !o); setSleepOpen(false); setDiagOpen(false); }}
+              onClick={() => { setAmbientOpen((o) => !o); setSleepOpen(false); setDiagOpen(false); setSpeedOpen(false); setFixSpeakerOpen(false); }}
               aria-label="Ambient soundscape"
-              title={`Ambient: ${voiceSettings.ambientEnabled ? (voiceSettings.ambientMode === 'auto' ? `Auto (${chapterEnvironment})` : voiceSettings.ambientMode) : 'Off'}`}
-              className={`p-1.5 rounded-full hover:bg-white/10 ${voiceSettings.ambientEnabled ? 'text-[#93C5FD]' : 'text-white/60'}`}
+              title={`Ambient (M): ${voiceSettings.ambientEnabled ? (voiceSettings.ambientMode === 'auto' ? `Auto (${chapterEnvironment})` : voiceSettings.ambientMode) : 'Off'}`}
+              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${voiceSettings.ambientEnabled ? 'text-sky-400' : 'text-[var(--text-muted)]'}`}
             >
               <CloudRain className="w-3.5 h-3.5" />
             </button>
 
             {/* Sleep Timer Quick Popover */}
             <button
-              onClick={() => { setSleepOpen((o) => !o); setAmbientOpen(false); setDiagOpen(false); }}
+              onClick={() => { setSleepOpen((o) => !o); setAmbientOpen(false); setDiagOpen(false); setSpeedOpen(false); setFixSpeakerOpen(false); }}
               aria-label="Sleep timer"
-              title="Sleep timer"
-              className={`p-1.5 rounded-full hover:bg-white/10 ${sleepTimer !== null ? 'text-amber-300' : 'text-white/60'}`}
+              title="Sleep timer (Q)"
+              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${sleepTimer !== null ? 'text-amber-400' : 'text-[var(--text-muted)]'}`}
             >
               <Moon className="w-3.5 h-3.5" />
             </button>
 
-            {isSpreadMode && (
-              <button
-                onClick={() => setVoiceSettings((v) => ({ ...v, autoPageTurn: !v.autoPageTurn }))}
-                aria-label="Toggle auto page turn"
-                title="Auto page turn while listening"
-                className={`px-2 py-1 rounded text-[10px] font-medium transition hidden sm:inline-flex ${
-                  voiceSettings.autoPageTurn
-                    ? 'bg-[#F07178]/20 text-[#F07178] border border-[#F07178]/40'
-                    : 'bg-white/10 text-white/60'
-                }`}
+            {/* Full-Screen Listen & Follow Focus Mode (#16, hotkey W) */}
+            <button
+              onClick={() => setFocusOverlayOpen(true)}
+              aria-label="Open Listen and Follow focus mode"
+              title="Listen & Follow Focus Mode (W)"
+              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text-muted)] hidden sm:inline-flex"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Popover: Speed Slider (0.5x – 3.0x in 0.25x steps + 0.85x, mouse wheel enabled) */}
+            {speedOpen && (
+              <div
+                ref={speedPopoverRef}
+                className="absolute right-0 bottom-12 w-64 p-3 rounded-xl ar-surface-elevated text-[var(--text)] space-y-2.5 text-xs z-50"
               >
-                Auto-Turn {voiceSettings.autoPageTurn ? 'ON' : 'OFF'}
-              </button>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Playback Speed</span>
+                  <span className="font-mono text-[11px] text-[var(--accent)]">
+                    {formatSpeed(voiceSettings.globalRate || 1.0)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Playback speed slider"
+                  min={0}
+                  max={SPEED_STEPS.length - 1}
+                  step={1}
+                  value={speedIndexOf(voiceSettings.globalRate || 1.0)}
+                  onChange={(e) => {
+                    const next = SPEED_STEPS[Number(e.target.value)] ?? 1.0;
+                    onLiveSpeedChange?.(next);
+                  }}
+                  className="w-full accent-[var(--accent)]"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {[0.5, 0.75, 0.85, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0].map((val) => (
+                    <button
+                      key={val}
+                      onClick={() => onLiveSpeedChange?.(val)}
+                      className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition ${
+                        Math.abs((voiceSettings.globalRate || 1.0) - val) < 0.02
+                          ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-transparent'
+                          : 'bg-[var(--surface-2)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {val}x
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-[var(--text-dim)]">Tip: scroll mouse wheel over speed pill or slider.</p>
+              </div>
+            )}
+
+            {/* Popover: One-Tap Fix Speaker (#10) */}
+            {fixSpeakerOpen && isViewingNarration && curSpkSeg && (
+              <div className="absolute right-0 bottom-12 w-60 p-2.5 rounded-xl ar-surface-elevated text-[var(--text)] space-y-2 text-xs z-50">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Fix Current Speaker</span>
+                  <button onClick={() => setFixSpeakerOpen(false)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
+                </div>
+                <p className="text-[10px] text-[var(--text-dim)] line-clamp-2">&ldquo;{curSpkSeg.text}&rdquo;</p>
+                {characters.length > 8 && (
+                  <input
+                    value={fixSpeakerFilter}
+                    onChange={(e) => setFixSpeakerFilter(e.target.value)}
+                    placeholder="Filter cast..."
+                    className="w-full px-2 py-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[11px] outline-none"
+                  />
+                )}
+                <div className="max-h-40 overflow-y-auto space-y-0.5">
+                  {[
+                    { id: 'N', name: 'Narrator' },
+                    { id: 'SYS', name: 'System' },
+                    ...characters.map((c) => ({ id: c.characterId, name: c.canonicalName }))
+                  ]
+                    .filter((opt) => !fixSpeakerFilter.trim() || opt.name.toLowerCase().includes(fixSpeakerFilter.toLowerCase()))
+                    .slice(0, 50)
+                    .map((opt) => (
+                      <button
+                        key={opt.id}
+                        onClick={() => {
+                          onReassignSpeaker(curSpkSeg.segmentId, opt.id);
+                          setFixSpeakerOpen(false);
+                        }}
+                        className={`w-full text-left px-2 py-1.5 rounded-lg ${
+                          curSpkSeg.speakerId === opt.id ? 'bg-[var(--accent)] text-[var(--accent-ink)] font-medium' : 'hover:bg-[var(--chip-hover)]'
+                        }`}
+                      >
+                        {opt.name}
+                      </button>
+                    ))}
+                </div>
+              </div>
             )}
 
             {/* Popover: Ambient */}
             {ambientOpen && (
-              <div className="absolute right-0 bottom-12 w-60 p-3 rounded-xl bg-[#262626] border border-white/15 shadow-2xl space-y-2 text-xs z-50">
+              <div className="absolute right-0 bottom-12 w-60 p-3 rounded-xl ar-surface-elevated text-[var(--text)] space-y-2 text-xs z-50">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold">Ambient Soundscape</span>
                   <input
                     type="checkbox"
                     checked={!!voiceSettings.ambientEnabled}
-                    onChange={(e) => onAmbientChange?.(voiceSettings.ambientMode || 'auto', e.target.checked, voiceSettings.ambientVolume ?? 0.14)}
-                    className="accent-[#F07178]"
+                    onChange={(e) => onAmbientChange?.(voiceSettings.ambientMode || 'auto', e.target.checked, voiceSettings.ambientVolume ?? 0.34)}
+                    className="accent-[var(--accent)]"
                   />
                 </div>
-                <p className="text-[10px] text-white/50">Scene detected: <strong className="text-[#93C5FD]">{chapterEnvironment}</strong></p>
+                <p className="text-[10px] text-[var(--text-dim)]">Scene detected: <strong className="text-sky-400">{chapterEnvironment}</strong></p>
                 <select
                   value={voiceSettings.ambientMode || 'auto'}
-                  onChange={(e) => onAmbientChange?.(e.target.value as AmbientSoundscapeId, true, voiceSettings.ambientVolume ?? 0.14)}
-                  className="w-full px-2 py-1.5 rounded bg-[#1B1B1B] border border-white/10 text-xs outline-none"
+                  onChange={(e) => onAmbientChange?.(e.target.value as AmbientSoundscapeId, true, voiceSettings.ambientVolume ?? 0.34)}
+                  className="w-full px-2 py-1.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-xs outline-none"
                 >
                   {AMBIENT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
                 </select>
@@ -2205,16 +2583,16 @@ export default function ReaderView({
                   min={0.02}
                   max={0.45}
                   step={0.02}
-                  value={voiceSettings.ambientVolume ?? 0.14}
+                  value={voiceSettings.ambientVolume ?? 0.34}
                   onChange={(e) => onAmbientChange?.(voiceSettings.ambientMode || 'auto', !!voiceSettings.ambientEnabled, Number(e.target.value))}
-                  className="w-full accent-[#F07178]"
+                  className="w-full accent-[var(--accent)]"
                 />
               </div>
             )}
 
             {/* Popover: Sleep Timer */}
             {sleepOpen && (
-              <div className="absolute right-0 bottom-12 w-48 p-2.5 rounded-xl bg-[#262626] border border-white/15 shadow-2xl space-y-1 text-xs z-50">
+              <div className="absolute right-0 bottom-12 w-48 p-2.5 rounded-xl ar-surface-elevated text-[var(--text)] space-y-1 text-xs z-50">
                 <p className="font-semibold px-1 pb-1">Sleep Timer (5s fade)</p>
                 {[
                   { label: 'Off', val: null },
@@ -2230,7 +2608,7 @@ export default function ReaderView({
                       setSleepOpen(false);
                     }}
                     className={`w-full text-left px-2 py-1.5 rounded-lg ${
-                      sleepTimer === opt.val ? 'bg-[#F07178] text-white font-medium' : 'hover:bg-white/10'
+                      sleepTimer === opt.val ? 'bg-[var(--accent)] text-[var(--accent-ink)] font-medium' : 'hover:bg-[var(--chip-hover)]'
                     }`}
                   >
                     {opt.label}
@@ -2241,16 +2619,16 @@ export default function ReaderView({
 
             {/* Popover: Gemini Live Diagnostics */}
             {diagOpen && geminiDiag && (
-              <div className="absolute left-0 sm:right-0 sm:left-auto bottom-12 w-72 p-3 rounded-xl bg-[#262626] border border-white/15 shadow-2xl space-y-2 text-[11px] z-50">
+              <div className="absolute left-0 sm:right-0 sm:left-auto bottom-12 w-72 p-3 rounded-xl ar-surface-elevated text-[var(--text)] space-y-2 text-[11px] z-50">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#93C5FD]">Gemini TTS Diagnostics</span>
+                  <span className="font-semibold text-sky-400">Gemini TTS Diagnostics</span>
                   <button onClick={() => setDiagOpen(false)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
                 </div>
-                <div className="space-y-0.5 font-mono text-[10px] text-white/75">
+                <div className="space-y-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                   <p>Mode: <strong>{geminiDiag.mode}</strong> ({geminiDiag.status})</p>
                   <p>Model: {geminiDiag.modelId || '—'}</p>
                   <p>Session calls: {geminiDiag.callsThisSession} · last {geminiDiag.lastChars} chars</p>
-                  {geminiDiag.lastError && <p className="text-rose-300 break-words">Err: {geminiDiag.lastError}</p>}
+                  {geminiDiag.lastError && <p className="text-rose-400 break-words">Err: {geminiDiag.lastError}</p>}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 pt-1">
                   <button
@@ -2259,7 +2637,7 @@ export default function ReaderView({
                       setDiagOpen(false);
                       onShowToast('Switched to Per-Speaker calls (100% distinct voices).');
                     }}
-                    className="px-2 py-1.5 rounded bg-[#F07178]/20 border border-[#F07178]/40 text-[#F7A3A8] text-[10px] font-medium"
+                    className="px-2 py-1.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[10px] font-medium"
                   >
                     Force Per-Speaker
                   </button>
@@ -2269,44 +2647,68 @@ export default function ReaderView({
                       setDiagOpen(false);
                       onShowToast('Toggled Hybrid Mode (saves ~65% Gemini quota).');
                     }}
-                    className="px-2 py-1.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-medium"
+                    className="px-2 py-1.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-medium"
                   >
                     {voiceSettings.geminiHybridMode ? 'Hybrid ON' : 'Enable Hybrid'}
                   </button>
                 </div>
               </div>
             )}
+
+            {/* Jump to Narration Button (#7) right beside Pause/Skip! */}
             <button
-              onClick={() => onStartTts(Math.max(0, activeSegmentIdx - 1))}
+              onClick={() => {
+                setFollowNarration(true);
+                onJumpToNarration?.();
+              }}
+              aria-label="Jump to narration position"
+              title={`Jump to narration${!isViewingNarration ? ` (Ch. ${narrationChapterIndex + 1})` : ''} (R)`}
+              className={`p-1.5 rounded-full transition ${
+                awayFromNarration
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                  : 'hover:bg-[var(--chip-hover)] text-[var(--text-muted)]'
+              }`}
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => onStartTts(isViewingNarration ? Math.max(0, activeSegmentIdx - 1) : -1)}
               aria-label="Previous line"
-              className="p-1.5 rounded-full hover:bg-white/10"
+              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)]"
             >
               <SkipBack className="w-4 h-4" />
             </button>
             <button
-              onClick={() => (ttsPlaying ? onStopTts(false) : onStartTts(activeSegmentIdx))}
+              onClick={() => {
+                if (ttsPlaying) onStopTts(false);
+                else {
+                  setFollowNarration(true);
+                  onStartTts(isViewingNarration ? activeSegmentIdx : -1);
+                }
+              }}
               aria-label={ttsPlaying ? 'Pause' : 'Play'}
               className="p-2 rounded-full ar-btn-accent"
             >
               {ttsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
             <button
-              onClick={() => onStartTts(Math.min(chapterSegments.length - 1, activeSegmentIdx + 1))}
+              onClick={() => onStartTts(isViewingNarration ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 1) : -1)}
               aria-label="Next line"
-              className="p-1.5 rounded-full hover:bg-white/10"
+              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)]"
             >
               <SkipForward className="w-4 h-4" />
             </button>
             <button
               onClick={() => onStopTts(true)}
               aria-label="Stop audio"
-              className="p-1.5 opacity-70 hover:opacity-100"
+              className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]"
             >
               <Square className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Auto-Scroll Floating Pill (Infinite Scroll Mode) */}
       {autoScrollActive && !isSpreadMode && (
@@ -2335,6 +2737,66 @@ export default function ReaderView({
           <button onClick={() => setAutoScrollActive(false)} aria-label="Close auto-scroll" className="p-1 opacity-70 hover:opacity-100">
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Spoiler-Safe Character Lookup (#9) & Glossary Tooltip (#15) */}
+      {termTooltip && (
+        <div
+          data-interactive="true"
+          data-no-swipe="true"
+          style={{ left: termTooltip.x, top: termTooltip.y }}
+          className="fixed z-50 w-64 p-3 rounded-xl ar-surface-elevated text-[var(--text)] text-xs space-y-1.5"
+        >
+          {termTooltip.info.kind === 'char' ? (() => {
+            const c = termTooltip.info.char;
+            return (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-[13px] leading-tight">{c.canonicalName}</p>
+                    <p className="text-[10px] text-[var(--text-dim)] capitalize">
+                      {c.traits?.gender === 'F' ? 'Female' : c.traits?.gender === 'M' ? 'Male' : 'Character'} · {c.traits?.age || 'adult'}
+                      {c.firstSeenChapter !== undefined ? ` · First Ch. ${c.firstSeenChapter + 1}` : ''}
+                    </p>
+                  </div>
+                  <button onClick={() => setTermTooltip(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
+                </div>
+                {c.aliases && c.aliases.length > 0 && (
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    Also known as: {c.aliases.slice(0, 4).join(', ')}
+                  </p>
+                )}
+                {c.actingProfile && (
+                  <p className="text-[10px] text-[var(--text-muted)] italic">&ldquo;{c.actingProfile}&rdquo;</p>
+                )}
+                <p className="text-[10px] font-mono text-[var(--text-dim)]">
+                  Voice: {voiceSettings.engine === 'gemini_tts' ? c.geminiVoice : voiceSettings.engine === 'kokoro' ? c.kokoroVoice : c.phononVoice || 'Auto'}
+                </p>
+                {c.firstSeenChapter !== undefined && c.firstSeenChapter !== chapterIndex && (
+                  <button
+                    onClick={() => {
+                      setChapterIndex(c.firstSeenChapter!);
+                      setTermTooltip(null);
+                    }}
+                    className="text-[10px] underline text-[var(--text)]"
+                  >
+                    Jump to Ch. {c.firstSeenChapter + 1}
+                  </button>
+                )}
+              </>
+            );
+          })() : (
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] font-semibold">Pronunciation Glossary</p>
+                <p className="font-mono text-xs">
+                  {termTooltip.info.gloss.pattern} → <strong className="text-sky-400">{termTooltip.info.gloss.replacement}</strong>
+                </p>
+              </div>
+              <button onClick={() => setTermTooltip(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2556,6 +3018,17 @@ export default function ReaderView({
             <div className="flex-1 overflow-y-auto overscroll-contain p-2">
               {navTab === 'highlights' && (
                 <div className="space-y-2 p-2">
+                  {highlights.length > 0 && (
+                    <button
+                      onClick={() => {
+                        const ok = exportHighlightsToMarkdown(activeBook, highlights);
+                        if (ok) onShowToast(`Exported ${highlights.length} highlight(s) as Markdown.`, 'success');
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-[#303030] hover:bg-white/10 border border-white/10 text-xs font-medium flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Export Highlights (.md)
+                    </button>
+                  )}
                   {highlights.length === 0 && (
                     <p className="text-xs text-white/50 text-center py-8">
                       Select text while reading to save color highlights & notes.
@@ -2792,6 +3265,28 @@ export default function ReaderView({
           </div>
         </div>
       )}
+      <ListenFocusOverlay
+        open={focusOverlayOpen}
+        onClose={() => setFocusOverlayOpen(false)}
+        bookTitle={activeBook.title}
+        chapterTitle={
+          activeBook.chapters?.[narrationChapterIndex]?.title ||
+          `Chapter ${narrationChapterIndex + 1}`
+        }
+        segments={narrationSegments.length > 0 ? narrationSegments : chapterSegments}
+        activeSegmentIdx={activeSegmentIdx}
+        ttsPlaying={ttsPlaying}
+        globalRate={voiceSettings.globalRate || 1.0}
+        environmentLabel={voiceSettings.ambientEnabled ? (voiceSettings.ambientMode === 'auto' ? chapterEnvironment : voiceSettings.ambientMode || '') : ''}
+        getSpeakerInfo={getSpeakerInfo}
+        onPlayPause={() => {
+          if (ttsPlaying) onStopTts(false);
+          else onStartTts(chapterIndex === narrationChapterIndex ? activeSegmentIdx : -1);
+        }}
+        onPrev={() => onStartTts(chapterIndex === narrationChapterIndex ? Math.max(0, activeSegmentIdx - 1) : -1)}
+        onNext={() => onStartTts(chapterIndex === narrationChapterIndex ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 1) : -1)}
+        onSpeedChange={(rate) => onLiveSpeedChange?.(rate)}
+      />
     </div>
   );
 }

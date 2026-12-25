@@ -13,7 +13,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     kokoroVoice: 'am_michael',
     phononVoice: 'Hugh'
   },
-  compactScriptsUrl: '/presets/rtoc-scripts.json?v=6',
+  compactScriptsUrl: '/presets/rtoc-scripts.json?v=7',
   characters: [
   {
     "key": "seo_eun_hyun",
@@ -31,6 +31,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "29yo→ancient regressor; earnest, calm, warm, slightly weary resolute baritone",
+    "actingProfile": "earnest, polite, stubbornly resolute regressor; restrained humility with deep quiet conviction",
     "geminiVoice": "Iapetus",
     "kokoroVoice": "am_echo",
     "phononVoice": "Easton",
@@ -53,6 +54,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "32yo proud, prickly section chief turned Thunder Lord; cold, sharp, commanding tone",
+    "actingProfile": "sharp, proud, easily provoked authority; crisp commanding cadence with dry arrogance",
     "geminiVoice": "Orus",
     "kokoroVoice": "am_adam",
     "phononVoice": "Miles",
@@ -78,6 +80,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Disciplined, righteous martial fanatic; strong, resolute, deep honorable voice",
+    "actingProfile": "honorable, fiercely disciplined martial master; strong direct warmth and unwavering grit",
     "geminiVoice": "Alnilam",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Trevor",
@@ -98,6 +101,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: low voice echoing quietly; stoic, calm, restrained, ancient-feeling retainer",
+    "actingProfile": "ancient stoic retainer; low hushed stillness, dry understatement, eerie calm",
     "geminiVoice": "Schedar",
     "kokoroVoice": "bm_daniel",
     "phononVoice": "Teddy",
@@ -118,6 +122,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: warm, bright, gentle tone that feels chilling underneath; silky charming schemer",
+    "actingProfile": "silky, smiling, calculating schemer; unnervingly polite velvet menace",
     "geminiVoice": "Algieba",
     "kokoroVoice": "bm_fable",
     "phononVoice": "Spencer",
@@ -139,6 +144,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Bright, devoted, expressive young woman with emotional depth and fierce resolve",
+    "actingProfile": "expressive, observant, warm-hearted artist; gentle vulnerability shifting to fierce focus",
     "geminiVoice": "Autonoe",
     "kokoroVoice": "af_bella",
     "phononVoice": "Harper",
@@ -160,6 +166,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: thundering voice; manic, explosive, eccentric genius puppet master",
+    "actingProfile": "sharp, proud, ambitious rival turned ally; bright focused energy and dry candor",
     "geminiVoice": "Fenrir",
     "kokoroVoice": "am_puck",
     "phononVoice": "Reuben",
@@ -180,6 +187,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Deep, cold, weary, disciplined elder/commander tone with heavy gravity",
+    "actingProfile": "weary, quiet, resigned fatigue; fierce, furious intensity",
     "geminiVoice": "Umbriel",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Easton",
@@ -200,6 +208,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Young, earnest, vulnerable yet fiercely loyal; soft, slightly breathy heartfelt male voice",
+    "actingProfile": "bright, sincere, resilient younger scholar; earnest energy and soft respect",
     "geminiVoice": "Enceladus",
     "kokoroVoice": "am_eric",
     "phononVoice": "Toby",
@@ -220,6 +229,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Loyal, warm, sturdy, earnest comrade with a low, grounded dependable voice",
+    "actingProfile": "steadfast, loyal, earnest warrior; grounded bluntness and protective resolve",
     "geminiVoice": "Achird",
     "kokoroVoice": "am_liam",
     "phononVoice": "Micah",
@@ -240,6 +250,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: soft, quiet, lacking strength at first, later clear & steady across the battlefield",
+    "actingProfile": "composed, analytical, compassionate doctor; steady crisp warmth and quiet empathy",
     "geminiVoice": "Vindemiatrix",
     "kokoroVoice": "af_nicole",
     "phononVoice": "Delia",
@@ -264,6 +275,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: enthusiastic, lively, warm, devoted beloved with a bright loving voice",
+    "actingProfile": "serene, tender, dignified warmth; poised calm with quiet affection and resolve",
     "geminiVoice": "Aoede",
     "kokoroVoice": "af_heart",
     "phononVoice": "Lottie",
@@ -286,6 +298,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Transcendent celestial authority; resonant, stern, cosmic sovereign tone",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Orus",
     "kokoroVoice": "bm_daniel",
     "phononVoice": "Spencer",
@@ -306,6 +319,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: nothing but ice cold; crisp, aloof, crystal-clear regal woman",
+    "actingProfile": "melancholic, haunting, graceful spirit; airy soft cadence heavy with longing",
     "geminiVoice": "Erinome",
     "kokoroVoice": "bf_alice",
     "phononVoice": "Imogen",
@@ -326,6 +340,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: rough masked voice that bursts into laughter; deep, harsh, gravelly ancient monster",
+    "actingProfile": "cruel ancient ghostly fiend; harsh raspy mockery, sadistic amusement, booming menace",
     "geminiVoice": "Algenib",
     "kokoroVoice": "am_santa",
     "phononVoice": "Russell",
@@ -348,6 +363,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Grave, stern, wise clan elder and mentor; measured dignified baritone",
+    "actingProfile": "hearty, jovial, wise senior formation master; booming warmth and sly mentorship",
     "geminiVoice": "Sadaltager",
     "kokoroVoice": "bm_lewis",
     "phononVoice": "Edwin",
@@ -366,6 +382,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: booming thunderous voice across the island; bold, forward, formidable woman",
+    "actingProfile": "refined, restrained, dutiful noble disciple; quiet elegance and firm pride",
     "geminiVoice": "Pulcherrima",
     "kokoroVoice": "af_nova",
     "phononVoice": "Maeve",
@@ -386,6 +403,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Composed, practical, resilient older-sister figure with a warm steady alto",
+    "actingProfile": "graceful, sharp-witted, proud noblewoman; cool poise with hidden devotion",
     "geminiVoice": "Sulafat",
     "kokoroVoice": "af_sarah",
     "phononVoice": "Freya",
@@ -408,6 +426,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Ancient colossal dragon; booming, guttural, awe-inspiring deep rumble",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Charon",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Reuben",
@@ -431,6 +450,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Eerie, haunting, hollow spectral voice whispering from beyond",
+    "actingProfile": "fierce, furious intensity; hushed reverence, solemn awe",
     "geminiVoice": "Enceladus",
     "kokoroVoice": "af_river",
     "phononVoice": "Bryony",
@@ -451,6 +471,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: cold voice pulling him back; ancient, icy, resonant female sovereign",
+    "actingProfile": "hollow echoing ancient sovereign; solemn, grave, slow resonant dread",
     "geminiVoice": "Erinome",
     "kokoroVoice": "af_river",
     "phononVoice": "Imogen",
@@ -471,6 +492,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: speaks with a tone of understanding; calm, diplomatic, grounded leader",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Zubenelgenubi",
     "kokoroVoice": "am_eric",
     "phononVoice": "Preston",
@@ -489,6 +511,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: deep, exhausted, kind older cultivator; weathered warm bass",
+    "actingProfile": "fierce, furious intensity; weary, quiet, resigned fatigue",
     "geminiVoice": "Umbriel",
     "kokoroVoice": "bm_george",
     "phononVoice": "Hugh",
@@ -507,6 +530,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Direct, resolute, earnest warrior tone with steady intensity",
+    "actingProfile": "weary, quiet, resigned fatigue; fierce, furious intensity",
     "geminiVoice": "Iapetus",
     "kokoroVoice": "am_echo",
     "phononVoice": "Alfie",
@@ -527,6 +551,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Trembling, bright, high-strung yet powerful divine bird sovereign",
+    "actingProfile": "fiery, haughty, radiant celestial beast; crisp prideful cadence",
     "geminiVoice": "Zephyr",
     "kokoroVoice": "af_jessica",
     "phononVoice": "Pippa",
@@ -547,6 +572,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: hollow, expressionless, quiet yet intense; hushed eerie ethereal voice",
+    "actingProfile": "ancient heavy earth-shaking sovereign; slow ponderous gravitas",
     "geminiVoice": "Achernar",
     "kokoroVoice": "af_river",
     "phononVoice": "Bryony",
@@ -568,6 +594,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: clear voice resonating through the pavilion; poised, graceful, bright noblewoman",
+    "actingProfile": "hushed reverence, solemn awe; cold, icy, composed menace",
     "geminiVoice": "Zephyr",
     "kokoroVoice": "bf_emma",
     "phononVoice": "Juniper",
@@ -586,6 +613,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Serious, driven, slightly manic martial-cultivation voice",
+    "actingProfile": "hushed reverence, solemn awe; firm, commanding authority",
     "geminiVoice": "Puck",
     "kokoroVoice": "am_puck",
     "phononVoice": "Trevor",
@@ -607,6 +635,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Dark sinister fiend; deep, raspy, mocking demonic tone",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Algieba",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Reuben",
@@ -627,6 +656,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Resigned yet clever koi demon beast; melodic, nimble young woman voice",
+    "actingProfile": "fierce, furious intensity; firm, commanding authority",
     "geminiVoice": "Callirrhoe",
     "kokoroVoice": "af_jessica",
     "phononVoice": "Delia",
@@ -645,6 +675,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: cold, heavy, serious dismissive voice; sharp no-nonsense authority",
+    "actingProfile": "fierce, furious intensity; cold, icy, composed menace",
     "geminiVoice": "Kore",
     "kokoroVoice": "af_alloy",
     "phononVoice": "Everly",
@@ -665,6 +696,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: serious, solemn old elder; steady deep traditional voice",
+    "actingProfile": "firm, commanding authority; fierce, furious intensity",
     "geminiVoice": "Alnilam",
     "kokoroVoice": "am_santa",
     "phononVoice": "Hugh",
@@ -685,6 +717,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: echoing enigmatic voice; calm, analytical, composed scholar-cultivator",
+    "actingProfile": "transcendent ancient sword sage; serene detached majesty with razor stillness",
     "geminiVoice": "Rasalgethi",
     "kokoroVoice": "bm_george",
     "phononVoice": "Preston",
@@ -703,6 +736,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Clear, composed, gentle yet stern when angered",
+    "actingProfile": "hushed reverence, solemn awe; warm, gentle, reassuring calm",
     "geminiVoice": "Gacrux",
     "kokoroVoice": "af_aoede",
     "phononVoice": "Elodie-Rose",
@@ -721,6 +755,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Clear, piercing, calm, incisive voice of a sharp observer",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Rasalgethi",
     "kokoroVoice": "bm_daniel",
     "phononVoice": "Miles",
@@ -739,6 +774,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Stern, cold, proud authoritative male voice",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Orus",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Spencer",
@@ -759,6 +795,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Majestic, thunderous, ancient saintly beast lord; deep resonant rumble",
+    "actingProfile": "proud booming beast saint; regal thunderous confidence and playful ferocity",
     "geminiVoice": "Algenib",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Russell",
@@ -777,6 +814,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: youthful, cold, trembling young speaker",
+    "actingProfile": "hushed reverence, solemn awe; cold, icy, composed menace",
     "geminiVoice": "Leda",
     "kokoroVoice": "af_jessica",
     "phononVoice": "Juniper",
@@ -795,6 +833,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: crazed eyes, booming voice transmission; manic, dramatic, booming villain",
+    "actingProfile": "fierce, furious intensity; weary, quiet, resigned fatigue",
     "geminiVoice": "Sadachbia",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Reuben",
@@ -813,6 +852,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: refined, deep, restrained voice with subtle tension",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Despina",
     "kokoroVoice": "bf_isabella",
     "phononVoice": "Freya",
@@ -831,6 +871,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: shifts into a human woman speaking in a gentle voice; smooth, dignified, warm",
+    "actingProfile": "cool, crystalline, detached beauty; razor poise and icy clarity",
     "geminiVoice": "Callirrhoe",
     "kokoroVoice": "bf_isabella",
     "phononVoice": "Hadley",
@@ -849,6 +890,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Charming, youthful, soft-yet-playful female voice",
+    "actingProfile": "weary, quiet, resigned fatigue; fierce, furious intensity",
     "geminiVoice": "Leda",
     "kokoroVoice": "bf_lily",
     "phononVoice": "Pippa",
@@ -869,6 +911,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: cold, mad, fierce cutting tone; bold commanding warrior-empress voice",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Kore",
     "kokoroVoice": "af_kore",
     "phononVoice": "Everly",
@@ -887,6 +930,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: asks in a bright voice; cheerful, energetic, youthful maiden",
+    "actingProfile": "weary, quiet, resigned fatigue; hushed reverence, solemn awe",
     "geminiVoice": "Laomedeia",
     "kokoroVoice": "af_sky",
     "phononVoice": "Zoey",
@@ -908,6 +952,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Haunted ancient vessel; hollow, echoing, metallic resonant voice",
+    "actingProfile": "fierce, furious intensity; hushed reverence, solemn awe",
     "geminiVoice": "Rasalgethi",
     "kokoroVoice": "bm_george",
     "phononVoice": "Edwin",
@@ -926,6 +971,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Ancient, cold, unsettling veteran male voice",
+    "actingProfile": "fierce, furious intensity; weary, quiet, resigned fatigue",
     "geminiVoice": "Sadaltager",
     "kokoroVoice": "bm_george",
     "phononVoice": "Edwin",
@@ -946,6 +992,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: clear, soft, kind young man voice",
+    "actingProfile": "warm, gentle, reassuring calm; weary, quiet, resigned fatigue",
     "geminiVoice": "Achird",
     "kokoroVoice": "am_liam",
     "phononVoice": "Micah",
@@ -964,6 +1011,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Cold, expressionless, calm restrained female tone",
+    "actingProfile": "cold, icy, composed menace; weary, quiet, resigned fatigue",
     "geminiVoice": "Erinome",
     "kokoroVoice": "af_kore",
     "phononVoice": "Imogen",
@@ -984,6 +1032,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Fierce, quick-witted, battle-loving Grand Elder; bold confident alto",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Kore",
     "kokoroVoice": "af_kore",
     "phononVoice": "Everly",
@@ -1004,6 +1053,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: grand and majestic voice spreading across the universe; booming deep sovereign",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Charon",
     "kokoroVoice": "am_adam",
     "phononVoice": "Reuben",
@@ -1022,6 +1072,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: bewitching, sinister, seductive whisper; silky alluring dark female voice",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Despina",
     "kokoroVoice": "af_nicole",
     "phononVoice": "Hadley",
@@ -1042,6 +1093,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Cold, heavy, bright metallic presence",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Orus",
     "kokoroVoice": "am_adam",
     "phononVoice": "Miles",
@@ -1060,6 +1112,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Deep, ancient, mocking, serious male voice",
+    "actingProfile": "weary, quiet, resigned fatigue; fierce, furious intensity",
     "geminiVoice": "Algieba",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Spencer",
@@ -1081,6 +1134,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Primordial mountain sovereign; vast, tectonic, slow grinding bass",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Umbriel",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Russell",
@@ -1105,6 +1159,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Fierce monstrous beast; rough, gravelly, snarling primal voice",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Fenrir",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Trevor",
@@ -1125,6 +1180,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: muttered in a voice barely above a whisper; shy, gentle, soft young woman",
+    "actingProfile": "warm, gentle, reassuring calm; cold, icy, composed menace",
     "geminiVoice": "Achernar",
     "kokoroVoice": "af_sky",
     "phononVoice": "Elodie-Rose",
@@ -1143,6 +1199,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Cold, calm, understated female voice",
+    "actingProfile": "firm, commanding authority; warm, gentle, reassuring calm",
     "geminiVoice": "Callirrhoe",
     "kokoroVoice": "af_aoede",
     "phononVoice": "Delia",
@@ -1161,6 +1218,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: ice-cold intent in voice; crisp, calm, chilling male tone",
+    "actingProfile": "unhinged, manic, eerie glee; weary, quiet, resigned fatigue",
     "geminiVoice": "Schedar",
     "kokoroVoice": "bm_daniel",
     "phononVoice": "Miles",
@@ -1181,6 +1239,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: dragon roar domain; powerful, commanding deep elder",
+    "actingProfile": "fierce, furious intensity; hushed, conspiratorial whisper",
     "geminiVoice": "Algenib",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Russell",
@@ -1199,6 +1258,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "child"
     },
     "voiceDescription": "Clear, eerie, childlike delicate female voice",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Leda",
     "kokoroVoice": "af_sky",
     "phononVoice": "Zoey",
@@ -1217,6 +1277,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: jade voice engraving through reality; serene, resonant, transcendent male",
+    "actingProfile": "imposing omniscient sovereign; terrifyingly calm cosmic authority",
     "geminiVoice": "Algieba",
     "kokoroVoice": "bm_lewis",
     "phononVoice": "Edwin",
@@ -1237,6 +1298,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Quiet, sharp, whispering strategist male voice",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Rasalgethi",
     "kokoroVoice": "am_echo",
     "phononVoice": "Teddy",
@@ -1258,6 +1320,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Protective father of Buk Hyang-hwa; dignified, cautious clan guest elder",
+    "actingProfile": "protective, blunt, weathered patriarch; firm gruff warmth beneath stern duty",
     "geminiVoice": "Sadaltager",
     "kokoroVoice": "bm_george",
     "phononVoice": "Edwin",
@@ -1278,6 +1341,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Ancient, glacial, awe-inspiring celestial empress; deep icy calm",
+    "actingProfile": "cold, icy, composed menace; hushed reverence, solemn awe",
     "geminiVoice": "Gacrux",
     "kokoroVoice": "bf_alice",
     "phononVoice": "Maeve",
@@ -1296,6 +1360,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: cold, deep, clear female voice with calm command",
+    "actingProfile": "hushed reverence, solemn awe; firm, commanding authority",
     "geminiVoice": "Gacrux",
     "kokoroVoice": "bf_emma",
     "phononVoice": "Maeve",
@@ -1314,6 +1379,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: clear, confident authoritative voice",
+    "actingProfile": "hushed reverence, solemn awe; warm, gentle, reassuring calm",
     "geminiVoice": "Aoede",
     "kokoroVoice": "bf_emma",
     "phononVoice": "Harper",
@@ -1332,6 +1398,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: shouted in a booming voice; fierce gruff martial senior",
+    "actingProfile": "fierce, furious intensity; weary, quiet, resigned fatigue",
     "geminiVoice": "Fenrir",
     "kokoroVoice": "am_fenrir",
     "phononVoice": "Reuben",
@@ -1350,6 +1417,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Quiet, cold, tense lower male voice",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Zubenelgenubi",
     "kokoroVoice": "am_adam",
     "phononVoice": "Easton",
@@ -1373,6 +1441,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Towering monstrous spirit fox; rough, deep, gravelly, menacing beast rumble",
+    "actingProfile": "fierce, furious intensity; warm, gentle, reassuring calm",
     "geminiVoice": "Algenib",
     "kokoroVoice": "am_santa",
     "phononVoice": "Russell",
@@ -1391,6 +1460,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Canon: trembling murmur; aged anxious scholar-elder",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Sadaltager",
     "kokoroVoice": "bm_lewis",
     "phononVoice": "Edwin",
@@ -1409,6 +1479,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Fierce, harsh yet kind sharp swordswoman",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Pulcherrima",
     "kokoroVoice": "af_kore",
     "phononVoice": "Everly",
@@ -1429,6 +1500,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Calm, perceptive librarian and Cultivation Elder; serene measured female voice",
+    "actingProfile": "warm, gentle, reassuring calm; fierce, furious intensity",
     "geminiVoice": "Sulafat",
     "kokoroVoice": "bf_emma",
     "phononVoice": "Bryony",
@@ -1447,6 +1519,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: clear voice ringing out like golden flames; radiant confident female",
+    "actingProfile": "warm, gentle, reassuring calm; weary, quiet, resigned fatigue",
     "geminiVoice": "Autonoe",
     "kokoroVoice": "af_bella",
     "phononVoice": "Harper",
@@ -1467,6 +1540,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Immortal Treasure of Time; echoing, ominous, cosmic transcendent resonance",
+    "actingProfile": "hushed reverence, solemn awe; mocking, sneering disdain",
     "geminiVoice": "Charon",
     "kokoroVoice": "bm_daniel",
     "phononVoice": "Spencer",
@@ -1485,6 +1559,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Canon: calm voice with a subtle sinister edge",
+    "actingProfile": "weary, quiet, resigned fatigue; warm, gentle, reassuring calm",
     "geminiVoice": "Algieba",
     "kokoroVoice": "am_onyx",
     "phononVoice": "Spencer",
@@ -1503,6 +1578,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Canon: his voice is so soft and kind; gentle, noble, calm young man",
+    "actingProfile": "weary, quiet, resigned fatigue; thoughtful, curious intrigue",
     "geminiVoice": "Enceladus",
     "kokoroVoice": "am_liam",
     "phononVoice": "Teddy",
@@ -1526,6 +1602,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "adult"
     },
     "voiceDescription": "Giant two-headed red-scaled serpent; cold, raspy, sibilant, sly low tone",
+    "actingProfile": "hushed reverence, solemn awe; weary, quiet, resigned fatigue",
     "geminiVoice": "Schedar",
     "kokoroVoice": "bm_lewis",
     "phononVoice": "Edwin",
@@ -1546,6 +1623,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Cheerful yet hollow/trembling young woman",
+    "actingProfile": "weary, quiet, resigned fatigue; fierce, furious intensity",
     "geminiVoice": "Vindemiatrix",
     "kokoroVoice": "af_nova",
     "phononVoice": "Lottie",
@@ -1564,6 +1642,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "young"
     },
     "voiceDescription": "Kind, bright, sharp young girl with lively spirit",
+    "actingProfile": "hushed reverence, solemn awe; fierce, furious intensity",
     "geminiVoice": "Laomedeia",
     "kokoroVoice": "bf_lily",
     "phononVoice": "Zoey",
@@ -1585,6 +1664,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
       "age": "elder"
     },
     "voiceDescription": "Sinister ancient puppet-master elder; raspy, cackling, hoarse menacing voice",
+    "actingProfile": "thoughtful, curious intrigue; fierce, furious intensity",
     "geminiVoice": "Algenib",
     "kokoroVoice": "am_santa",
     "phononVoice": "Reuben",

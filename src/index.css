@@ -510,9 +510,7 @@ textarea:focus-visible,
 }
 
 .ar-mini-player {
-  background: var(--header-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-elevated);
   color: var(--text);

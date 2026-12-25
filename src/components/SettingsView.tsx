@@ -8,6 +8,7 @@ import {
   Database,
   Download,
   FileJson,
+  GitMerge,
   HardDrive,
   Keyboard,
   Palette,
@@ -32,11 +33,23 @@ import type {
   DisplaySettings,
   ModelEntry,
   ReaderFlow,
+  ReadingStatsRecord,
   VoiceSettings,
   WorkerModelStatus
 } from '../types';
-import { generateFullBookAnalysisPrompt } from '../utils/aiBundle';
-import { clearAllAudioCache, getStorageStats, type BackupScope } from '../db';
+import {
+  detectAndParseUploadedJson,
+  generateFullBookAnalysisPrompt,
+  mergeMultipleBundles,
+  type AetherBookBundle
+} from '../utils/aiBundle';
+import {
+  clearAllAudioCache,
+  compressStringToGzipBlob,
+  decompressBackupFile,
+  getStorageStats,
+  type BackupScope
+} from '../db';
 import { AMBIENT_OPTIONS } from '../audio/ambientEngine';
 import { KNOWN_GEMINI_TTS_PRESETS } from '../ai/geminiModels';
 import {
@@ -75,10 +88,14 @@ interface SettingsViewProps {
   workerStatuses: Record<'phonon' | 'kokoro', WorkerModelStatus>;
   cachedLocalModels: { phonon: boolean; kokoro: boolean };
   onPreloadLocalModel: (engine: 'phonon' | 'kokoro') => void;
-  onExportBackup: (scope?: BackupScope, gzip?: boolean) => void;
+  onAuditionFx?: (
+    fxKind: 'none' | 'thought' | 'telepathy' | 'ethereal' | 'crystalline' | 'radio' | 'hall' | 'narration_intimate' | 'dialogue_projected'
+  ) => void;
+  onExportBackup: (scope?: BackupScope, gzip?: boolean, scopedBookId?: string, keyPassphrase?: string) => void;
   onImportBackup: (file: File) => void;
   onImportBundleText?: (rawText: string) => void;
   activeBook?: BookRecord | null;
+  readingStats?: ReadingStatsRecord | null;
   customFonts?: CustomFontRecord[];
   onImportFont?: (file: File) => void;
   onDeleteFont?: (id: string) => void;
@@ -151,10 +168,12 @@ export default function SettingsView({
   workerStatuses,
   cachedLocalModels,
   onPreloadLocalModel,
+  onAuditionFx,
   onExportBackup,
   onImportBackup,
   onImportBundleText,
   activeBook,
+  readingStats,
   customFonts = [],
   onImportFont,
   onDeleteFont,
@@ -171,6 +190,9 @@ export default function SettingsView({
   const [pasteJsonOpen, setPasteJsonOpen] = useState(false);
   const [pasteJsonDraft, setPasteJsonDraft] = useState('');
   const [promptCopied, setPromptCopied] = useState(false);
+  const [includeEncKeys, setIncludeEncKeys] = useState(false);
+  const [keyPassphrase, setKeyPassphrase] = useState('');
+  const [mergedPreview, setMergedPreview] = useState<{ bundle: AetherBookBundle; fileCount: number } | null>(null);
 
   const refreshStats = () => {
     getStorageStats().then(setStats).catch(() => {});
@@ -189,7 +211,17 @@ export default function SettingsView({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onBack();
+      if (e.key === 'Escape') {
+        onBack();
+        return;
+      }
+      const target = e.target as HTMLElement;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName)) return;
+      if (e.key === '1') setActiveTab('appearance');
+      else if (e.key === '2') setActiveTab('voice');
+      else if (e.key === '3') setActiveTab('sound');
+      else if (e.key === '4') setActiveTab('ai');
+      else if (e.key === '5') setActiveTab('storage');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1111,7 +1143,98 @@ export default function SettingsView({
                         className="accent-[var(--accent)] w-4 h-4"
                       />
                     </label>
+                    <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                      <span>Chapter transition stinger chime (soft G4+D5)</span>
+                      <input
+                        type="checkbox"
+                        checked={!!voiceSettings.chapterStingers}
+                        onChange={(e) => setVoiceSettings((v) => ({ ...v, chapterStingers: e.target.checked }))}
+                        className="accent-[var(--accent)] w-4 h-4"
+                      />
+                    </label>
+                    <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                      <span>Mid-chapter ambient crossfades</span>
+                      <input
+                        type="checkbox"
+                        checked={voiceSettings.midChapterAmbient !== false}
+                        onChange={(e) => setVoiceSettings((v) => ({ ...v, midChapterAmbient: e.target.checked }))}
+                        className="accent-[var(--accent)] w-4 h-4"
+                      />
+                    </label>
                   </div>
+
+                  {/* Independent SFX Volume & Dramatic Scene-Break Pause (#3 & #8) */}
+                  <div className={`${SUBCARD_CLS} space-y-3 text-xs`}>
+                    <label className="flex items-center gap-3">
+                      <span className="shrink-0 text-[var(--text-muted)] w-32">SFX Volume</span>
+                      <input
+                        type="range"
+                        aria-label="Sound effects master volume"
+                        min={0}
+                        max={1.5}
+                        step={0.05}
+                        value={voiceSettings.sfxVolume ?? 1.0}
+                        onChange={(e) => setVoiceSettings((v) => ({ ...v, sfxVolume: Number(e.target.value) }))}
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                      <span className="w-11 text-right font-mono font-medium">
+                        {Math.round((voiceSettings.sfxVolume ?? 1.0) * 100)}%
+                      </span>
+                    </label>
+                    <label className="flex items-center gap-3">
+                      <span className="shrink-0 text-[var(--text-muted)] w-32">Scene Break Pause</span>
+                      <input
+                        type="range"
+                        aria-label="Dramatic pause after scene breaks for local engines"
+                        min={0}
+                        max={1200}
+                        step={100}
+                        value={voiceSettings.sceneBreakPauseMs ?? 420}
+                        onChange={(e) => setVoiceSettings((v) => ({ ...v, sceneBreakPauseMs: Number(e.target.value) }))}
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                      <span className="w-11 text-right font-mono font-medium">
+                        {voiceSettings.sceneBreakPauseMs ?? 420}ms
+                      </span>
+                    </label>
+                    <p className="text-[10px] text-[var(--text-dim)]">
+                      Scene break pause applies to local engines (Phonon / Kokoro / Web Speech) on <code>***</code> / <code>---</code> breaks; Gemini TTS paces emotion natively.
+                    </p>
+                  </div>
+
+                  {/* Interactive FX Audition Strip (#3 — 0 API calls) */}
+                  {onAuditionFx && (
+                    <div className={`${SUBCARD_CLS} space-y-2 text-xs`}>
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-[var(--text)]">Interactive FX Audition</span>
+                        <span className="text-[10px] text-[var(--text-dim)]">0 API calls · local preview</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: 'none', label: 'Dry' },
+                            { id: 'thought', label: 'Thought' },
+                            { id: 'telepathy', label: 'Telepathy' },
+                            { id: 'ethereal', label: 'Ethereal' },
+                            { id: 'crystalline', label: 'Crystalline' },
+                            { id: 'radio', label: 'Radio' },
+                            { id: 'hall', label: 'Hall' },
+                            { id: 'narration_intimate', label: '1st-POV Narr.' },
+                            { id: 'dialogue_projected', label: '1st-POV Dial.' }
+                          ] as const
+                        ).map((fx) => (
+                          <button
+                            key={fx.id}
+                            type="button"
+                            onClick={() => onAuditionFx(fx.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--chip-hover)] text-[11px] flex items-center gap-1 transition"
+                          >
+                            <Play className="w-2.5 h-2.5 fill-current" /> {fx.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {voiceSettings.modeFxEnabled !== false && (
                     <div className={`${SUBCARD_CLS} space-y-3 text-xs`}>
@@ -1361,6 +1484,92 @@ export default function SettingsView({
                 </div>
               </section>
 
+              {/* Bundle Merger Utility (#12 — Merger only) */}
+              <section className="p-5 rounded-2xl ar-surface space-y-3 text-xs">
+                <SectionHeading
+                  title="Bundle Merger (Combine part*.json)"
+                  subtitle="Merge multiple partial outputs from Gemini/ChatGPT/Claude into a single clean bundle."
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3.5 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] hover:bg-[var(--chip-hover)] font-medium inline-flex items-center gap-1.5 cursor-pointer transition">
+                    <GitMerge className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    Select Multiple .json / .gz Files
+                    <input
+                      type="file"
+                      multiple
+                      accept=".json,.gz"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        e.target.value = '';
+                        if (files.length < 2) {
+                          onShowToast('Pick 2 or more bundle part files to merge.', 'info');
+                          return;
+                        }
+                        try {
+                          const list: AetherBookBundle[] = [];
+                          for (const f of files) {
+                            const txt = await decompressBackupFile(f);
+                            const p = detectAndParseUploadedJson(txt);
+                            if (p.kind === 'bundle') list.push(p.bundle);
+                          }
+                          if (!list.length) {
+                            onShowToast('No valid bundle files found.', 'error');
+                            return;
+                          }
+                          const merged = mergeMultipleBundles(list);
+                          setMergedPreview({ bundle: merged, fileCount: list.length });
+                          onShowToast(`Combined ${list.length} file(s) — ready to export or apply.`, 'success');
+                        } catch {
+                          onShowToast('Could not parse one or more selected files.', 'error');
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {mergedPreview && (
+                  <div className={`${SUBCARD_CLS} flex flex-wrap items-center justify-between gap-2`}>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Merged <strong>{mergedPreview.fileCount}</strong> files ·{' '}
+                      <strong>{mergedPreview.bundle.characters?.length || 0}</strong> chars ·{' '}
+                      <strong>{Object.keys(mergedPreview.bundle.chapters || {}).length}</strong> ch. ·{' '}
+                      <strong>{Object.keys(mergedPreview.bundle.chapterEmotions || {}).length}</strong> emotion ch.
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const jsonStr = JSON.stringify(mergedPreview.bundle, null, 2);
+                          const blob = await compressStringToGzipBlob(jsonStr);
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          const ext = typeof CompressionStream === 'function' ? 'json.gz' : 'json';
+                          a.download = `${(mergedPreview.bundle.title || 'merged_bundle').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 36)}.${ext}`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--chip-hover)] font-medium inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" /> Download .gz
+                      </button>
+                      {onImportBundleText && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onImportBundleText(JSON.stringify(mergedPreview.bundle));
+                            setMergedPreview(null);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
+                        >
+                          Apply to Book
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+
               <section className="p-5 rounded-2xl ar-surface space-y-4">
                 <SectionHeading
                   title="AI Speaker Attribution & Flash Failover"
@@ -1563,6 +1772,60 @@ export default function SettingsView({
             {/* ==================== TAB 5: STORAGE & APP ==================== */}
             {activeTab === 'storage' && (
               <>
+                {/* Reading & Audio Insights Card (#17) */}
+                {(() => {
+                  const totalMin = Math.round((readingStats?.totalReadingMs || 0) / 60000);
+                  const wordsRead = readingStats?.totalWordsRead || 0;
+                  const chLeft = activeBook
+                    ? Math.max(0, activeBook.totalChapters - 1 - (activeBook.currentChapterIndex || 0))
+                    : 0;
+                  const daysTracked = Math.max(1, Object.keys(readingStats?.dailyWords || {}).length);
+                  const avgWordsPerDay = Math.max(500, Math.round(wordsRead / daysTracked));
+                  const estFinishDays = chLeft > 0 ? Math.max(1, Math.ceil((chLeft * 2200) / avgWordsPerDay)) : 0;
+                  const estFinishDate =
+                    estFinishDays > 0
+                      ? new Date(Date.now() + estFinishDays * 86400000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                      : '—';
+                  const quotaPct = stats?.quotaBytes
+                    ? Math.min(100, Math.round(((stats.usageBytes || 0) / stats.quotaBytes) * 100))
+                    : 0;
+                  return (
+                    <section className="p-5 rounded-2xl ar-surface space-y-3.5 text-xs">
+                      <SectionHeading
+                        title="Reading & Audio Insights"
+                        subtitle={activeBook ? `Active book: ${activeBook.title}` : 'Local reading pace & storage overview.'}
+                      />
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        {[
+                          { label: 'Streak', val: `${readingStats?.streakDays || 0}d` },
+                          { label: 'Time Read', val: `${totalMin} min` },
+                          { label: 'Words Read', val: wordsRead.toLocaleString() },
+                          { label: 'Est. Finish', val: activeBook ? (chLeft === 0 ? 'Done' : estFinishDate) : '—' }
+                        ].map((it) => (
+                          <div key={it.label} className={SUBCARD_CLS}>
+                            <p className="text-[10px] text-[var(--text-dim)]">{it.label}</p>
+                            <p className="text-sm font-semibold mt-0.5 font-mono">{it.val}</p>
+                          </div>
+                        ))}
+                      </div>
+                      {stats?.quotaBytes ? (
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] text-[var(--text-dim)] font-mono">
+                            <span>Audio + EPUB Storage ({formatBytes(stats.usageBytes || 0)})</span>
+                            <span>{quotaPct}% of {formatBytes(stats.quotaBytes)}</span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                            <div
+                              className="h-full bg-[var(--accent)] transition-all"
+                              style={{ width: `${Math.max(2, quotaPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })()}
+
                 <section className="p-5 rounded-2xl ar-surface space-y-3.5 text-xs">
                   <SectionHeading
                     title="Storage Manager"
@@ -1643,9 +1906,43 @@ export default function SettingsView({
                       <span>Compress (.json.gz)</span>
                     </label>
                   </div>
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border)] p-3 space-y-2">
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Include encrypted API keys in backup <span className="text-[var(--text-dim)]">(optional · AES-GCM-256)</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={includeEncKeys}
+                        onChange={(e) => setIncludeEncKeys(e.target.checked)}
+                        className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                      />
+                    </label>
+                    {includeEncKeys && (
+                      <input
+                        type="password"
+                        value={keyPassphrase}
+                        onChange={(e) => setKeyPassphrase(e.target.value)}
+                        placeholder="Enter passphrase to encrypt API keys..."
+                        aria-label="Encryption passphrase for API keys"
+                        className={`${INPUT_CLS} bg-[var(--surface)]`}
+                      />
+                    )}
+                  </div>
                   <div className="grid sm:grid-cols-2 gap-2.5">
                     <button
-                      onClick={() => onExportBackup(backupScope, backupGzip)}
+                      onClick={() => {
+                        if (includeEncKeys && !keyPassphrase.trim()) {
+                          onShowToast('Enter a passphrase or turn off encrypted API keys.', 'error');
+                          return;
+                        }
+                        onExportBackup(
+                          backupScope,
+                          backupGzip,
+                          undefined,
+                          includeEncKeys ? keyPassphrase.trim() : undefined
+                        );
+                      }}
                       className="p-3.5 rounded-xl bg-[var(--surface-2)]/70 hover:bg-[var(--chip-hover)] border border-[var(--border)] flex items-center justify-between text-left transition"
                     >
                       <div>
@@ -1707,6 +2004,19 @@ export default function SettingsView({
                   <section key={grp.title} className="p-5 rounded-2xl ar-surface space-y-3 text-xs">
                     <SectionHeading title={grp.title} />
                     <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border)] divide-y divide-[var(--border)]">
+                      {grp.title === 'Advanced' && (
+                        <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                          <span>Remember audio &amp; font settings per book</span>
+                          <input
+                            type="checkbox"
+                            checked={voiceSettings.rememberPerBook !== false}
+                            onChange={(e) =>
+                              setVoiceSettings((v) => ({ ...v, rememberPerBook: e.target.checked }))
+                            }
+                            className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                          />
+                        </label>
+                      )}
                       {grp.items.map((it) => (
                         <label
                           key={it.key}

@@ -12,6 +12,7 @@ interface SynthMsg {
   engine: 'kokoro';
   text: string;
   voice?: string;
+  blend?: string; // Optional weighted secondary voice e.g. "am_fenrir:0.35"
   speed?: number;
 }
 
@@ -172,7 +173,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
   }
 
   if (msg.type === 'synth') {
-    const { requestId, text, voice, speed } = msg;
+    const { requestId, text, voice, blend, speed } = msg;
     const runOne = async () => {
       if (abortedIds.has(requestId)) {
         abortedIds.delete(requestId);
@@ -191,10 +192,34 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
         }
         // Tell main thread model download/init finished and actual WASM inference is starting now
         self.postMessage({ type: 'generating', requestId });
-        const result = await tts.generate(safeText, {
-          voice: voice || 'am_michael',
+        const primaryVoice = voice || 'am_michael';
+        let genOpts: Record<string, any> = {
+          voice: primaryVoice,
           speed: speed || 1.0
-        });
+        };
+        // Optional Kokoro weighted voice blending (e.g. "am_fenrir:0.35") when kokoro-js exposes voice tensors
+        if (blend && blend.includes(':')) {
+          const [secVoiceRaw, wRaw] = blend.split(':');
+          const secVoice = (secVoiceRaw || '').trim();
+          const secW = Math.max(0.05, Math.min(0.95, Number(wRaw) || 0.35));
+          if (secVoice && secVoice !== primaryVoice && typeof tts.get_voice_style === 'function') {
+            try {
+              const sA = await tts.get_voice_style(primaryVoice);
+              const sB = await tts.get_voice_style(secVoice);
+              const dA = sA?.data;
+              const dB = sB?.data;
+              if (dA && dB && dA.length === dB.length) {
+                const mixed = new Float32Array(dA.length);
+                const wA = 1 - secW;
+                for (let i = 0; i < dA.length; i++) mixed[i] = dA[i] * wA + dB[i] * secW;
+                genOpts = { voice: mixed, speed: speed || 1.0 };
+              }
+            } catch {
+              // Fall back cleanly to primary voice
+            }
+          }
+        }
+        const result = await tts.generate(safeText, genOpts);
         if (abortedIds.has(requestId)) {
           abortedIds.delete(requestId);
           return;

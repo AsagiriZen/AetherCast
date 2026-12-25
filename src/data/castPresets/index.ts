@@ -36,6 +36,7 @@ export function buildCharactersFromPreset(preset: CastPreset, bookId: string): C
     aliases: [...c.aliases],
     traits: { ...c.traits },
     voiceDescription: c.voiceDescription,
+    actingProfile: c.actingProfile,
     voiceId: '',
     geminiVoice: c.geminiVoice,
     phononVoice: c.phononVoice,
@@ -57,6 +58,7 @@ export interface CompactScriptsPayload {
   chapters: Record<string, [number, TextSegment['mode']][]>;
   narration?: Record<string, [number, number][]>; // RLE [keyIdx, runCount] over !isDialogue segments (1st-person Seo vs 3rd-person N)
   environments?: Record<string, string>; // Dominant ambient soundscape per chapter
+  emotions?: Record<string, Record<string, string>>; // Per-chapter, per-character short emotion/acting cues
 }
 
 const scriptsCache = new Map<string, Promise<CompactScriptsPayload | null>>();

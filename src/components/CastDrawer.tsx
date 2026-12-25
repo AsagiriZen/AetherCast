@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { useEffect, memo, useCallback, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -46,7 +46,17 @@ import {
 } from '../audio/audioUtils';
 import { recommendVoicesWithAi } from '../ai/voiceRecommender';
 import { KNOWN_GEMINI_TTS_PRESETS } from '../ai/geminiModels';
-import { generateFullBookAnalysisPrompt } from '../utils/aiBundle';
+import { generateFullBookAnalysisPrompt, mergeMultipleBundles, detectAndParseUploadedJson, type AetherBookBundle } from '../utils/aiBundle';
+import { exportBookAudiobookZip } from '../utils/audiobookExport';
+import { compressStringToGzipBlob, decompressBackupFile } from '../db';
+
+const ACTING_CHIPS = [
+  'dry sarcasm',
+  'calm tired veteran',
+  'haughty noble',
+  'fierce resolve',
+  'gentle warmth'
+];
 
 const QUICK_ARCHETYPES = [
   '25 yr old deep calm male',
@@ -95,6 +105,7 @@ interface CastDrawerProps {
       phononVoice?: string;
       kokoroVoice?: string;
       pitch?: number;
+      depth?: number;
       speed?: number;
     }
   ) => void;
@@ -282,6 +293,7 @@ const CharacterCard = memo(function CharacterCard({
                   phononVoice: c.phononVoice,
                   kokoroVoice: c.kokoroVoice,
                   pitch: c.pitch,
+                  depth: c.depth,
                   speed: c.speed
                 }
               )
@@ -468,6 +480,7 @@ const CharacterCard = memo(function CharacterCard({
                             phononVoice: rec.phononVoice,
                             kokoroVoice: rec.kokoroVoice,
                             pitch: rec.pitch,
+                            depth: rec.depth,
                             speed: rec.speed
                           })
                         }
@@ -609,6 +622,99 @@ const CharacterCard = memo(function CharacterCard({
               {(c.depth || 0) <= -4 ? 'Beast ON' : 'Beast'}
             </button>
           </div>
+
+          {/* Acting / Emotion Profile (#1 — 0 extra API calls) */}
+          <div className="space-y-1.5 pt-1 border-t border-[var(--border)]">
+            <label className="block space-y-1 text-[10px] text-[var(--text-muted)]">
+              <span>Acting / Emotion Profile (Gemini style cue)</span>
+              <input
+                value={c.actingProfile || ''}
+                onChange={(e) =>
+                  onUpdateCharacter(c.characterId, {
+                    actingProfile: e.target.value,
+                    isUserLocked: true
+                  })
+                }
+                placeholder="e.g. calm, weary resolve"
+                className={INPUT_CLS}
+              />
+            </label>
+            <div className="flex flex-wrap gap-1">
+              {ACTING_CHIPS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() =>
+                    onUpdateCharacter(c.characterId, {
+                      actingProfile: chip,
+                      isUserLocked: true
+                    })
+                  }
+                  className={`px-2 py-0.5 rounded-full text-[9px] border transition ${
+                    c.actingProfile === chip
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-transparent'
+                      : 'bg-[var(--surface-2)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Local Kokoro Voice Blending (#5) */}
+          {engine === 'kokoro' && (() => {
+            const raw = (c.kokoroVoiceBlend || '').trim();
+            const [blendVoice = '', weightStr = '0.35'] = raw.includes(':') ? raw.split(':') : ['', '0.35'];
+            const weight = Math.max(0, Math.min(0.9, Number(weightStr) || 0.35));
+            return (
+              <div className="space-y-1.5 pt-1 border-t border-[var(--border)] text-[10px] text-[var(--text-muted)]">
+                <div className="flex items-center justify-between">
+                  <span>Kokoro Voice Blend (local style mix)</span>
+                  <span className="font-mono text-[var(--text)]">
+                    {blendVoice ? `${Math.round(weight * 100)}%` : 'Off'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 items-center">
+                  <select
+                    aria-label={`Blend voice for ${c.canonicalName}`}
+                    value={blendVoice}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      onUpdateCharacter(c.characterId, {
+                        kokoroVoiceBlend: v ? `${v}:${weight.toFixed(2)}` : undefined,
+                        isUserLocked: true
+                      });
+                    }}
+                    className={INPUT_CLS}
+                  >
+                    <option value="">No blend</option>
+                    {KOKORO_DEFAULT_VOICES.filter((k) => k.id !== c.kokoroVoice).map((k) => (
+                      <option key={k.id} value={k.id}>
+                        + {k.id}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="range"
+                    min="0.1"
+                    max="0.9"
+                    step="0.05"
+                    disabled={!blendVoice}
+                    value={weight}
+                    onChange={(e) => {
+                      if (!blendVoice) return;
+                      onUpdateCharacter(c.characterId, {
+                        kokoroVoiceBlend: `${blendVoice}:${Number(e.target.value).toFixed(2)}`,
+                        isUserLocked: true
+                      });
+                    }}
+                    className="w-full accent-[var(--accent)] disabled:opacity-35"
+                  />
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>
@@ -680,6 +786,22 @@ export default function CastDrawer({
   const [promptCopied, setPromptCopied] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
+  const [exportingZip, setExportingZip] = useState(false);
+
+  // Keyboard 1–4 tab switching when CastDrawer is open (#14)
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName)) return;
+      if (e.key === '1') setDrawerTab('cast');
+      else if (e.key === '2') setDrawerTab('script');
+      else if (e.key === '3') setDrawerTab('qa');
+      else if (e.key === '4') setDrawerTab('glossary');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   // Top-level AI Voice Finder state
   const [finderOpen, setFinderOpen] = useState(false);
@@ -1258,6 +1380,54 @@ export default function CastDrawer({
                       {pasteOpen ? 'Close Paste' : 'Paste JSON'}
                     </button>
                   )}
+                  <label
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] hover:bg-[var(--chip-hover)] text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+                    title="Select multiple part*.json chatbot files to merge into one bundle"
+                  >
+                    <GitMerge className="w-3 h-3" /> Merge Parts
+                    <input
+                      type="file"
+                      multiple
+                      accept=".json,.gz"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        e.target.value = '';
+                        if (files.length < 2) {
+                          onShowToast?.('Select 2 or more .json/.gz bundle parts to merge.', 'info');
+                          return;
+                        }
+                        try {
+                          const parsedBundles: AetherBookBundle[] = [];
+                          for (const f of files) {
+                            const txt = await decompressBackupFile(f);
+                            const p = detectAndParseUploadedJson(txt);
+                            if (p.kind === 'bundle') parsedBundles.push(p.bundle);
+                          }
+                          if (!parsedBundles.length) {
+                            onShowToast?.('No valid bundle files found.', 'error');
+                            return;
+                          }
+                          const merged = mergeMultipleBundles(parsedBundles);
+                          const jsonStr = JSON.stringify(merged, null, 2);
+                          const blob = await compressStringToGzipBlob(jsonStr);
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          const ext = typeof CompressionStream === 'function' ? 'json.gz' : 'json';
+                          a.download = `${(activeBook.title || 'bundle').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32)}_merged.${ext}`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          onShowToast?.(
+                            `Merged ${parsedBundles.length} part(s): ${merged.characters?.length || 0} chars, ${Object.keys(merged.chapters || {}).length} ch.`,
+                            'success'
+                          );
+                        } catch {
+                          onShowToast?.('Failed to merge selected bundle files.', 'error');
+                        }
+                      }}
+                    />
+                  </label>
                 </div>
                 {pasteOpen && onImportBundleText && (
                   <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
@@ -1382,6 +1552,7 @@ export default function CastDrawer({
                                     phononVoice: rec.phononVoice,
                                     kokoroVoice: rec.kokoroVoice,
                                     pitch: rec.pitch,
+                                    depth: rec.depth,
                                     speed: rec.speed
                                   })
                                 }
@@ -1676,6 +1847,30 @@ export default function CastDrawer({
                         className="px-2.5 py-1.5 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] flex items-center gap-1"
                       >
                         <Download className="w-3 h-3" /> .wav
+                      </button>
+                    )}
+                    {audioCacheEntries.length > 0 && (
+                      <button
+                        disabled={exportingZip}
+                        onClick={async () => {
+                          setExportingZip(true);
+                          try {
+                            const res = await exportBookAudiobookZip(activeBook);
+                            if (res.count > 0) {
+                              onShowToast?.(`Exported ${res.count} chapter WAV(s) + manifest.json.`, 'success');
+                            } else {
+                              onShowToast?.('No cached chapter audio found to export.', 'info');
+                            }
+                          } catch {
+                            onShowToast?.('Audiobook ZIP export failed.', 'error');
+                          } finally {
+                            setExportingZip(false);
+                          }
+                        }}
+                        title="Export all cached chapter WAVs as a single .zip audiobook"
+                        className="px-2.5 py-1.5 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" /> {exportingZip ? 'Zipping...' : `All (${audioCacheEntries.length}) .zip`}
                       </button>
                     )}
                   </div>

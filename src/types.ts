@@ -57,10 +57,12 @@ export interface CharacterRecord {
   aliases: string[];
   traits: CharacterTraits;
   voiceDescription?: string; // Short vocal/personality cue (e.g. "29yo calm, warm, slightly weary baritone")
+  actingProfile?: string;    // Persistent acting/emotion cue appended to Gemini speechMetadata.style (0 extra API calls)
   voiceId: string;       // Browser Web Speech voiceURI or Edge neural voice
   geminiVoice: string;   // Gemini Native TTS voice name
   phononVoice: string;   // Phonon 31M voice name
   kokoroVoice: string;   // Kokoro-82M voice ID
+  kokoroVoiceBlend?: string; // Optional secondary Kokoro voice blend e.g. "am_fenrir:0.35"
   pitch: number;
   depth?: number; // -8..+4 semitones deep/beast shift + low-shelf bass boost
   speed: number;
@@ -92,6 +94,7 @@ export interface CastPresetCharacter {
   aliases: string[];
   traits: CharacterTraits;
   voiceDescription: string;
+  actingProfile?: string;
   geminiVoice: string;
   kokoroVoice: string;
   phononVoice: string;
@@ -342,6 +345,11 @@ export interface VoiceSettings {
   mergeSameSpeaker: boolean;
   gapMs: number;
   sfxEnabled?: boolean; // Optional procedural Web Audio sound effects (cough, crunch, snap, knock, thunder, etc.)
+  sfxVolume?: number;   // Independent SFX volume multiplier (0..1.5, default 1.0)
+  chapterStingers?: boolean; // Subtle chime when switching chapters during playback
+  midChapterAmbient?: boolean; // Smoothly crossfade ambient scene mid-chapter
+  sceneBreakPauseMs?: number; // Extra pause on scene breaks for local non-Gemini engines (ms)
+  rememberPerBook?: boolean; // Save/restore audio & reading profile per book
   kwangStyle?: 'metal_hit' | 'anvil' | 'boom' | 'gong' | 'clash';
   boxFxStyle?: 'telepathy' | 'ethereal' | 'crystalline' | 'radio' | 'hall' | 'off';
   geminiQuotaMode?: 'balanced' | 'ultra_saver' | 'full_fx';

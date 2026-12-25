@@ -50,8 +50,15 @@ import {
   detectAndParseUploadedJson,
   loadBookScriptBundle,
   mergeStoredBundle,
-  saveBookScriptBundle
+  previewBundleDiff,
+  saveBookScriptBundle,
+  type AetherBookBundle,
+  type BundleDiffSummary
 } from './utils/aiBundle';
+import { getBookProfile, saveBookProfile } from './utils/bookProfiles';
+import { decryptApiKeysJson, encryptApiKeysJson, type EncryptedPayload } from './utils/cryptoBackup';
+import BundleDiffModal from './components/BundleDiffModal';
+import OnboardingModal, { ONBOARDING_STORAGE_KEY } from './components/OnboardingModal';
 import {
   disposeFoliateHandle,
   getCachedParsedChapter,
@@ -161,6 +168,11 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   ambientEnabled: false,
   ambientMode: 'auto',
   ambientVolume: 0.34,
+  sfxVolume: 1.0,
+  chapterStingers: false,
+  midChapterAmbient: true,
+  sceneBreakPauseMs: 420,
+  rememberPerBook: true,
   autoCacheOnWifi: false,
   autoCacheCount: 3,
   spoilerSafeCast: false
@@ -179,6 +191,18 @@ export default function App() {
   const [view, setView] = useState<'library' | 'reader' | 'settings'>('library');
   const [previousView, setPreviousView] = useState<'library' | 'reader'>('library');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(() => {
+    try {
+      return !localStorage.getItem(ONBOARDING_STORAGE_KEY);
+    } catch {
+      return false;
+    }
+  });
+  const [pendingBundleImport, setPendingBundleImport] = useState<{
+    bundle: AetherBookBundle;
+    targetBook: BookRecord;
+    diff: BundleDiffSummary;
+  } | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: 'info' | 'success' | 'error' } | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -281,6 +305,11 @@ export default function App() {
   const [ttsPlaying, setTtsPlaying] = useState(false);
   const [ttsBuffering, setTtsBuffering] = useState(false);
   const [activeSegmentIdx, setActiveSegmentIdx] = useState(0);
+  const [narrationChapterIndex, setNarrationChapterIndex] = useState(0);
+  const [narrationSegments, setNarrationSegments] = useState<TextSegment[]>([]);
+  const [jumpNarrationSignal, setJumpNarrationSignal] = useState(0);
+  const narrationChapterIndexRef = useRef(0);
+  narrationChapterIndexRef.current = narrationChapterIndex;
 
   // Batch Queue & Offline Audio Download Status
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -388,7 +417,7 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Global '?' Keyboard Shortcuts guide toggle
+  // Global '?' Keyboard Shortcuts & 'O' Quick Start Guide toggle
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -396,6 +425,9 @@ export default function App() {
       if (e.key === '?') {
         e.preventDefault();
         setShortcutsOpen((o) => !o);
+      } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        setOnboardingOpen((o) => !o);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -423,10 +455,14 @@ export default function App() {
         onSegmentChange: (segIdx) => setActiveSegmentIdx(segIdx),
         onChapterComplete: () => {
           const b = activeBookRef.current;
-          const ch = chapterIndexRef.current;
+          const ch = narrationChapterIndexRef.current;
           if (b && ch < b.totalChapters - 1) {
+            engine.playChapterStinger();
             pendingAutoPlayOnChapterRef.current = true;
-            setChapterIndex(ch + 1);
+            setNarrationChapterIndex(ch + 1);
+            if (chapterIndexRef.current === ch) {
+              setChapterIndex(ch + 1);
+            }
             setActiveSegmentIdx(0);
           } else {
             setTtsPlaying(false);
@@ -487,6 +523,29 @@ export default function App() {
   useEffect(() => {
     ttsEngineRef.current?.setChapterEnvironment(chapterEnvironment);
   }, [chapterEnvironment]);
+
+  // Per-book settings profile auto-save (#20)
+  useEffect(() => {
+    if (view !== 'reader' || !activeBook || voiceSettings.rememberPerBook === false) return;
+    const t = window.setTimeout(() => {
+      saveBookProfile(activeBook.bookId, voiceSettings, displaySettings);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [
+    view,
+    activeBook,
+    voiceSettings.engine,
+    voiceSettings.globalRate,
+    voiceSettings.gapMs,
+    voiceSettings.sfxVolume,
+    voiceSettings.ambientEnabled,
+    voiceSettings.ambientMode,
+    voiceSettings.ambientVolume,
+    voiceSettings.rememberPerBook,
+    displaySettings.fontFamily,
+    displaySettings.textSizePct,
+    displaySettings.lineSpacing
+  ]);
 
   // Load user-imported custom fonts on launch
   useEffect(() => {
@@ -1119,9 +1178,34 @@ export default function App() {
     clearBlobUrls();
     setActiveBook(book);
     setChapterIndex(book.currentChapterIndex || 0);
+    setNarrationChapterIndex(book.currentChapterIndex || 0);
+    setNarrationSegments([]);
     setActiveSegmentIdx(0);
     setPendingMerges([]);
     setView('reader');
+
+    // Apply per-book saved profile if enabled (#20)
+    if (voiceSettings.rememberPerBook !== false) {
+      const prof = getBookProfile(book.bookId);
+      if (prof) {
+        setVoiceSettings((v) => ({
+          ...v,
+          engine: prof.engine ?? v.engine,
+          globalRate: prof.globalRate ?? v.globalRate,
+          gapMs: prof.gapMs ?? v.gapMs,
+          sfxVolume: prof.sfxVolume ?? v.sfxVolume,
+          ambientEnabled: prof.ambientEnabled ?? v.ambientEnabled,
+          ambientMode: prof.ambientMode ?? v.ambientMode,
+          ambientVolume: prof.ambientVolume ?? v.ambientVolume
+        }));
+        setDisplaySettings((d) => ({
+          ...d,
+          fontFamily: prof.fontFamily ?? d.fontFamily,
+          textSizePct: prof.textSizePct ?? d.textSizePct,
+          lineSpacing: prof.lineSpacing ?? d.lineSpacing
+        }));
+      }
+    }
 
     let [chars, bms, hls, audioList, glossList, rStats] = await Promise.all([
       db.characters.where('bookId').equals(book.bookId).toArray(),
@@ -1221,6 +1305,7 @@ export default function App() {
           provider: 'preset-rtoc-v6'
         });
         ttsEngineRef.current?.clearChunkCache();
+        ttsEngineRef.current?.setChapterEmotions(payload.emotions?.[String(curCh)]);
         setChapterEnvironment(env);
         setChapterSegments(retagged);
       } catch {
@@ -1253,6 +1338,7 @@ export default function App() {
         phononVoice?: string;
         kokoroVoice?: string;
         pitch?: number;
+        depth?: number;
         speed?: number;
       }
     ) => {
@@ -1283,6 +1369,7 @@ export default function App() {
 
         let effectiveSegs = segments;
         let detectedEnv: ResolvedAmbient = 'none';
+        let activeEmotions: Record<string, string> | undefined = undefined;
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
         const importedBundle = await loadBookScriptBundle(bookSnapshot.bookId);
@@ -1312,6 +1399,7 @@ export default function App() {
         } else if (hasBundleForChapter && importedBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
           const rawBundleSegs = applyBundleScriptToSegments(segments, importedBundle, chapterIndex, bookChars);
           effectiveSegs = refineDialogueSpeakers(rawBundleSegs, bookChars);
+          activeEmotions = importedBundle.chapterEmotions?.[String(chapterIndex)];
           detectedEnv =
             (importedBundle.environments?.[String(chapterIndex)] as ResolvedAmbient) ||
             (saved?.environment as ResolvedAmbient) ||
@@ -1341,6 +1429,7 @@ export default function App() {
               payload.narration?.[String(chapterIndex)]
             );
             effectiveSegs = refineDialogueSpeakers(rawSegs, bookChars);
+            activeEmotions = payload.emotions?.[String(chapterIndex)];
             detectedEnv = (payload.environments?.[String(chapterIndex)] as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
             db.chapterScripts
               .put({
@@ -1366,6 +1455,18 @@ export default function App() {
         if (cancelled) return;
         setChapterEnvironment(detectedEnv);
         setChapterSegments(effectiveSegs);
+        if (!activeEmotions && importedBundle?.chapterEmotions?.[String(chapterIndex)]) {
+          activeEmotions = importedBundle.chapterEmotions[String(chapterIndex)];
+        }
+        if (!activeEmotions && preset) {
+          loadPresetCompactScripts(preset).then((p) => {
+            if (!cancelled && p?.emotions?.[String(chapterIndex)]) {
+              ttsEngineRef.current?.setChapterEmotions(p.emotions[String(chapterIndex)]);
+            }
+          }).catch(() => {});
+        } else {
+          ttsEngineRef.current?.setChapterEmotions(activeEmotions);
+        }
 
         // Auto-detect 1st-person vs 3rd-person POV & sync narrator merge with protagonist
         const topProtag = [...bookChars].sort((a, b) => (b.lineCount || 0) - (a.lineCount || 0))[0];
@@ -1381,9 +1482,10 @@ export default function App() {
         ttsEngineRef.current?.setNarratorMerge(autoMergedId);
 
         // Auto-continue TTS across chapters seamlessly
-        if (pendingAutoPlayOnChapterRef.current) {
+        if (pendingAutoPlayOnChapterRef.current && chapterIndex === narrationChapterIndexRef.current) {
           pendingAutoPlayOnChapterRef.current = false;
           setActiveSegmentIdx(0);
+          setNarrationSegments(effectiveSegs);
           setTtsActive(true);
           ttsEngineRef.current?.start(bookSnapshot.bookId, chapterIndex, effectiveSegs, 0);
         }
@@ -1455,18 +1557,33 @@ export default function App() {
   // TTS Controls + Media Session API
   const handleStartTts = useCallback(
     (fromIdx = 0) => {
-      if (!activeBook || !chapterSegments.length) return;
+      if (!activeBook) return;
+      // Resume narration chapter when paused on another browsed chapter with explicit -1 sentinel
+      const useActive = fromIdx >= 0;
+      const targetSegs = useActive ? chapterSegments : narrationSegments;
+      const targetCh = useActive ? chapterIndex : narrationChapterIndex;
+      if (!targetSegs.length) return;
+      const startAt = useActive ? fromIdx : activeSegmentIdx;
       setTtsActive(true);
-      setActiveSegmentIdx(fromIdx);
-      ttsEngineRef.current?.start(activeBook.bookId, chapterIndex, chapterSegments, fromIdx);
+      setActiveSegmentIdx(startAt);
+      setNarrationChapterIndex(targetCh);
+      setNarrationSegments(targetSegs);
+      ttsEngineRef.current?.start(activeBook.bookId, targetCh, targetSegs, startAt);
     },
-    [activeBook, chapterIndex, chapterSegments]
+    [activeBook, chapterIndex, chapterSegments, narrationChapterIndex, narrationSegments, activeSegmentIdx]
   );
 
   const handleStopTts = useCallback((closePanel = false) => {
     pendingAutoPlayOnChapterRef.current = false;
     ttsEngineRef.current?.stop(closePanel);
     if (closePanel) setTtsActive(false);
+  }, []);
+
+  const handleJumpToNarration = useCallback(() => {
+    if (chapterIndexRef.current !== narrationChapterIndexRef.current) {
+      setChapterIndex(narrationChapterIndexRef.current);
+    }
+    setJumpNarrationSignal((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -1712,7 +1829,7 @@ export default function App() {
   }, [showToast]);
 
   const handleLiveSpeedChange = useCallback((rate: number) => {
-    const clamped = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+    const clamped = Math.max(0.5, Math.min(3.0, Number(rate.toFixed(2))));
     setVoiceSettings((v) => ({ ...v, globalRate: clamped }));
     ttsEngineRef.current?.setLiveGlobalRate(clamped);
   }, []);
@@ -1912,8 +2029,28 @@ export default function App() {
     [activeBook]
   );
 
-  const handleExportBackup = async (scope: BackupScope = 'all', gzip = false, scopedBookId?: string) => {
-    const json = await exportJsonBackupData(scope, scopedBookId);
+  const handleExportBackup = async (
+    scope: BackupScope = 'all',
+    gzip = false,
+    scopedBookId?: string,
+    keyPassphrase?: string
+  ) => {
+    let json = await exportJsonBackupData(scope, scopedBookId);
+    if (keyPassphrase && keyPassphrase.trim()) {
+      try {
+        const parsed = JSON.parse(json);
+        const secretKeys: Record<string, string> = {};
+        if (aiSettings.apiKey) secretKeys.apiKey = aiSettings.apiKey;
+        if (aiSettings.backupApiKeys) secretKeys.backupApiKeys = aiSettings.backupApiKeys;
+        if (voiceSettings.groqTtsApiKey) secretKeys.groqTtsApiKey = voiceSettings.groqTtsApiKey;
+        if (Object.keys(secretKeys).length > 0) {
+          parsed.encryptedApiKeys = await encryptApiKeysJson(secretKeys, keyPassphrase.trim());
+          json = JSON.stringify(parsed, null, 2);
+        }
+      } catch {
+        showToast('Could not encrypt API keys — exported backup without keys.', 'error');
+      }
+    }
     const blob = gzip ? await compressStringToGzipBlob(json) : new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1923,38 +2060,14 @@ export default function App() {
     a.download = `${prefix}-${Date.now()}.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Exported ${scope} backup (${ext.toUpperCase()}).`, 'success');
+    showToast(
+      `Exported ${scope} backup (${ext.toUpperCase()}${keyPassphrase?.trim() ? ' + encrypted keys' : ''}).`,
+      'success'
+    );
   };
 
-  const handleImportBundleText = async (rawText: string) => {
-    try {
-      const parsed = detectAndParseUploadedJson(rawText);
-      if (parsed.kind === 'backup') {
-        const { restored, checksumOk } = await importJsonBackupData(parsed.rawJson, activeBookRef.current?.bookId);
-        setSeriesList(await db.series.toArray());
-        setShelves(await db.shelves.orderBy('order').toArray());
-        const nextBooks = await db.books.toArray();
-        setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
-        if (activeBookRef.current) {
-          setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
-          setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
-        }
-        showToast(`Backup restored (${restored} records · integrity ${checksumOk ? 'OK' : 'partial'}).`, 'success');
-        return;
-      }
-
-      const bundle = parsed.bundle;
-      let targetBook = activeBookRef.current;
-      if (!targetBook && bundle.title) {
-        const needle = bundle.title.toLowerCase().replace(/[’‘`]/g, "'").slice(0, 24);
-        const allBooks = await db.books.toArray();
-        targetBook = allBooks.find((b) => b.title.toLowerCase().replace(/[’‘`]/g, "'").includes(needle)) || null;
-      }
-      if (!targetBook) {
-        showToast('Open the target book first so the cast & chapter scripts can be linked to it.', 'error');
-        return;
-      }
-
+  const applyConfirmedBundleImport = useCallback(
+    async (bundle: AetherBookBundle, targetBook: BookRecord) => {
       const existingChars = await db.characters.where('bookId').equals(targetBook.bookId).toArray();
       const { characters: mergedChars, keyToCharId, added: charsAdded, updated: charsUpdated } =
         buildCharacterRecordsFromBundle(bundle, targetBook.bookId, existingChars);
@@ -1971,7 +2084,6 @@ export default function App() {
         mergeStoredBundle(existingBundle, bundle, targetBook.totalChapters);
       await saveBookScriptBundle(targetBook.bookId, storedBundle);
 
-      // Optional glossary terms
       const existingGloss = await db.glossary.where('bookId').equals(targetBook.bookId).toArray();
       const { entries: newGloss, added: glossAdded } = buildGlossaryFromBundle(bundle, targetBook.bookId, existingGloss);
       if (newGloss.length > 0) {
@@ -1981,7 +2093,6 @@ export default function App() {
         }
       }
 
-      // Optional narrator / immersion preferences from bundle
       if (bundle.narrator || bundle.boxFxStyle || bundle.kwangStyle || typeof bundle.recommendedAmbientVolume === 'number') {
         setVoiceSettings((v) => ({
           ...v,
@@ -1998,7 +2109,6 @@ export default function App() {
         }));
       }
 
-      // Update book metadata (POV, merged narrator, highest analyzed chapter)
       const chKeys = Object.keys(storedBundle.chapters || {}).map((k) => Number(k)).filter((n) => !Number.isNaN(n));
       const maxCh = chKeys.length > 0 ? Math.max(...chKeys) : -1;
       const mergedCharId =
@@ -2020,8 +2130,10 @@ export default function App() {
         setActiveBook(updatedBook);
         ttsEngineRef.current?.setNarratorMerge(mergedCharId ?? null);
 
-        // Immediately refresh the currently open chapter if present in the bundle
         const curCh = chapterIndexRef.current;
+        if (storedBundle.chapterEmotions?.[String(curCh)]) {
+          ttsEngineRef.current?.setChapterEmotions(storedBundle.chapterEmotions[String(curCh)]);
+        }
         if (storedBundle.chapters?.[String(curCh)]?.length || storedBundle.narration?.[String(curCh)]?.length) {
           const { segments } = await loadAndParseChapter(updatedBook, curCh, blobUrlCacheRef.current, true);
           const rawRetagged = applyBundleScriptToSegments(segments, storedBundle, curCh, mergedChars);
@@ -2050,6 +2162,68 @@ export default function App() {
         glossAdded > 0 ? `${glossAdded} glossary` : null
       ].filter(Boolean);
       showToast(`Imported script bundle (${parts.join(' · ')}).`, 'success');
+    },
+    [chapterEnvironment, showToast]
+  );
+
+  const handleImportBundleText = async (rawText: string) => {
+    try {
+      const parsed = detectAndParseUploadedJson(rawText);
+      if (parsed.kind === 'backup') {
+        const { restored, checksumOk } = await importJsonBackupData(parsed.rawJson, activeBookRef.current?.bookId);
+        // Optional encrypted API keys restore (#19)
+        let keysRestored = false;
+        try {
+          const rawObj = JSON.parse(parsed.rawJson);
+          if (rawObj?.encryptedApiKeys?.ct) {
+            const pass = window.prompt('This backup includes encrypted API keys. Enter passphrase to restore them (or Cancel to skip):');
+            if (pass) {
+              const decrypted = await decryptApiKeysJson(rawObj.encryptedApiKeys as EncryptedPayload, pass);
+              setAiSettings((s) => ({
+                ...s,
+                apiKey: decrypted.apiKey || s.apiKey,
+                backupApiKeys: decrypted.backupApiKeys || s.backupApiKeys
+              }));
+              if (decrypted.groqTtsApiKey) {
+                setVoiceSettings((v) => ({ ...v, groqTtsApiKey: decrypted.groqTtsApiKey }));
+              }
+              keysRestored = true;
+            }
+          }
+        } catch {
+          showToast('Incorrect passphrase — restored data without API keys.', 'error');
+        }
+        setSeriesList(await db.series.toArray());
+        setShelves(await db.shelves.orderBy('order').toArray());
+        const nextBooks = await db.books.toArray();
+        setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
+        if (activeBookRef.current) {
+          setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
+          setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
+        }
+        showToast(
+          `Backup restored (${restored} records · integrity ${checksumOk ? 'OK' : 'partial'}${keysRestored ? ' · keys restored' : ''}).`,
+          'success'
+        );
+        return;
+      }
+
+      const bundle = parsed.bundle;
+      let targetBook = activeBookRef.current;
+      if (!targetBook && bundle.title) {
+        const needle = bundle.title.toLowerCase().replace(/[’‘`]/g, "'").slice(0, 24);
+        const allBooks = await db.books.toArray();
+        targetBook = allBooks.find((b) => b.title.toLowerCase().replace(/[’‘`]/g, "'").includes(needle)) || null;
+      }
+      if (!targetBook) {
+        showToast('Open the target book first so the cast & chapter scripts can be linked to it.', 'error');
+        return;
+      }
+
+      // Show Bundle Import Preview & Diff Modal (#11) before applying!
+      const existingChars = await db.characters.where('bookId').equals(targetBook.bookId).toArray();
+      const diff = previewBundleDiff(bundle, targetBook, existingChars);
+      setPendingBundleImport({ bundle, targetBook, diff });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid or corrupted JSON file.', 'error');
     }
@@ -2085,13 +2259,10 @@ export default function App() {
     flushPendingPositionSave();
     setChapterIndex((prev) => {
       const next = typeof val === 'function' ? val(prev) : val;
-      if (next !== prev && ttsPlaying) {
-        pendingAutoPlayOnChapterRef.current = true;
-        ttsEngineRef.current?.stop(false, true);
-      }
+      // Keep audio playing uninterrupted on narrationChapterIndex so user can browse other chapters freely!
       return next;
     });
-  }, [ttsPlaying, flushPendingPositionSave]);
+  }, [flushPendingPositionSave]);
 
   const handleUpdateBookPov = useCallback(async (povMode: 'auto' | 'first' | 'third') => {
     const book = activeBookRef.current;
@@ -2336,6 +2507,11 @@ export default function App() {
           ttsPlaying={ttsPlaying}
           ttsBuffering={ttsBuffering}
           activeSegmentIdx={activeSegmentIdx}
+          narrationChapterIndex={narrationChapterIndex}
+          narrationSegments={narrationSegments}
+          jumpNarrationSignal={jumpNarrationSignal}
+          onJumpToNarration={handleJumpToNarration}
+          onOpenGuide={() => setOnboardingOpen(true)}
           getSpeakerInfo={getSpeakerInfo}
           onStartTts={handleStartTts}
           onStopTts={handleStopTts}
@@ -2408,10 +2584,12 @@ export default function App() {
           workerStatuses={workerStatuses}
           cachedLocalModels={cachedLocalModels}
           onPreloadLocalModel={(engine) => ttsEngineRef.current?.preloadLocalModel(engine)}
+          onAuditionFx={(fxKind) => ttsEngineRef.current?.auditionFxSample(fxKind)}
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}
           onImportBundleText={handleImportBundleText}
           activeBook={activeBook}
+          readingStats={readingStats}
           customFonts={customFonts}
           onImportFont={handleImportFont}
           onDeleteFont={handleDeleteFont}
@@ -2421,7 +2599,31 @@ export default function App() {
         />
       )}
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} context={view} />
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        context={view}
+        onOpenGuide={() => {
+          setShortcutsOpen(false);
+          setOnboardingOpen(true);
+        }}
+      />
+      <OnboardingModal
+        open={onboardingOpen}
+        onClose={() => setOnboardingOpen(false)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+      <BundleDiffModal
+        open={!!pendingBundleImport}
+        title={pendingBundleImport?.bundle.title || pendingBundleImport?.targetBook.title}
+        diff={pendingBundleImport?.diff || null}
+        onCancel={() => setPendingBundleImport(null)}
+        onConfirm={async () => {
+          const cur = pendingBundleImport;
+          setPendingBundleImport(null);
+          if (cur) await applyConfirmedBundleImport(cur.bundle, cur.targetBook);
+        }}
+      />
     </div>
   );
 }

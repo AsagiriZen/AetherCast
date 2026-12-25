@@ -370,6 +370,7 @@ export interface EmbeddedGroupItem {
   mode: TextSegment['mode'];
   text: string;
   isBox?: boolean;
+  isNarration?: boolean; // true for 1st-person MC prose (gets intimate close-mic EQ vs projected spoken dialogue!)
   segmentIndex: number;
   segmentId: string;
   sfxMatch?: SfxMatch;
@@ -382,6 +383,7 @@ export interface MergedPlaybackGroup {
   turns?: MergedTurn[];
   embeddedItems?: EmbeddedGroupItem[]; // Present when smartSplice keeps SFX / FX modes inside 1 Gemini API call!
   mode: TextSegment['mode'];
+  isNarration?: boolean; // true when a standalone chunk is 1st-person MC narration prose
   text: string;
   segmentIndices: number[]; // indices in chapterSegments
   subSegments: MergedSubSegment[];
@@ -540,6 +542,7 @@ export function buildMergedPlaybackGroups(
     const segEff = effSpk(seg.speakerId);
     const segIsSfx = isStandaloneSfx(idx);
     const segIsBox = isBracketBox(seg);
+    const segIsMergedNarr = !!narratorAlias && !seg.isDialogue && seg.speakerId === 'N';
     const segNeedsFx = segIsBox || isSpecialFxMode(seg.mode) || isReverbSpeaker(segEff);
     const prev = groups[groups.length - 1];
     const prevEff = prev ? effSpk(prev.speakerId) : '';
@@ -581,6 +584,7 @@ export function buildMergedPlaybackGroups(
           mode: seg.mode,
           text: seg.text,
           isBox: segIsBox,
+          isNarration: segIsMergedNarr,
           segmentIndex: idx,
           segmentId: seg.segmentId
         });
@@ -632,6 +636,7 @@ export function buildMergedPlaybackGroups(
           mode: seg.mode,
           text: seg.text,
           isBox: segIsBox,
+          isNarration: segIsMergedNarr,
           segmentIndex: idx,
           segmentId: seg.segmentId
         });
@@ -735,7 +740,7 @@ export function buildMergedPlaybackGroups(
       ? [
           sfxHit
             ? { kind: 'sfx', speakerId: segEff, mode: seg.mode, text: seg.text, segmentIndex: idx, segmentId: seg.segmentId, sfxMatch: sfxHit }
-            : { kind: 'speech', speakerId: segEff, mode: seg.mode, text: seg.text, isBox: segIsBox, segmentIndex: idx, segmentId: seg.segmentId }
+            : { kind: 'speech', speakerId: segEff, mode: seg.mode, text: seg.text, isBox: segIsBox, isNarration: segIsMergedNarr, segmentIndex: idx, segmentId: seg.segmentId }
         ]
       : undefined;
 
@@ -745,6 +750,7 @@ export function buildMergedPlaybackGroups(
       groupIndex: groups.length,
       speakerId: segEff,
       mode: seg.mode,
+      isNarration: segIsMergedNarr,
       text: sfxHit ? '' : seg.text,
       embeddedItems: firstEmbedded,
       segmentIndices: [idx],
