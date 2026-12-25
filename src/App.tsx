@@ -2095,10 +2095,52 @@ export default function App() {
   };
 
   const handleCreateShelf = async (name: string) => {
-    const s: ShelfRecord = { id: `shelf_${Date.now()}`, name, order: shelves.length };
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const s: ShelfRecord = { id: `shelf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name: trimmed, order: shelves.length };
     await db.shelves.put(s);
     setShelves((prev) => [...prev, s]);
-    showToast(`Shelf "${name}" created.`, 'success');
+    showToast(`Shelf "${trimmed}" created.`, 'success');
+  };
+
+  const handleRenameShelf = async (id: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    await db.shelves.update(id, { name: trimmed });
+    setShelves((prev) => prev.map((sh) => (sh.id === id ? { ...sh, name: trimmed } : sh)));
+    showToast(`Renamed shelf to "${trimmed}".`, 'success');
+  };
+
+  const handleDeleteShelf = async (id: string) => {
+    const target = shelves.find((sh) => sh.id === id);
+    await db.shelves.delete(id);
+    setShelves((prev) => prev.filter((sh) => sh.id !== id));
+    const affected = books.filter((b) => (b.shelfIds || []).includes(id));
+    for (const b of affected) {
+      const nextIds = (b.shelfIds || []).filter((sid) => sid !== id);
+      await db.books.update(b.bookId, { shelfIds: nextIds });
+    }
+    setBooks((prev) =>
+      prev.map((b) =>
+        (b.shelfIds || []).includes(id)
+          ? { ...b, shelfIds: (b.shelfIds || []).filter((sid) => sid !== id) }
+          : b
+      )
+    );
+    showToast(target ? `Deleted shelf "${target.name}" (books kept in Library).` : 'Shelf deleted.', 'info');
+  };
+
+  const handleToggleBookShelf = async (book: BookRecord, shelfId: string, add: boolean) => {
+    const cur = book.shelfIds || [];
+    const nextIds = add
+      ? Array.from(new Set([...cur, shelfId]))
+      : cur.filter((sid) => sid !== shelfId);
+    await db.books.update(book.bookId, { shelfIds: nextIds });
+    setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? { ...b, shelfIds: nextIds } : b)));
+    const shName = shelves.find((s) => s.id === shelfId)?.name;
+    if (shName) {
+      showToast(add ? `Added "${book.title}" to "${shName}".` : `Removed "${book.title}" from "${shName}".`, add ? 'success' : 'info');
+    }
   };
 
   const handleDeleteBooks = async (bookIds: string[]) => {
@@ -2552,6 +2594,9 @@ export default function App() {
           onAssignBookToSeries={handleAssignBookToSeries}
           onCreateSeriesFromBooks={handleCreateSeriesFromBooks}
           onCreateShelf={handleCreateShelf}
+          onRenameShelf={handleRenameShelf}
+          onDeleteShelf={handleDeleteShelf}
+          onToggleBookShelf={handleToggleBookShelf}
           onDeleteBooks={handleDeleteBooks}
           canInstallApp={canInstallPwa}
           onInstallApp={async () => {

@@ -49,6 +49,9 @@ interface LibraryViewProps {
   onAssignBookToSeries: (book: BookRecord, seriesId: string | null, volNum: number | null) => void;
   onCreateSeriesFromBooks: (sourceBook: BookRecord, targetBook: BookRecord) => Promise<SeriesRecord | null>;
   onCreateShelf: (name: string) => void;
+  onRenameShelf: (id: string, newName: string) => void;
+  onDeleteShelf: (id: string) => void;
+  onToggleBookShelf: (book: BookRecord, shelfId: string, add: boolean) => void;
   onDeleteBooks: (bookIds: string[]) => void;
   canInstallApp?: boolean;
   onInstallApp?: () => void;
@@ -78,6 +81,9 @@ export default function LibraryView({
   onAssignBookToSeries,
   onCreateSeriesFromBooks,
   onCreateShelf,
+  onRenameShelf,
+  onDeleteShelf,
+  onToggleBookShelf,
   onDeleteBooks,
   canInstallApp = false,
   onInstallApp
@@ -101,6 +107,10 @@ export default function LibraryView({
   const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
   const [editingSeriesDraft, setEditingSeriesDraft] = useState('');
   const [addBooksSeriesOpen, setAddBooksSeriesOpen] = useState(false);
+  const [shelvesModalOpen, setShelvesModalOpen] = useState(false);
+  const [editingShelfId, setEditingShelfId] = useState<string | null>(null);
+  const [editingShelfDraft, setEditingShelfDraft] = useState('');
+  const [addBooksShelfOpen, setAddBooksShelfOpen] = useState(false);
   const [renamePromptSeries, setRenamePromptSeries] = useState<SeriesRecord | null>(null);
   const [renamePromptDraft, setRenamePromptDraft] = useState('');
   const [draggedBookId, setDraggedBookId] = useState<string | null>(null);
@@ -110,13 +120,19 @@ export default function LibraryView({
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
-    target: { kind: 'book'; book: BookRecord } | { kind: 'series'; series: SeriesRecord };
+    target:
+      | { kind: 'book'; book: BookRecord }
+      | { kind: 'series'; series: SeriesRecord }
+      | { kind: 'shelf'; shelf: ShelfRecord };
   } | null>(null);
   const [focusedIdx, setFocusedIdx] = useState(0);
 
   const openContextMenu = (
     e: React.MouseEvent,
-    target: { kind: 'book'; book: BookRecord } | { kind: 'series'; series: SeriesRecord }
+    target:
+      | { kind: 'book'; book: BookRecord }
+      | { kind: 'series'; series: SeriesRecord }
+      | { kind: 'shelf'; shelf: ShelfRecord }
   ) => {
     e.preventDefault();
     e.stopPropagation();
@@ -308,6 +324,11 @@ export default function LibraryView({
     [activeSeriesId, seriesList]
   );
 
+  const activeShelfObj = useMemo(
+    () => (activeShelfId ? shelves.find((s) => s.id === activeShelfId) || null : null),
+    [activeShelfId, shelves]
+  );
+
   const handleBookDropOnBook = async (targetBook: BookRecord) => {
     const src = draggedBook;
     setDraggedBookId(null);
@@ -337,12 +358,25 @@ export default function LibraryView({
     onAssignBookToSeries(src, targetSeries.id, src.volumeNumber ?? count + 1);
   };
 
+  const handleBookDropOnShelf = (targetShelf: ShelfRecord) => {
+    const src = draggedBook;
+    setDraggedBookId(null);
+    setDropTargetId(null);
+    if (!src) return;
+    if ((src.shelfIds || []).includes(targetShelf.id)) return;
+    onToggleBookShelf(src, targetShelf.id, true);
+  };
+
   const handleBookDropToRemove = () => {
     const src = draggedBook;
     setDraggedBookId(null);
     setDropTargetId(null);
-    if (!src || !src.seriesId) return;
-    onAssignBookToSeries(src, null, src.volumeNumber);
+    if (!src) return;
+    if (activeSeriesObj && src.seriesId === activeSeriesObj.id) {
+      onAssignBookToSeries(src, null, src.volumeNumber);
+    } else if (activeShelfObj && (src.shelfIds || []).includes(activeShelfObj.id)) {
+      onToggleBookShelf(src, activeShelfObj.id, false);
+    }
   };
 
   const activeHeaderTitle = activeSeriesObj
@@ -585,6 +619,15 @@ export default function LibraryView({
               </button>
               <button
                 onClick={() => {
+                  setShelvesModalOpen(true);
+                  setLibMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left rounded-xl hover:bg-[var(--chip-hover)] flex items-center gap-2.5 text-xs"
+              >
+                <Library className="w-4 h-4" /> Manage Shelves
+              </button>
+              <button
+                onClick={() => {
                   setLibSort((s) => (s === 'recent' ? 'title' : s === 'title' ? 'author' : 'recent'));
                   setLibMenuOpen(false);
                 }}
@@ -770,13 +813,22 @@ export default function LibraryView({
                 {' · '}
                 {statusCounts.castReady} cast ready
               </p>
-              <button
-                onClick={() => setSeriesModalOpen(true)}
-                className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium text-[var(--text)] inline-flex items-center gap-1 transition"
-                title="Create, rename, or delete series"
-              >
-                <Folder className="w-3 h-3" /> Series{seriesList.length > 0 ? ` (${seriesList.length})` : ''}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setSeriesModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium text-[var(--text)] inline-flex items-center gap-1 transition"
+                  title="Create, rename, or delete series"
+                >
+                  <Folder className="w-3 h-3" /> Series{seriesList.length > 0 ? ` (${seriesList.length})` : ''}
+                </button>
+                <button
+                  onClick={() => setShelvesModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium text-[var(--text)] inline-flex items-center gap-1 transition"
+                  title="Create, rename, or delete shelves"
+                >
+                  <Library className="w-3 h-3" /> Shelves{shelves.length > 0 ? ` (${shelves.length})` : ''}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -926,25 +978,130 @@ export default function LibraryView({
             </div>
           </div>
 
-          {/* Inline Shelf Quick-Switch Pills */}
-          {!activeSeriesId && shelves.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)] pr-1 shrink-0">
-                Shelves
-              </span>
-              {shelves.map((sh) => (
+          {/* Inline Shelf Quick-Switch Pills (drag-drop & right-click supported!) */}
+          {!activeSeriesId && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-dim)] pr-1 shrink-0">
+                  Shelves
+                </span>
+                {shelves.map((sh) => {
+                  const isShelfDrop = dropTargetId === `shelf:${sh.id}`;
+                  return (
+                    <button
+                      key={sh.id}
+                      onClick={() => setActiveShelfId((prev) => (prev === sh.id ? null : sh.id))}
+                      onContextMenu={(e) => openContextMenu(e, { kind: 'shelf', shelf: sh })}
+                      onDragOver={(e) => {
+                        if (!draggedBookId) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        setDropTargetId(`shelf:${sh.id}`);
+                      }}
+                      onDragLeave={() =>
+                        setDropTargetId((cur) => (cur === `shelf:${sh.id}` ? null : cur))
+                      }
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleBookDropOnShelf(sh);
+                      }}
+                      title="Click to filter · Right-click to rename/edit/delete · Drop a book here to add"
+                      className={`px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition border ${
+                        isShelfDrop
+                          ? 'ring-2 ring-[var(--accent)] bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text)]'
+                          : activeShelfId === sh.id
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                            : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--chip-hover)]'
+                      }`}
+                    >
+                      {sh.name}
+                    </button>
+                  );
+                })}
                 <button
-                  key={sh.id}
-                  onClick={() => setActiveShelfId((prev) => (prev === sh.id ? null : sh.id))}
-                  className={`px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition border ${
-                    activeShelfId === sh.id
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                      : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--chip-hover)]'
-                  }`}
+                  onClick={() => setShelvesModalOpen(true)}
+                  aria-label="Manage shelves"
+                  title="Create, rename, or delete shelves"
+                  className="px-2 py-1 rounded-full border border-dashed border-[var(--border-strong)] text-[11px] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--chip-bg)] inline-flex items-center gap-1 shrink-0 transition"
                 >
-                  {sh.name}
+                  <Plus className="w-3 h-3" /> Manage
                 </button>
-              ))}
+              </div>
+
+              {/* Active Shelf Inline Actions (Rename / Add-Edit Books / Delete) */}
+              {activeShelfObj && (
+                <div className="flex items-center gap-2 flex-wrap text-xs">
+                  {editingShelfId === activeShelfObj.id ? (
+                    <div className="flex items-center gap-1.5 flex-1 max-w-sm">
+                      <input
+                        autoFocus
+                        value={editingShelfDraft}
+                        onChange={(e) => setEditingShelfDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && editingShelfDraft.trim()) {
+                            onRenameShelf(activeShelfObj.id, editingShelfDraft.trim());
+                            setEditingShelfId(null);
+                          } else if (e.key === 'Escape') {
+                            setEditingShelfId(null);
+                          }
+                        }}
+                        aria-label="Shelf name"
+                        className="flex-1 ar-input px-2.5 py-1 rounded-lg text-xs"
+                      />
+                      <button
+                        onClick={() => {
+                          if (editingShelfDraft.trim()) onRenameShelf(activeShelfObj.id, editingShelfDraft.trim());
+                          setEditingShelfId(null);
+                        }}
+                        aria-label="Save shelf name"
+                        className="p-1.5 rounded-lg ar-btn-accent"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setEditingShelfId(null)}
+                        aria-label="Cancel rename"
+                        className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-hover)]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-[11px] text-[var(--text-dim)] font-mono">
+                        Shelf: <strong className="text-[var(--text)]">{activeShelfObj.name}</strong> ({filteredBooks.length})
+                      </span>
+                      <button
+                        onClick={() => {
+                          setEditingShelfId(activeShelfObj.id);
+                          setEditingShelfDraft(activeShelfObj.name);
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center gap-1 transition"
+                      >
+                        <Pencil className="w-3 h-3" /> Rename
+                      </button>
+                      <button
+                        onClick={() => setAddBooksShelfOpen(true)}
+                        className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center gap-1 transition"
+                      >
+                        <Plus className="w-3 h-3" /> Add / Edit Books
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (window.confirm(`Delete shelf "${activeShelfObj.name}"? All books will stay safely in your Library.`)) {
+                            onDeleteShelf(activeShelfObj.id);
+                            setActiveShelfId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-rose-500/15 hover:text-rose-400 hover:border-rose-500/35 text-[11px] font-medium inline-flex items-center gap-1 transition"
+                      >
+                        <Trash2 className="w-3 h-3" /> Delete Shelf
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1259,8 +1416,8 @@ export default function LibraryView({
         )}
       </main>
 
-      {/* Drag-to-Remove Drop Bar (appears when dragging a book inside a series view) */}
-      {activeSeriesObj && draggedBookId && (
+      {/* Drag-to-Remove Drop Bar (appears when dragging a book inside a series OR shelf view) */}
+      {(activeSeriesObj || activeShelfObj) && draggedBookId && (
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -1280,7 +1437,9 @@ export default function LibraryView({
           }`}
         >
           <FolderMinus className="w-4 h-4 shrink-0" />
-          <span>Drop here to remove from &ldquo;{activeSeriesObj.name}&rdquo;</span>
+          <span>
+            Drop here to remove from &ldquo;{activeSeriesObj ? activeSeriesObj.name : activeShelfObj?.name}&rdquo;
+          </span>
         </div>
       )}
 
@@ -1432,6 +1591,201 @@ export default function LibraryView({
               </button>
             </div>
           </aside>
+        </div>
+      )}
+
+      {/* Manage Shelves Modal */}
+      {shelvesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Shelves"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setShelvesModalOpen(false)}
+          />
+          <div className="relative z-10 w-96 max-w-full p-5 rounded-2xl ar-surface-elevated space-y-4 text-sm">
+            <div className="flex justify-between items-center">
+              <span className="font-semibold">Manage Shelves</span>
+              <button
+                onClick={() => setShelvesModalOpen(false)}
+                aria-label="Close"
+                className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                value={newShelfName}
+                onChange={(e) => setNewShelfName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newShelfName.trim()) {
+                    onCreateShelf(newShelfName.trim());
+                    setNewShelfName('');
+                  }
+                }}
+                placeholder="New shelf name..."
+                className="flex-1 ar-input px-3 py-2 rounded-xl text-xs"
+              />
+              <button
+                onClick={() => {
+                  if (!newShelfName.trim()) return;
+                  onCreateShelf(newShelfName.trim());
+                  setNewShelfName('');
+                }}
+                className="px-3.5 py-2 rounded-xl ar-btn-accent text-xs font-semibold"
+              >
+                Create
+              </button>
+            </div>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {shelves.length === 0 && (
+                <p className="text-xs text-[var(--text-dim)] text-center py-4">
+                  No shelves yet. Create one above to organize books freely.
+                </p>
+              )}
+              {shelves.map((sh) => {
+                const count = books.filter((b) => (b.shelfIds || []).includes(sh.id)).length;
+                const isEditing = editingShelfId === sh.id;
+                return (
+                  <div
+                    key={sh.id}
+                    className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex justify-between items-center gap-2 text-xs"
+                  >
+                    {isEditing ? (
+                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                        <input
+                          autoFocus
+                          value={editingShelfDraft}
+                          onChange={(e) => setEditingShelfDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && editingShelfDraft.trim()) {
+                              onRenameShelf(sh.id, editingShelfDraft.trim());
+                              setEditingShelfId(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingShelfId(null);
+                            }
+                          }}
+                          className="flex-1 min-w-0 ar-input px-2 py-1 rounded-lg text-xs"
+                        />
+                        <button
+                          onClick={() => {
+                            if (editingShelfDraft.trim()) onRenameShelf(sh.id, editingShelfDraft.trim());
+                            setEditingShelfId(null);
+                          }}
+                          aria-label="Save name"
+                          className="p-1 rounded-lg ar-btn-accent"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => {
+                            setActiveSeriesId(null);
+                            setActiveShelfId(sh.id);
+                            setShelvesModalOpen(false);
+                          }}
+                          className="flex-1 min-w-0 text-left truncate hover:underline"
+                        >
+                          <span className="font-medium">{sh.name}</span>
+                          <span className="ml-1.5 text-[10px] font-mono text-[var(--text-dim)]">
+                            ({count})
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => {
+                              setEditingShelfId(sh.id);
+                              setEditingShelfDraft(sh.name);
+                            }}
+                            aria-label={`Rename shelf ${sh.name}`}
+                            className="p-1 text-[var(--text-dim)] hover:text-[var(--text)]"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              onDeleteShelf(sh.id);
+                              if (activeShelfId === sh.id) setActiveShelfId(null);
+                            }}
+                            aria-label={`Delete shelf ${sh.name}`}
+                            className="p-1 text-[var(--text-dim)] hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Books in Active Shelf Modal */}
+      {addBooksShelfOpen && activeShelfObj && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Books in Shelf"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setAddBooksShelfOpen(false)}
+          />
+          <div className="relative z-10 w-96 max-w-full p-5 rounded-2xl ar-surface-elevated space-y-3 text-sm">
+            <div className="flex justify-between items-center">
+              <span className="font-semibold truncate pr-2">Books in &ldquo;{activeShelfObj.name}&rdquo;</span>
+              <button
+                onClick={() => setAddBooksShelfOpen(false)}
+                aria-label="Close"
+                className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Toggle books to add or remove them from this shelf:
+            </p>
+            <div className="max-h-72 overflow-y-auto space-y-1.5">
+              {books.map((bk) => {
+                const inShelf = (bk.shelfIds || []).includes(activeShelfObj.id);
+                return (
+                  <label
+                    key={bk.bookId}
+                    className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex items-center gap-2.5 cursor-pointer hover:border-[var(--border-strong)] text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={inShelf}
+                      onChange={(e) => onToggleBookShelf(bk, activeShelfObj.id, e.target.checked)}
+                      className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium truncate">{bk.title}</p>
+                      <p className="text-[10px] text-[var(--text-dim)] truncate">{bk.author}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                onClick={() => setAddBooksShelfOpen(false)}
+                className="px-4 py-1.5 rounded-lg ar-btn-accent text-xs font-semibold"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1734,7 +2088,7 @@ export default function LibraryView({
                   }}
                   className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
                 >
-                  <Folder className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Series / Volume…
+                  <Folder className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Series &amp; Shelves…
                 </button>
                 {b.seriesId && (
                   <button
@@ -1745,6 +2099,17 @@ export default function LibraryView({
                     className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
                   >
                     <FolderMinus className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Remove from Series
+                  </button>
+                )}
+                {activeShelfObj && (b.shelfIds || []).includes(activeShelfObj.id) && (
+                  <button
+                    onClick={() => {
+                      onToggleBookShelf(b, activeShelfObj.id, false);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                  >
+                    <FolderMinus className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Remove from Shelf
                   </button>
                 )}
                 <button
@@ -1770,7 +2135,7 @@ export default function LibraryView({
                 </button>
               </>
             );
-          })() : (() => {
+          })() : contextMenu.target.kind === 'series' ? (() => {
             const s = contextMenu.target.series;
             return (
               <>
@@ -1816,6 +2181,61 @@ export default function LibraryView({
                   className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Delete Series
+                </button>
+              </>
+            );
+          })() : (() => {
+            const sh = contextMenu.target.shelf;
+            return (
+              <>
+                <div className="px-3 py-1 text-[10px] font-medium text-[var(--text-dim)] truncate border-b border-[var(--border)] mb-1">
+                  {sh.name}
+                </div>
+                <button
+                  onClick={() => {
+                    setActiveSeriesId(null);
+                    setActiveShelfId(sh.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Library className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Open Shelf
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSeriesId(null);
+                    setActiveShelfId(sh.id);
+                    setEditingShelfId(sh.id);
+                    setEditingShelfDraft(sh.name);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Rename Shelf
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSeriesId(null);
+                    setActiveShelfId(sh.id);
+                    setAddBooksShelfOpen(true);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Add / Edit Books
+                </button>
+                <div className="my-1 border-t border-[var(--border)]" />
+                <button
+                  onClick={() => {
+                    if (window.confirm(`Delete shelf "${sh.name}"? All books will stay safely in your Library.`)) {
+                      onDeleteShelf(sh.id);
+                      if (activeShelfId === sh.id) setActiveShelfId(null);
+                    }
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Shelf
                 </button>
               </>
             );
@@ -1875,6 +2295,43 @@ export default function LibraryView({
                 className="w-full ar-input px-3 py-2 rounded-xl text-xs"
               />
             </label>
+            {shelves.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <span className="text-[var(--text-muted)] block">Shelves</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {shelves.map((sh) => {
+                    const active = (assignSeriesBook.shelfIds || []).includes(sh.id);
+                    return (
+                      <button
+                        key={sh.id}
+                        type="button"
+                        onClick={() => {
+                          onToggleBookShelf(assignSeriesBook, sh.id, !active);
+                          setAssignSeriesBook((cur) =>
+                            cur
+                              ? {
+                                  ...cur,
+                                  shelfIds: !active
+                                    ? Array.from(new Set([...(cur.shelfIds || []), sh.id]))
+                                    : (cur.shelfIds || []).filter((id) => id !== sh.id)
+                                }
+                              : null
+                          );
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+                          active
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                            : 'bg-[var(--surface-2)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {sh.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 pt-2">
               <button
                 onClick={() => {
