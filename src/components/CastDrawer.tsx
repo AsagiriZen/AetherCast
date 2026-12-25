@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useState } from 'react';
 import {
-  Check, Download, GitMerge, HardDriveDownload, Lock, Play, RefreshCw,
-  Search, Sparkles, Unlock, Users, Wand2, X
+  AlertTriangle, BookOpen, Check, Download, EyeOff, GitMerge, HardDriveDownload,
+  Lock, Play, Plus, RefreshCw, Search, Sparkles, Trash2, Undo2, Unlock, Upload, Users, Wand2, X
 } from 'lucide-react';
 import type {
   AiSettings,
@@ -9,8 +9,10 @@ import type {
   BookRecord,
   CastPreset,
   CharacterRecord,
+  GlossaryEntry,
   ModelEntry,
   PendingMerge,
+  TextSegment,
   VoiceRecommendation,
   VoiceSettings
 } from '../types';
@@ -80,6 +82,19 @@ interface CastDrawerProps {
   onUpdateCharacter: (charId: string, patch: Partial<CharacterRecord>) => void;
   onMergeCharacters: (fromId: string, toId: string) => void;
   onDismissMerge: (m: PendingMerge) => void;
+  chapterSegments?: TextSegment[];
+  onReassignSpeaker?: (segmentId: string, newSpeakerId: string) => void;
+  onJumpToChapter?: (chapterIdx: number) => void;
+  undoCount?: number;
+  onUndoLastEdit?: () => void;
+  onReanalyzeChapterWithAi?: () => void;
+  glossary?: GlossaryEntry[];
+  onSaveGlossaryEntry?: (entry: Omit<GlossaryEntry, 'id' | 'bookId'> & { id?: string }) => void;
+  onDeleteGlossaryEntry?: (id: string) => void;
+  onSeedGlossary?: () => void;
+  onCleanupAudio?: (action: 'keep5' | 'unpin_finished' | 'clear_before') => void;
+  onExportPreset?: () => void;
+  onImportPreset?: (file: File) => void;
 }
 
 interface CharacterCardProps {
@@ -94,6 +109,7 @@ interface CharacterCardProps {
   phononVoices: string[];
   geminiTextPool: ModelEntry[];
   setGeminiTextPool: CastDrawerProps['setGeminiTextPool'];
+  onJumpToChapter?: (chapterIdx: number) => void;
 }
 
 function getEngineVoiceLabel(rec: VoiceRecommendation, engine: VoiceSettings['engine']): string {
@@ -115,7 +131,8 @@ const CharacterCard = memo(function CharacterCard({
   allCharacters,
   phononVoices,
   geminiTextPool,
-  setGeminiTextPool
+  setGeminiTextPool,
+  onJumpToChapter
 }: CharacterCardProps) {
   const [aiOpen, setAiOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -175,6 +192,26 @@ const CharacterCard = memo(function CharacterCard({
             <p className="text-[10px] text-[#93C5FD]/85 line-clamp-2 mt-0.5 leading-snug">
               {c.voiceDescription}
             </p>
+          )}
+          {onJumpToChapter && (c.firstSeenChapter !== undefined || (c.lastSeenChapter || 0) > 0) && (
+            <div className="flex flex-wrap gap-1 mt-1">
+              {c.firstSeenChapter !== undefined && (
+                <button
+                  onClick={() => onJumpToChapter(c.firstSeenChapter!)}
+                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[9px] text-white/65"
+                >
+                  First: Ch. {c.firstSeenChapter + 1}
+                </button>
+              )}
+              {(c.lastSeenChapter || 0) > 0 && (
+                <button
+                  onClick={() => onJumpToChapter(c.lastSeenChapter)}
+                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[9px] text-white/65"
+                >
+                  Last: Ch. {c.lastSeenChapter + 1}
+                </button>
+              )}
+            </div>
           )}
         </div>
         <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -441,8 +478,25 @@ export default function CastDrawer({
   onExportChapterWav,
   onUpdateCharacter,
   onMergeCharacters,
-  onDismissMerge
+  onDismissMerge,
+  chapterSegments = [],
+  onReassignSpeaker,
+  onJumpToChapter,
+  undoCount = 0,
+  onUndoLastEdit,
+  onReanalyzeChapterWithAi,
+  glossary = [],
+  onSaveGlossaryEntry,
+  onDeleteGlossaryEntry,
+  onSeedGlossary,
+  onCleanupAudio,
+  onExportPreset,
+  onImportPreset
 }: CastDrawerProps) {
+  const [drawerTab, setDrawerTab] = useState<'cast' | 'qa' | 'glossary'>('cast');
+  const [glossPattern, setGlossPattern] = useState('');
+  const [glossReplace, setGlossReplace] = useState('');
+  const [glossRegex, setGlossRegex] = useState(false);
   const [mergeFromId, setMergeFromId] = useState('');
   const [mergeToId, setMergeToId] = useState('');
   const [dlCount, setDlCount] = useState(25);
@@ -471,8 +525,11 @@ export default function CastDrawer({
   const filteredChars = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     let list = characters;
+    if (voiceSettings.spoilerSafeCast) {
+      list = list.filter((c) => c.firstSeenChapter === undefined || c.firstSeenChapter <= chapterIndex);
+    }
     if (q) {
-      list = characters.filter(
+      list = list.filter(
         (c) =>
           c.canonicalName.toLowerCase().includes(q) ||
           (c.aliases || []).some((a) => a.toLowerCase().includes(q)) ||
@@ -485,7 +542,7 @@ export default function CastDrawer({
     else if (sortBy === 'locked') sorted.sort((a, b) => Number(b.isUserLocked) - Number(a.isUserLocked) || (b.lineCount || 0) - (a.lineCount || 0));
     else sorted.sort((a, b) => (b.lineCount || 0) - (a.lineCount || 0));
     return sorted;
-  }, [characters, searchQuery, sortBy]);
+  }, [characters, searchQuery, sortBy, voiceSettings.spoilerSafeCast, chapterIndex]);
 
   const runFinder = useCallback(
     async (custom?: string) => {
@@ -577,6 +634,16 @@ export default function CastDrawer({
             Cast &amp; Voice Studio
           </span>
           <div className="flex items-center gap-1">
+            {undoCount > 0 && onUndoLastEdit && (
+              <button
+                onClick={onUndoLastEdit}
+                title={`Undo last edit (${undoCount})`}
+                className="px-2 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 text-[11px] flex items-center gap-1"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                {undoCount}
+              </button>
+            )}
             <button
               onClick={() => setFinderOpen((v) => !v)}
               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition active:scale-95 ${
@@ -598,7 +665,167 @@ export default function CastDrawer({
           </div>
         </div>
 
+        {/* Studio Tabs: Cast / Dialogue QA Review / Pronunciation Glossary */}
+        <div className="grid grid-cols-3 gap-1 mb-2.5 p-1 rounded-xl bg-[#2B2B2B] text-xs flex-shrink-0">
+          {[
+            { id: 'cast' as const, label: `Cast (${filteredChars.length})` },
+            { id: 'qa' as const, label: 'QA Review' },
+            { id: 'glossary' as const, label: `Glossary (${glossary.length})` }
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setDrawerTab(t.id)}
+              className={`py-1.5 rounded-lg font-medium transition ${
+                drawerTab === t.id ? 'bg-[#F07178] text-white' : 'text-white/65 hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain space-y-2.5 pr-1">
+          {drawerTab === 'qa' && (
+            <div className="space-y-2 pb-4 text-xs">
+              <div className="p-2.5 rounded-xl bg-[#2B2B2B] border border-white/10 flex items-center justify-between gap-2">
+                <span className="text-white/75">Ch. {chapterIndex + 1} Dialogue Script</span>
+                {onReanalyzeChapterWithAi && (
+                  <button
+                    onClick={onReanalyzeChapterWithAi}
+                    className="px-2.5 py-1 rounded-lg bg-[#F07178] hover:bg-[#e56068] text-white text-[10px] font-medium flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3 h-3" /> AI Re-tag Ch. {chapterIndex + 1}
+                  </button>
+                )}
+              </div>
+              {(() => {
+                const dlg = chapterSegments.filter((s) => s.isDialogue && s.speakerId !== 'SYS' && s.mode !== 't');
+                let streak = 1;
+                return dlg.map((seg, idx) => {
+                  if (idx > 0 && dlg[idx - 1].speakerId === seg.speakerId) streak++;
+                  else streak = 1;
+                  const anomaly = seg.speakerId === 'N' || streak >= 6;
+                  return (
+                    <div
+                      key={seg.segmentId}
+                      className={`p-2.5 rounded-lg bg-[#2B2B2B] border space-y-1.5 ${
+                        anomaly ? 'border-amber-500/50' : 'border-white/5'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <select
+                          aria-label={`Speaker for line ${idx + 1}`}
+                          value={seg.speakerId}
+                          onChange={(e) => onReassignSpeaker?.(seg.segmentId, e.target.value)}
+                          className="max-w-[180px] px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px] font-semibold outline-none"
+                        >
+                          <option value="N">Narrator (N)</option>
+                          {characters.map((ch) => (
+                            <option key={ch.characterId} value={ch.characterId}>{ch.canonicalName}</option>
+                          ))}
+                        </select>
+                        {anomaly && (
+                          <span className="text-[10px] text-amber-300 flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3" />
+                            {seg.speakerId === 'N' ? 'Unattributed' : `${streak}× streak`}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-white/80 line-clamp-2">{seg.text}</p>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+
+          {drawerTab === 'glossary' && (
+            <div className="space-y-2.5 pb-4 text-xs">
+              <div className="p-3 rounded-xl bg-[#2B2B2B] border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <BookOpen className="w-3.5 h-3.5 text-[#93C5FD]" /> Pronunciation Dictionary
+                  </span>
+                  {onSeedGlossary && (
+                    <button
+                      onClick={onSeedGlossary}
+                      className="px-2 py-1 rounded bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[10px]"
+                    >
+                      Load Defaults
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] text-white/55">
+                  Replaces terms strictly before TTS synthesis (book text stays untouched).
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    value={glossPattern}
+                    onChange={(e) => setGlossPattern(e.target.value)}
+                    placeholder="Word (e.g. Qi)"
+                    className="px-2 py-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                  />
+                  <input
+                    value={glossReplace}
+                    onChange={(e) => setGlossReplace(e.target.value)}
+                    placeholder="Say as (e.g. Chee)"
+                    className="px-2 py-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-1.5 text-[10px] text-white/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={glossRegex}
+                      onChange={(e) => setGlossRegex(e.target.checked)}
+                      className="accent-[#F07178]"
+                    />
+                    Regex
+                  </label>
+                  <button
+                    onClick={() => {
+                      if (!glossPattern.trim()) return;
+                      onSaveGlossaryEntry?.({
+                        pattern: glossPattern.trim(),
+                        replacement: glossReplace,
+                        isRegex: glossRegex,
+                        enabled: true
+                      });
+                      setGlossPattern('');
+                      setGlossReplace('');
+                    }}
+                    className="px-3 py-1 rounded bg-[#F07178] hover:bg-[#e56068] text-white font-medium text-[11px] flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" /> Add
+                  </button>
+                </div>
+              </div>
+              {glossary.map((g) => (
+                <div key={g.id} className="px-3 py-2 rounded-lg bg-[#2B2B2B] flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={g.enabled}
+                      onChange={(e) => onSaveGlossaryEntry?.({ ...g, enabled: e.target.checked })}
+                      className="accent-[#F07178]"
+                    />
+                    <span className="truncate font-mono text-[11px]">
+                      {g.pattern} → <strong className="text-[#93C5FD]">{g.replacement}</strong>
+                    </span>
+                  </label>
+                  <button
+                    onClick={() => onDeleteGlossaryEntry?.(g.id)}
+                    aria-label={`Remove ${g.pattern}`}
+                    className="p-1 text-white/45 hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {drawerTab === 'cast' && (<>
           {/* Prompt-Based AI Voice Finder */}
           {finderOpen && (
             <div className="p-3 rounded-xl bg-gradient-to-br from-[#2E2528] to-[#26262C] border border-[#F07178]/35 text-xs space-y-2">
@@ -835,6 +1062,15 @@ export default function CastDrawer({
                   >
                     <RefreshCw className="w-3 h-3" /> Ch. {chapterIndex + 1}
                   </button>
+                  {onReanalyzeChapterWithAi && (
+                    <button
+                      onClick={onReanalyzeChapterWithAi}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-500/30 hover:bg-amber-500/30 flex items-center gap-1"
+                      title="Force AI re-attribution on this chapter (overrides preset)"
+                    >
+                      <Sparkles className="w-3 h-3" /> AI Override
+                    </button>
+                  )}
                 </>
               ) : (
                 <button
@@ -912,6 +1148,68 @@ export default function CastDrawer({
                 Tip: Switch to Phonon 31M, Kokoro-82M, or Gemini TTS in Settings for realistic neural voices.
               </p>
             )}
+            {onCleanupAudio && audioCacheEntries.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
+                <button
+                  onClick={() => onCleanupAudio('keep5')}
+                  className="px-2 py-1 rounded bg-white/10 hover:bg-white/15 text-[10px]"
+                >
+                  Keep last 5
+                </button>
+                <button
+                  onClick={() => onCleanupAudio('unpin_finished')}
+                  className="px-2 py-1 rounded bg-white/10 hover:bg-white/15 text-[10px]"
+                >
+                  Unpin finished
+                </button>
+                <button
+                  onClick={() => onCleanupAudio('clear_before')}
+                  className="px-2 py-1 rounded bg-white/10 hover:bg-rose-500/20 text-[10px]"
+                >
+                  Clear before Ch.{chapterIndex + 1}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Shareable Cast Preset Export / Import & Spoiler-Safe Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+            <button
+              onClick={() => setVoiceSettings((v) => ({ ...v, spoilerSafeCast: !v.spoilerSafeCast }))}
+              className={`px-2 py-1 rounded-lg border flex items-center gap-1 ${
+                voiceSettings.spoilerSafeCast
+                  ? 'bg-[#5C9CE6]/20 border-[#5C9CE6]/50 text-[#93C5FD]'
+                  : 'bg-[#2B2B2B] border-white/10 text-white/65'
+              }`}
+            >
+              <EyeOff className="w-3 h-3" />
+              Spoiler-safe {voiceSettings.spoilerSafeCast ? 'ON' : 'OFF'}
+            </button>
+            <div className="flex items-center gap-1">
+              {onExportPreset && (
+                <button
+                  onClick={onExportPreset}
+                  className="px-2 py-1 rounded-lg bg-[#2B2B2B] border border-white/10 hover:bg-white/10 flex items-center gap-1"
+                >
+                  <Download className="w-3 h-3" /> Share Cast
+                </button>
+              )}
+              {onImportPreset && (
+                <label className="px-2 py-1 rounded-lg bg-[#2B2B2B] border border-white/10 hover:bg-white/10 flex items-center gap-1 cursor-pointer">
+                  <Upload className="w-3 h-3" /> Import
+                  <input
+                    type="file"
+                    accept=".json,.gz"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) onImportPreset(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              )}
+            </div>
           </div>
 
           {/* Safe Merge Gating Banners */}
@@ -1098,6 +1396,7 @@ export default function CastDrawer({
                 phononVoices={phononVoices}
                 geminiTextPool={geminiTextPool}
                 setGeminiTextPool={setGeminiTextPool}
+                onJumpToChapter={onJumpToChapter ? (idx) => { onJumpToChapter(idx); onClose(); } : undefined}
               />
             ))}
             {filteredChars.length > visibleLimit && (
@@ -1109,6 +1408,7 @@ export default function CastDrawer({
               </button>
             )}
           </div>
+          </>)}
         </div>
 
         {/* Manual Character Merge Bar */}

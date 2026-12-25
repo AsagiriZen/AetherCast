@@ -162,9 +162,10 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   // Ordinary quoted dialogue never triggers Foley SFX (only inline cues handle coughs inside quotes)
   if (isQuoted) return null;
 
-  // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash")
+  // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash") — allow unambiguous KR/EN onomatopoeia!
   const hasSfxPunct = /[!…~]|\.{2,}/.test(inner);
-  if (words.length === 1 && !hasSfxPunct) return null;
+  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+)$/i;
+  if (words.length === 1 && !hasSfxPunct && !unambiguousSfxWord.test(words[0])) return null;
 
   const repeats = Math.min(4, Math.max(1, words.length));
 
@@ -175,40 +176,50 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   if (allMatch(/^(?:roar(?:s|ed|ing)?|raaa*r)$/i)) return { kind: 'roar', repeats: 1 };
   if (allMatch(/^(?:growl(?:s|ed|ing)?|grr+|snarl)$/i)) return { kind: 'growl', repeats: 1 };
   if (allMatch(/^(?:gasp|gasps)$/i)) return { kind: 'gasp', repeats: 1 };
+  if (allMatch(/^(?:screech|shriek)$/i)) return { kind: 'scream', repeats: 1 };
   if (allMatch(/^(?:huff|pant|wheeze|inhale|exhale)$/i)) return { kind: 'breath', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:grunt|ugh|hngh|argh|aargh|urgh|gah)$/i)) return { kind: 'hurt', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:badump|ba-dump|dugeun|throb)$/i)) return { kind: 'heartbeat', repeats: Math.min(3, Math.max(2, repeats)) };
 
   // Korean "kugugugu" / "kururung" — SKIP if evil laugh context so TTS performs the laugh!
-  if (allMatch(/^(?:kugug+u+g*u*k?|kugug+ung|kurur+ung|rumble|grumble)$/i)) {
+  if (allMatch(/^(?:ku(?:gu)+g?u*n?g?|ku(?:ru)+r?u*n?g?|kug+u+n?g?|rumble|grumble)$/i)) {
     if (LAUGH_CTX_RE.test(ctx)) return null;
-    if (EARTH_CTX_RE.test(ctx) || words.every((w) => /^rumble|^grumble|^kurur/i.test(w))) {
-      return { kind: 'rumble', repeats: 1 };
-    }
     return { kind: 'rumble', repeats: 1 };
   }
 
-  // Thunder / explosion / boom / kwaaaang
-  if (allMatch(/^(?:kwarur+ung|thunder)$/i)) return { kind: 'thunder', repeats: 1 };
-  if (allMatch(/^(?:boom|bang|kaboom|kwa+gwa+ng|kwa+ng|ku+ng|tukwang|crash)$/i)) {
+  // Thunder / explosion / boom / kwaaaang / kwagwagwang / tukwang
+  if (allMatch(/^(?:kwa(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|thunder)$/i)) return { kind: 'thunder', repeats: 1 };
+  if (allMatch(/^(?:boom|bang|kaboom|ku(?:gwa)+g?wa*n?g?|kwa+(?:gwa)*g?wa*n?g?|kwa+n?g|kwa+k|ku+ng|tukwang|crash|smash|blast)$/i)) {
     return { kind: 'boom', repeats: 1 };
   }
 
-  // Lightning / ice crackle / flame / weather
-  if (allMatch(/^(?:crackle|kwajij+i+k|ch+i{3,}|kirir+ik|z+a+p+)$/i)) {
+  // Lightning / ice crackle / flame / flash / energy hum / weather
+  if (allMatch(/^(?:crackle|kwa-?(?:ji)+j?i*k|kwa-?chi(?:ji)*j?i*k|ch+i{3,}|zz+t|bzz+|z+a+p+)$/i)) {
     if (ICE_CTX_RE.test(ctx)) return { kind: 'ice', repeats: 1 };
     return { kind: 'lightning', repeats: Math.min(2, repeats) };
   }
+  if (allMatch(/^(?:ki(?:ri)+r?i*k|whirr?|buzz)$/i)) {
+    if (CHAIN_CTX_RE.test(ctx)) return { kind: 'chain', repeats: 1 };
+    return { kind: 'lightning', repeats: 1 };
+  }
+  if (allMatch(/^(?:wo+ng|wung|k+i{3,}n?g)$/i)) {
+    return { kind: SWORD_CTX_RE.test(ctx) ? 'bell' : 'gong', repeats: 1 };
+  }
+  if (allMatch(/^(?:pa{2,}t+|flash)$/i)) {
+    if (/\b(?:lightning|thunder|bolt|spark|electric)\b/i.test(ctx)) return { kind: 'lightning', repeats: 1 };
+    if (/\b(?:fire|flame|blaze|burn)\b/i.test(ctx)) return { kind: 'fire', repeats: 1 };
+    return { kind: 'whoosh', repeats: 1 };
+  }
   if (allMatch(/^(?:freeze|frost|crackle)$/i) && ICE_CTX_RE.test(ctx)) return { kind: 'ice', repeats: 1 };
-  if (allMatch(/^(?:huarur+uk|fwoosh|whoosh\s*flame|blaze)$/i)) return { kind: 'fire', repeats: 1 };
-  if (allMatch(/^(?:pitter|drizzle|rain)$/i)) return { kind: 'rain', repeats: 1 };
-  if (allMatch(/^(?:howl|gust|breeze)$/i)) return { kind: 'wind', repeats: 1 };
+  if (allMatch(/^(?:h[uw]a?(?:ru)+r?u*k|blaze)$/i)) return { kind: 'fire', repeats: 1 };
+  if (allMatch(/^(?:pitter|patter|drizzle|rain)$/i)) return { kind: 'rain', repeats: 1 };
+  if (allMatch(/^(?:howl|gust|breeze|sh{3,})$/i)) return { kind: 'wind', repeats: 1 };
 
-  // Sword draw / clash / clang / clack / chain (context-sensitive!)
+  // Sword draw / clash / clang / clack / kwaching / chain (context-sensitive!)
   if (allMatch(/^(?:shing|srng|ching|unsheath|schwing)$/i)) {
     return { kind: 'sword_draw', repeats: 1 };
   }
-  if (allMatch(/^(?:clang|clink|cheok)$/i)) {
+  if (allMatch(/^(?:clang|clink|cheok|kwaching)$/i)) {
     if (CHAIN_CTX_RE.test(ctx) && !SWORD_CTX_RE.test(ctx)) return { kind: 'chain', repeats: Math.min(3, repeats) };
     if (words.every((w) => /^clink$/i.test(w)) && /\b(?:coin|coins|gold|silver|pouch|money|glass|cup)\b/i.test(ctx)) {
       return { kind: 'coin', repeats: Math.min(2, repeats) };
@@ -233,9 +244,17 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   if (allMatch(/^(?:slam)$/i)) return { kind: 'door_close', repeats: 1 };
   if (allMatch(/^(?:latch|unlatch)$/i)) return { kind: 'door_open', repeats: 1 };
 
-  // Slash / swish / whoosh / cloth / flap
-  if (allMatch(/^(?:slash|slice|tsua+t)$/i)) return { kind: 'slash', repeats: Math.min(3, repeats) };
-  if (allMatch(/^(?:who+sh|swoo+sh|swish|woo+sh|surur+uk|hwirik)$/i)) {
+  // Slash / swish / fwoosh / fwwoosh / whoosh / chwarararak / tsuaaaat / cloth / flap
+  if (allMatch(/^(?:slash|slice|tsua+t+|shukwa?k|shuk|shukak)$/i)) return { kind: 'slash', repeats: Math.min(3, repeats) };
+  if (allMatch(/^(?:chwa+(?:r[au])+r?[au]*k?|chwa+k?|chwa{4,})$/i)) {
+    if (WET_CTX_RE.test(ctx)) return { kind: 'splash', repeats: 1 };
+    if (SWORD_CTX_RE.test(ctx)) return { kind: 'slash', repeats: 1 };
+    return { kind: 'rip', repeats: 1 };
+  }
+  if (allMatch(/^(?:f+w+o+s+h|wh+o+s+h|wo{2,}s+h|s+w+o+s+h|swish|whi+z+|su(?:ru)+r?u*k|hwirik)$/i)) {
+    if (/\b(?:fire|flame|flames|blaze|inferno|burn|heat|torch)\b/i.test(ctx) && /^f/i.test(words[0])) {
+      return { kind: 'fire', repeats: 1 };
+    }
     if (SWORD_CTX_RE.test(ctx)) return { kind: 'slash', repeats: Math.min(2, repeats) };
     if (/\b(?:robe|robes|cloak|sleeve|sleeves|cloth|fabric|garment|skirt)\b/i.test(ctx)) {
       return { kind: 'cloth', repeats: Math.min(2, repeats) };
@@ -248,8 +267,8 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   if (allMatch(/^(?:flap|flaps)$/i)) return { kind: 'flap', repeats: Math.min(3, repeats) };
   if (allMatch(/^(?:flip|turn)$/i) && /\b(?:page|pages|book|scroll|tome)\b/i.test(ctx)) return { kind: 'page', repeats: 1 };
 
-  // Crunch / crack / debris / shatter / snap / clap / rip
-  if (allMatch(/^(?:crunch(?:es|ed|ing)?|chomp|crack|cracking)$/i)) {
+  // Crunch / crack / kwaduduk / debris / shatter / snap / clap / rip
+  if (allMatch(/^(?:crunch(?:es|ed|ing)?|chomp|crack|cracking|kwa(?:du)+d?u*k)$/i)) {
     if (ICE_CTX_RE.test(ctx)) return { kind: 'ice', repeats: 1 };
     return { kind: 'crack', repeats: Math.min(3, repeats) };
   }
@@ -266,14 +285,19 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   if (allMatch(/^(?:thump)$/i) && HEART_CTX_RE.test(ctx)) {
     return { kind: 'heartbeat', repeats: Math.min(3, Math.max(2, repeats)) };
   }
-  if (allMatch(/^(?:thud|thump|stomp|bam|wham|pow)$/i)) {
+  if (allMatch(/^(?:thud|thump|stomp|bam|wham|pow|whomp)$/i)) {
     return { kind: /\b(?:punch|kick|hit|fist|palm|blow|body|chest)\b/i.test(ctx) ? 'hit_heavy' : 'thud', repeats: Math.min(3, repeats) };
   }
 
   // Water / liquid / bell / gong
   if (allMatch(/^(?:squelch|slurp|splurch|goo|ooze)$/i)) return { kind: 'slime', repeats: 1 };
   if (allMatch(/^(?:bubble|blub|glug|gurgle)$/i)) return { kind: 'bubble', repeats: Math.min(2, repeats) };
-  if (allMatch(/^(?:splash|splat|pukwak|puhwak|chwarar+ak|gush)$/i)) return { kind: 'splash', repeats: 1 };
+  if (allMatch(/^(?:splash|splat|pukwak|puhwak|gush|sploosh)$/i)) {
+    if (/\b(?:punch|hit|struck|fist|body|head)\b/i.test(ctx) && !WET_CTX_RE.test(ctx)) {
+      return { kind: 'hit_heavy', repeats: 1 };
+    }
+    return { kind: 'splash', repeats: 1 };
+  }
   if (allMatch(/^(?:drip|plop|drop)$/i)) return { kind: 'drip', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:ding|chime|toll|bell)$/i)) return { kind: 'bell', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:gong|dong|bong)$/i)) return { kind: 'gong', repeats: 1 };

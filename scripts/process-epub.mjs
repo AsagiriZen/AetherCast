@@ -11,7 +11,7 @@ const RTOC_CAST = [
   {
     key: 'seo_eun_hyun',
     canonicalName: 'Seo Eun-hyun',
-    aliases: ['Deputy Manager Seo', 'Eun-hyun', 'General Seo', 'Seo-eun'],
+    aliases: ['Deputy Manager Seo', 'Eun-hyun', 'General Seo', 'Seo-eun', 'Daoist Seo', 'Cultivator Seo'],
     traits: { gender: 'M', age: 'adult' },
     voiceDescription: '29yo→ancient regressor; earnest, calm, warm, slightly weary resolute baritone',
     geminiVoice: 'Iapetus',
@@ -23,7 +23,7 @@ const RTOC_CAST = [
   {
     key: 'kim_young_hoon',
     canonicalName: 'Kim Young-hoon',
-    aliases: ['Director Kim', 'Director Kim Young-hoon', 'Young-hoon', 'Young-hoon Hyun-nim', 'Martial Pinnacle'],
+    aliases: ['Director Kim', 'Director Kim Young-hoon', 'Young-hoon', 'Young-hoon Hyun-nim', 'Martial Pinnacle', 'Kim Hyung'],
     traits: { gender: 'M', age: 'adult' },
     voiceDescription: 'Disciplined, righteous martial fanatic; strong, resolute, deep honorable voice',
     geminiVoice: 'Alnilam',
@@ -133,7 +133,7 @@ const RTOC_CAST = [
   {
     key: 'buk_hyang_hwa',
     canonicalName: 'Buk Hyang-hwa',
-    aliases: ['Hyang-hwa'],
+    aliases: ['Hyang-hwa', 'Cultivator Buk', 'Master Buk', 'Miss Buk', 'Miss Bulk'],
     traits: { gender: 'F', age: 'young' },
     voiceDescription: 'Canon: enthusiastic, lively, warm, devoted beloved with a bright loving voice',
     geminiVoice: 'Aoede',
@@ -141,6 +141,18 @@ const RTOC_CAST = [
     phononVoice: 'Lottie',
     pitch: 1.04,
     speed: 1.02
+  },
+  {
+    key: 'buk_joong_ho',
+    canonicalName: 'Buk Joong-ho',
+    aliases: ['Guest Elder Buk', 'Elder Buk'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Protective father of Buk Hyang-hwa; dignified, cautious clan guest elder',
+    geminiVoice: 'Sadaltager',
+    kokoroVoice: 'bm_george',
+    phononVoice: 'Edwin',
+    pitch: 0.90,
+    speed: 0.95
   },
   {
     key: 'seo_ran',
@@ -169,7 +181,7 @@ const RTOC_CAST = [
   {
     key: 'cheongmun_ryeong',
     canonicalName: 'Cheongmun Ryeong',
-    aliases: ['Senior Cheongmun Ryeong'],
+    aliases: ['Senior Cheongmun Ryeong', 'Daoist Cheongmun'],
     traits: { gender: 'M', age: 'elder' },
     voiceDescription: 'Grave, stern, wise clan elder and mentor; measured dignified baritone',
     geminiVoice: 'Sadaltager',
@@ -253,7 +265,7 @@ const RTOC_CAST = [
   {
     key: 'baek_woon',
     canonicalName: 'Baek Woon',
-    aliases: ['Sacred Master Baek Woon'],
+    aliases: ['Sacred Master Baek Woon', 'Master Baek'],
     traits: { gender: 'F', age: 'adult' },
     voiceDescription: 'Canon: clear voice resonating through the pavilion; poised, graceful, bright noblewoman',
     geminiVoice: 'Zephyr',
@@ -261,6 +273,54 @@ const RTOC_CAST = [
     phononVoice: 'Juniper',
     pitch: 1.01,
     speed: 0.99
+  },
+  {
+    key: 'yuk_yo',
+    canonicalName: 'Yuk Yo',
+    aliases: ['koi demon beast'],
+    traits: { gender: 'F', age: 'young' },
+    voiceDescription: 'Resigned yet clever koi demon beast; melodic, nimble young woman voice',
+    geminiVoice: 'Callirrhoe',
+    kokoroVoice: 'af_jessica',
+    phononVoice: 'Delia',
+    pitch: 1.03,
+    speed: 1.01
+  },
+  {
+    key: 'hong_su_ryeong',
+    canonicalName: 'Hong Su-ryeong',
+    aliases: ['Grand Elder Hong Su-ryeong'],
+    traits: { gender: 'F', age: 'adult' },
+    voiceDescription: 'Fierce, quick-witted, battle-loving Grand Elder; bold confident alto',
+    geminiVoice: 'Kore',
+    kokoroVoice: 'af_kore',
+    phononVoice: 'Everly',
+    pitch: 0.95,
+    speed: 1.02
+  },
+  {
+    key: 'yeong_seung',
+    canonicalName: 'Yeong Seung',
+    aliases: ['Southern Polar Ritual Treasure'],
+    traits: { gender: 'M', age: 'elder' },
+    voiceDescription: 'Immortal Treasure of Time; echoing, ominous, cosmic transcendent resonance',
+    geminiVoice: 'Charon',
+    kokoroVoice: 'bm_daniel',
+    phononVoice: 'Spencer',
+    pitch: 0.84,
+    speed: 0.90
+  },
+  {
+    key: 'makli_hye_seo',
+    canonicalName: 'Makli Hye-seo',
+    aliases: ['Elder Makli Hye-seo'],
+    traits: { gender: 'F', age: 'adult' },
+    voiceDescription: 'Calm, perceptive librarian and Cultivation Elder; serene measured female voice',
+    geminiVoice: 'Sulafat',
+    kokoroVoice: 'bf_emma',
+    phononVoice: 'Bryony',
+    pitch: 0.97,
+    speed: 0.96
   },
   {
     key: 'glass_peacock',
@@ -1164,12 +1224,46 @@ for (const [name] of entryMap) {
 
 const lineCounts = new Array(RTOC_CAST.length).fill(0);
 const lastSeen = new Array(RTOC_CAST.length).fill(-1);
+const firstSeen = new Array(RTOC_CAST.length).fill(-1);
 const seoIdx = RTOC_CAST.findIndex((c) => c.key === 'seo_eun_hyun');
 
 // Compact speaker keys array: index 0 = 'N', 1 = 'SYS', 2.. = RTOC_CAST[i].key
 const speakerKeys = ['N', 'SYS', ...RTOC_CAST.map((c) => c.key)];
 const chapterScriptsCompact = {};
 const chapterNarrationRle = {}; // Run-length encoded [keyIdx, count][] over non-dialogue segments (routes 1st-person Seo vs 3rd-person Narrator!)
+const chapterEnvironments = {}; // Ambient soundscape per chapter (zero copyrighted text!)
+
+const ENV_PATTERNS = [
+  { id: 'storm', re: /\b(?:thunderstorm|lightning\s+(?:bolt|strike|strikes|crack|cracks|flashes)|thunder\s+(?:roars|rumbles|claps|strikes)|tempest|tribulation\s+lightning)\b/gi, weight: 2.2 },
+  { id: 'rain', re: /\b(?:heavy\s+rain|pouring\s+rain|it\s+is\s+raining|it\s+rains|raindrops?|downpour|drizzle|drenched\s+in\s+rain|sound\s+of\s+rain|umbrellas?)\b/gi, weight: 2.4 },
+  { id: 'snow', re: /\b(?:snowing|snowfall|blizzard|snowflakes?|snow-covered|heavy\s+snow|freezing\s+snow|bitter\s+winter)\b/gi, weight: 2.6 },
+  { id: 'cave', re: /\b(?:cave|cavern|underground\s+(?:chamber|tunnel|palace|cave)|subterranean|secret\s+chamber|secluded\s+cave)\b/gi, weight: 1.8 },
+  { id: 'forest', re: /\b(?:forest|deep\s+woods|bamboo\s+grove|jungle|thick\s+trees|dense\s+trees|wooden\s+grove)\b/gi, weight: 1.7 },
+  { id: 'fire', re: /\b(?:campfire|bonfire|blazing\s+flames?|raging\s+fire|inferno|crackling\s+fire|hearth|furnace)\b/gi, weight: 1.9 },
+  { id: 'river', re: /\b(?:ocean|sea\s+waves|black\s+wind\s+sea|waterfall|riverbank|riverside|shore|waves\s+crash|sailing|on\s+the\s+ship|lake)\b/gi, weight: 1.4 },
+  { id: 'wind', re: /\b(?:howling\s+wind|cold\s+wind|fierce\s+wind|gusts?\s+of\s+wind|gale|desert\s+wind|breeze\s+blows|wind\s+howls)\b/gi, weight: 1.6 },
+  { id: 'temple', re: /\b(?:temple|monastery|shrine|incense|altar|sect\s+hall|dharma\s+hall|pavilion|conference\s+room|tea)\b/gi, weight: 1.2 },
+  { id: 'crowd', re: /\b(?:marketplace|market|tavern|inn|festival|bustling\s+street|crowd\s+murmurs|busy\s+city|auction\s+hall)\b/gi, weight: 1.7 },
+  { id: 'battle', re: /\b(?:battlefield|swords?\s+clash|army\s+charges|warriors?\s+clash|blood\s+splatters|explosion\s+shakes|duel|sparring|formless\s+sword)\b/gi, weight: 1.3 },
+  { id: 'night', re: /\b(?:midnight|moonlight|starry\s+sky|deep\s+night|night\s+sky|late\s+at\s+night|crickets?|quiet\s+night)\b/gi, weight: 1.2 }
+];
+
+function classifyChapterEnvironment(blocks) {
+  const prose = blocks.filter((b) => b.type === 'paragraph').map((b) => b.text).join(' ');
+  if (prose.length < 100) return 'none';
+  let best = 'none';
+  let bestScore = 2.8;
+  for (const ep of ENV_PATTERNS) {
+    const matches = prose.match(ep.re);
+    if (!matches) continue;
+    const score = matches.length * ep.weight;
+    if (score > bestScore) {
+      bestScore = score;
+      best = ep.id;
+    }
+  }
+  return best;
+}
 
 // First-person vs Third-person POV detectors for RToC narration routing
 const firstPersonPronounRe = /\b(I|I['’]m|I['’]ve|I['’]d|I['’]ll|my|myself|mine)\b/;
@@ -1345,32 +1439,43 @@ const findMentionedChar = (ctx, excludedCharIdx = -1, excludeObjects = false, al
 // Detect if a quote is directly addressing a character ("Hey, Deputy Manager Seo", "Section Chief Jeon...", "Seo Eun-hyun, you...")
 const detectAddressee = (quoteText) => {
   const inner = quoteText.replace(/^[“"]+|[”"]+$/g, '').trim();
-  const sample = inner.slice(0, 60);
+  const sample = inner.slice(0, 96);
+  // Check first vocative mention (skip if talking ABOUT someone in 3rd person: "Daoist Seo will", "is Kim Young-hoon")
+  const hits = [];
   for (const p of aliasPatterns) {
-    if (p.re.test(sample)) {
-      const m = p.re.exec(sample);
-      const before = sample.slice(0, m.index).toLowerCase();
-      const after = sample.slice(m.index + m[0].length, m.index + m[0].length + 14);
-      // Direct address pattern: start of quote, after greeting/interjection, or followed by punctuation / ", you"
-      if (
-        m.index === 0 ||
-        /(?:^|[\s,!.?])(?:hey|ah|oh|uh|well|wait|listen|sorry|thank you|thanks|look|stop|yes|no|you bastard|damn|senior|junior|brother|sister|master|elder|lord|lady)[,!\s]*$/i.test(before)
-      ) {
-        if (/^(?:[,!?.…—\s]|$|\s+you\b|\s+is\b|\s+isn|\s+was\b)/i.test(after)) {
-          return p.charIdx;
-        }
-      }
-      // Or calling someone inside the first clause: "...bastard, Deputy Manager Seo!"
-      if (/\byou\b/i.test(sample) && /^[,!.?…]*$/.test(after.trim())) {
-        return p.charIdx;
+    if (p.isGeneric) continue;
+    const m = p.re.exec(sample);
+    if (!m) continue;
+    const before = sample.slice(0, m.index).toLowerCase();
+    const after = sample.slice(m.index + m[0].length, m.index + m[0].length + 22);
+    // Direct address at start of quote
+    if (m.index === 0 && /^(?:[,!?.…—\s]|$|\s+you\b|\s+is\b|\s+isn|\s+was\b|\s+have\b|\s+has\b|\s+will\b|\s+here\b)/i.test(after)) {
+      hits.push({ charIdx: p.charIdx, pos: m.index, score: 100 });
+      continue;
+    }
+    // Vocative after greeting, profanity, pause, or comma: "...while, Daoist Cheongmun", "Damn it, Seo Eun-hyun, you...", "been, Daoist Seo,"
+    if (/(?:,\s*|\s+(?:hey|ah|oh|uh|well|wait|listen|sorry|thank you|thanks|look|stop|yes|no|you|damn|damn it|ptui|please|senior|junior|brother|sister|master|elder|lord|lady|calm down|excuse me|good|goodbye|welcome|farewell|it's been a while|how have you been)[,!\s]*)$/i.test(before)) {
+      if (/^(?:[,!?.…—]|$|\s+(?:you|here|there|that|have|are|is|do|don't|can|would|why|what|where|when|how)\b)/i.test(after)) {
+        hits.push({ charIdx: p.charIdx, pos: m.index, score: 85 });
+        continue;
       }
     }
+    // Trailing vocative at end of clause/sentence: "...my lord, Kim Hyung!" / "...Sir Seo?"
+    if (/[,\s]$/.test(before) && /^[,!.?…]*$/.test(after.trim())) {
+      hits.push({ charIdx: p.charIdx, pos: m.index, score: 75 });
+    }
   }
-  return -1;
+  if (!hits.length) return -1;
+  hits.sort((a, b) => b.score - a.score || a.pos - b.pos);
+  return hits[0].charIdx;
 };
 
 const firstPersonActionRe = /^(?:I\b|My\b)|(?:\.\s+I\s+)/;
-const firstPersonDirectSpeakRe = /\bI\s+(?:said|asked|replied|answered|muttered|murmured|whispered|shouted|yelled|roared|sighed|spoke|called|cried|smiled|laughed|chuckled|thought|admitted|continued|added|warned|growled|mused|demanded|gasped|spat|snapped|breathed|stammered|snap out|shook my head|bowed|nodded|opened my mouth|closed my eyes|cleared my throat|forced a smile|bit my lip|swallowed|recalled|remembered)\b|\b(?:said|asked|replied|muttered|whispered|shouted|thought|spoke)\s+I\b/i;
+const firstPersonDirectSpeakRe = /\bI\s+(?:said|asked|replied|answered|muttered|murmured|whispered|shouted|yelled|roared|sighed|spoke|called|cried|smiled|laughed|chuckled|thought|admitted|continued|added|warned|growled|mused|demanded|gasped|spat|snapped|breathed|stammered|shook my head|bowed|nodded|opened my mouth|closed my eyes|cleared my throat|forced a smile|bit my lip|swallowed|recalled|remembered|smile\s+wryly|sigh|sweat|cough|greet|convey|explain|introduce|thank|apologize|reply|answer|ask|tell|say|whisper|shout|mutter)\b|\b(?:said|asked|replied|muttered|whispered|shouted|thought|spoke)\s+I\b/i;
+const firstPersonReactionOnlyRe = /\bI\s+(?:looked|stared|glanced|turned|flinched|froze|blinked|watched|listened|felt|heard|saw|noticed|realized|take\s+out|remember|was\s+shocked|am\s+startled)\b/i;
+const continuingBeatRe = /(?:,\s*$|\b(?:continuing|continues|adds|added|goes\s+on|keeps\s+speaking|say|says|said|ask|asks|asked|reply|replies|replied|shout|shouts|shouted|mutter|mutters|muttered|laugh|laughs|laughed|sigh|sighs|sighed|whisper|whispers|whispered)\s*[,:：]\s*$)/i;
+const sceneIntroLeadRe = /^(?:(?:Then|Now|Hearing\s+this|Seeing\s+this|At\s+that|At\s+this|At\s+my\s+words|Suddenly|Immediately|Soon|After\s+[^,.!?]{1,36}|Before\s+[^,.!?]{1,36}|While\s+[^,.!?]{1,36}|With\s+[^,.!?]{1,30}|In\s+response|Finally|Eventually|Meanwhile|Instead|However|Quickly|Slowly)[,!\s]+)/i;
+const introTopicVerbRe = /\b(?:starts?|begins?|opens?|speaks?|continues?|scowls?|frowns?|sneers?|smirks?|grins?|smiles?|laughs?|chuckles?|sighs?|glares?|turns?|looks?|nods?|waves?|points?|thumps?|spits?|coughs?|clears? (?:his|her) throat|tilts?|shrugs?|bows?|asks?|says?|replies?|answers?|mutters?|whispers?|shouts?|yells?|roars?|interrupts?|adds?|calls?)\b/i;
 
 for (let chIdx = 0; chIdx < spine.length; chIdx++) {
   const rel = spine[chIdx];
@@ -1379,22 +1484,50 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
 
   const blocks = extractBlocks(xhtml, italicClasses);
   const segs = blocksToSegments(blocks);
+  const chEnv = classifyChapterEnvironment(blocks);
+  if (chEnv !== 'none') chapterEnvironments[chIdx] = chEnv;
+
   const speakList = [];
-  let recentTwo = []; // last two distinct named speaker indices in scene
+  let recentTwo = []; // last two distinct named speaker indices in active conversation
+  let sceneCast = []; // ordered list (most recent last) of up to 5 named characters present in current scene
+  let activePartner = -1; // most recent non-Seo speaking/acting partner in current 1st-person scene
   let lastBlockSeen = -10;
   let lastDialogueSpeaker = -1;
   let lastBracketSpeaker = -1;
   let lastBracketBlock = -20;
 
+  const pushSceneChar = (ci) => {
+    if (ci < 0) return;
+    if (firstSeen[ci] < 0) firstSeen[ci] = chIdx;
+    sceneCast = sceneCast.filter((x) => x !== ci);
+    sceneCast.push(ci);
+    if (sceneCast.length > 5) sceneCast.shift();
+    if (ci !== seoIdx && !RTOC_CAST[ci]?.isGeneric) {
+      activePartner = ci;
+    }
+  };
+
+  const resetSceneState = () => {
+    recentTwo = [];
+    sceneCast = [];
+    activePartner = -1;
+    lastDialogueSpeaker = -1;
+  };
+
   for (let si = 0; si < segs.length; si++) {
     const seg = segs[si];
     if (!seg.isDialogue) {
-      // Scene separator / big narrative gap resets turn-taking
-      if (seg.blockIndex - lastBlockSeen > 8) {
-        recentTwo = [];
-        lastDialogueSpeaker = -1;
+      // Only reset scene state on REAL scene breaks (blank gap / separator / hr) or long silence (>45 blocks)
+      if (seg.isSeparator || (seg.gapBefore && seg.blockIndex - lastBlockSeen > 6) || seg.blockIndex - lastBlockSeen > 45) {
+        resetSceneState();
+      } else if (!seg.isHeading) {
+        // Track characters entering or acting in narration so unattributed dialogue remembers them!
+        const narrMention = findMentionedChar(seg.text, -1, false, false);
+        if (narrMention >= 0 && narrMention !== seoIdx) {
+          pushSceneChar(narrMention);
+        }
       }
-      if (seg.blockIndex - lastBracketBlock > 25 || seg.gapBefore) {
+      if (seg.isSeparator || seg.blockIndex - lastBracketBlock > 30 || (seg.gapBefore && seg.blockIndex - lastBracketBlock > 10)) {
         lastBracketSpeaker = -1;
       }
       continue;
@@ -1408,26 +1541,27 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
     }
 
     const isBracket = !!seg.isBracketSpeech;
-    // Track last non-quote bracket speaker across a scene (e.g. Fox/Snake/Old Man delivering multiple [..] lines!)
-    if (seg.blockIndex - lastBlockSeen > 8) {
-      recentTwo = [];
-      lastDialogueSpeaker = -1;
+    if (seg.gapBefore && seg.blockIndex - lastBlockSeen > 6) {
+      resetSceneState();
+    } else if (seg.blockIndex - lastBlockSeen > 45) {
+      resetSceneState();
     }
 
     // Pure italic thought block => protagonist Seo Eun-hyun internal thought (mode 't')
-    // Do NOT reset recentTwo — MC thoughts often occur mid-conversation!
+    // Do NOT reset recentTwo or sceneCast — MC thoughts happen constantly mid-conversation!
     if (seg.mode === 't') {
       attributedThought++;
       const outIdx = seoIdx >= 0 ? seoIdx + 2 : 0;
       if (seoIdx >= 0) {
         lineCounts[seoIdx]++;
         lastSeen[seoIdx] = chIdx;
+        if (firstSeen[seoIdx] < 0) firstSeen[seoIdx] = chIdx;
       }
       speakList.push([outIdx, 't']);
       continue;
     }
 
-    // Separate same-block, prev-block, and next-block narration (skip intervening pure thoughts!)
+    // Separate same-block, prev-block, and next-block narration
     const sameBlockCtx = segs
       .filter((x, j) => j !== si && !x.isDialogue && x.blockIndex === seg.blockIndex)
       .map((x) => x.text)
@@ -1436,15 +1570,29 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex - 1)
       .map((x) => x.text)
       .join(' ');
-    // Skip prevNarr if it is actually the trailing speech/action tag of the previous quote!
+    const prevEndsWithIntro = /[,:：]\s*$/.test(prevNarr.trim()) || continuingBeatRe.test(prevNarr.trim());
+    // Recognize explicit topic-opener / reaction-lead sentences right before THIS quote
+    // (e.g. "Hearing this, Kim Young-hoon scowls again." or "Then, Cheongmun Ryeong starts the main topic.")
+    const prevIsExplicitNextIntro =
+      !isBracket &&
+      prevNarr.length <= 160 &&
+      (sceneIntroLeadRe.test(prevNarr.trim()) || /\b(?:starts? the main topic|opens? (?:his|her) mouth|looks? at (?:me|us) and says|scowls? again|turns? to (?:me|us))\b/i.test(prevNarr)) &&
+      introTopicVerbRe.test(prevNarr);
+    // Check if previous quote was a silence pause ("………") followed by "I sigh." -> Seo continues!
+    const prevQuoteText = segs.find((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2)?.text || '';
+    const prevWasSilenceBeat = /^[“"']\s*(?:…+|\.{2,})\s*[”"']$/.test(prevQuoteText.trim()) && /^\s*I\s+(?:sigh|sighs|sighed|cough|nod|smile|swallow|bow|shake)/i.test(prevNarr);
+    // Skip prevNarr if it is actually the trailing speech/action tag of the previous quote (NOT a continuation or topic intro!)
     const prevTaggedPriorQuote =
       segs.some((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2) &&
-      !/[:：…]\s*$/.test(prevNarr.trim());
+      !prevEndsWithIntro &&
+      !prevIsExplicitNextIntro &&
+      !prevWasSilenceBeat &&
+      !/…\s*$/.test(prevNarr.trim());
     const nextNarr = segs
       .filter((x) => !x.isDialogue && x.blockIndex === seg.blockIndex + 1)
       .map((x) => x.text)
       .join(' ');
-    const nearCtx = [sameBlockCtx, prevNarr, nextNarr].filter(Boolean).join(' ');
+    const nearCtx = [sameBlockCtx, nextNarr, prevTaggedPriorQuote ? '' : prevNarr].filter(Boolean).join(' ');
 
     // Delivery mode
     let mode = 'd';
@@ -1453,22 +1601,63 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
     else if (thoughtRe.test(sameBlockCtx)) mode = 't';
 
     const addresseeIdx = detectAddressee(seg.text);
+    const isSilenceQuote = /^[“"']\s*(?:…+|\.{2,})\s*[”"']$/.test(seg.text.trim());
 
-    // Speaker resolution priority:
-    // 1) Same-block attribution (explicit "I said/..." or subject name excluding addressee/objects)
-    // 2) Next-block action beat (classic Korean web novel format: "Quote"\nName looks around / said / sighed)
-    // 3) Prev-block narration introducing the quote
-    // 4) Addressee inversion in a 2-person conversation (if A addresses B, speaker is the other person!)
-    // 5) Turn-taking alternation in back-and-forth dialogue
     let chosenCharIdx = -1;
 
+    // 1) Same-block attribution (highest confidence!)
     if (sameBlockCtx) {
       if (firstPersonDirectSpeakRe.test(sameBlockCtx)) chosenCharIdx = seoIdx;
       else chosenCharIdx = findMentionedChar(sameBlockCtx, addresseeIdx, true, isBracket);
     }
 
+    // Seed activePartner at the very start of a scene by looking ahead for the first non-Seo named character
+    // (fixes openings like Ch. 107 where 14 lines of Seo <-> Buk dialogue appear before "Buk Hyang-hwa's workshop"!)
+    if (!isBracket && activePartner < 0 && recentTwo.length === 0) {
+      const lookAheadLimit = seg.blockIndex + 20;
+      for (let lj = si + 1; lj < segs.length && segs[lj].blockIndex <= lookAheadLimit; lj++) {
+        const ls = segs[lj];
+        if (ls.gapBefore || ls.isSeparator) break;
+        if (!ls.isDialogue && !ls.isHeading) {
+          const foundAhead = findMentionedChar(ls.text, -1, false, false);
+          if (foundAhead >= 0 && foundAhead !== seoIdx && !RTOC_CAST[foundAhead]?.isGeneric) {
+            pushSceneChar(foundAhead);
+            break;
+          }
+        } else if (ls.isDialogue) {
+          const aheadAddr = detectAddressee(ls.text);
+          if (aheadAddr >= 0 && aheadAddr !== seoIdx && !RTOC_CAST[aheadAddr]?.isGeneric) {
+            pushSceneChar(aheadAddr);
+            break;
+          }
+        }
+      }
+    }
+
+    // 1b) Continuation intro right before THIS quote ("I smile wryly and say,\n'Quote'" OR "He thumps his chest, continuing,\n'Quote'")
+    if (chosenCharIdx < 0 && prevNarr && prevEndsWithIntro) {
+      if (!isBracket && (/^(?:I|My)\b|\bI\s+(?:say|says|said|ask|asked|smile|laugh|sigh|continue|reply|add)/i.test(prevNarr.trim()))) {
+        chosenCharIdx = seoIdx;
+      } else {
+        const contNamed = findMentionedChar(prevNarr, addresseeIdx, true, isBracket);
+        if (contNamed >= 0) {
+          chosenCharIdx = contNamed;
+        } else if (/^\s*(?:He|His)\b/i.test(prevNarr)) {
+          const nonSeoM = [...sceneCast].reverse().find((ci) => ci !== seoIdx && RTOC_CAST[ci]?.traits.gender === 'M' && ci !== addresseeIdx);
+          if (nonSeoM !== undefined) chosenCharIdx = nonSeoM;
+          else if (lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== seoIdx) chosenCharIdx = lastDialogueSpeaker;
+        } else if (/^\s*(?:She|Her)\b/i.test(prevNarr)) {
+          const nonSeoF = [...sceneCast].reverse().find((ci) => ci !== seoIdx && RTOC_CAST[ci]?.traits.gender === 'F' && ci !== addresseeIdx);
+          if (nonSeoF !== undefined) chosenCharIdx = nonSeoF;
+        } else if (lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== addresseeIdx) {
+          chosenCharIdx = lastDialogueSpeaker;
+        }
+      }
+    }
+
+    // 2) Next-block action/speech beat (Korean web novel standard: "Quote"\nName looks around / said / sighed)
     if (chosenCharIdx < 0 && nextNarr) {
-      if (firstPersonDirectSpeakRe.test(nextNarr)) {
+      if (firstPersonDirectSpeakRe.test(nextNarr) && /\b(?:said|asked|replied|answered|muttered|murmured|whispered|shouted|yelled|roared|sighed|spoke|called|cried|smiled|laughed|chuckled|admitted|continued|added|warned|growled|mused|demanded|gasped|spat|snapped|breathed|stammered|smile\s+wryly|sigh|sweat|cough|greet|convey|explain|introduce|thank|apologize|reply|answer|ask|tell|say|whisper|shout|mutter)\b/i.test(nextNarr)) {
         chosenCharIdx = seoIdx;
       } else {
         const subjectInNext = findMentionedChar(nextNarr, addresseeIdx, true, isBracket);
@@ -1477,26 +1666,47 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
         } else if (
           !isBracket &&
           firstPersonActionRe.test(nextNarr) &&
-          // Do NOT steal another character's line when Seo is merely reacting to/looking at them!
-          !/\bI\s+(?:looked|stared|glanced|turned|flinched|froze|blinked|watched|listened|felt|heard|saw|noticed|realized)\b|\b(?:he|she|they)\s+(?:said|asked|replied|shouted|muttered|laughed|smiled|tilted)\b/i.test(nextNarr) &&
-          !/\b(?:at|to|toward|towards)\s+(?:her|him|them|[A-Z][a-z]+)/.test(nextNarr)
+          !firstPersonReactionOnlyRe.test(nextNarr) &&
+          !/\b(?:he|she|they)\s+(?:said|asked|replied|shouted|muttered|laughed|smiled|tilted|scowls?|spits?|thumps?|sighs?)\b/i.test(nextNarr)
         ) {
           chosenCharIdx = seoIdx;
         }
       }
     }
 
+    // 2b) Pronoun gender cue in same/next block ("He spits out sand..." / "She brews tea..." / "He sighs.")
+    // Only use nextNarr pronoun when it actually tags the CURRENT quote (not a brand-new action leading the NEXT quote!)
+    if (chosenCharIdx < 0 && !isBracket) {
+      const nextIsLeadForFollowing =
+        nextNarr &&
+        !sameBlockCtx &&
+        segs.some((x) => x.isDialogue && x.blockIndex === seg.blockIndex + 2) &&
+        /\b(?:spits?|brews?|walks?|enters?|stands?|sits?|lets? out a (?:hollow )?laugh|shakes? off|looks? up|turns?)\b/i.test(nextNarr) &&
+        !/\b(?:said|asked|replied|muttered|whispered|shouted|laughed|smiled|answered|cried|groaned|sighed)\b/i.test(nextNarr);
+      const checkTxt = sameBlockCtx || (nextIsLeadForFollowing ? '' : nextNarr);
+      const wantsF = /\b(?:she|her)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed|smiled|murmured|answered|tilt(?:ed|s)?|brews?|nods?|nodded|cries|cried|frowns?|frowned|giggles?|giggled)\b/i.test(checkTxt);
+      const wantsM = /\b(?:he|him)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed|smiled|murmured|answered|spits?|thumps?|scowls?|nods?|nodded|frowns?|frowned|grins?|grinned|shakes?|shook|waves?|waved)\b/i.test(checkTxt);
+      const pool = [...new Set([...sceneCast].reverse().concat([...recentTwo].reverse()))];
+      if (wantsF && !wantsM) {
+        const matchF = pool.find((ci) => ci !== seoIdx && RTOC_CAST[ci]?.traits.gender === 'F' && ci !== addresseeIdx);
+        if (matchF !== undefined) chosenCharIdx = matchF;
+      } else if (wantsM && !wantsF) {
+        const matchM = pool.find((ci) => ci !== seoIdx && RTOC_CAST[ci]?.traits.gender === 'M' && ci !== addresseeIdx);
+        if (matchM !== undefined) chosenCharIdx = matchM;
+      }
+    }
+
+    // 3) Prev-block narration introducing the quote (skip if it tagged the previous quote!)
     if (chosenCharIdx < 0 && prevNarr && !prevTaggedPriorQuote) {
-      if (!isBracket && firstPersonDirectSpeakRe.test(prevNarr) && speechVerbRe.test(prevNarr)) {
+      if (!isBracket && prevWasSilenceBeat) {
         chosenCharIdx = seoIdx;
-      } else if (speechVerbRe.test(prevNarr) || /[:：…]\s*$/.test(prevNarr.trim())) {
+      } else if (!isBracket && firstPersonDirectSpeakRe.test(prevNarr) && (speechVerbRe.test(prevNarr) || /\b(?:sigh|cough|smile|greet|convey)\b/i.test(prevNarr))) {
+        chosenCharIdx = seoIdx;
+      } else if (speechVerbRe.test(prevNarr) || introTopicVerbRe.test(prevNarr) || /[:：…]\s*$/.test(prevNarr.trim())) {
         chosenCharIdx = findMentionedChar(prevNarr, addresseeIdx, true, isBracket);
       } else {
         const candPrev = findMentionedChar(prevNarr, addresseeIdx, true, isBracket);
-        // Classic web-novel action beat directly before a quote:
-        // e.g. "Cheongmun Ryeong looks upwards." / "Kim Young-hoon nods." / "Hong Fan tilts his head."
-        // If a named character leads the previous sentence as the subject (not "I ..."), they own the next quote
-        // even when recentTwo already has 2 speakers!
+        const strippedPrev = prevNarr.trim().replace(sceneIntroLeadRe, '');
         const leadSubject =
           candPrev >= 0 &&
           candPrev !== addresseeIdx &&
@@ -1505,9 +1715,10 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
           (() => {
             const c = RTOC_CAST[candPrev];
             const terms = [c.canonicalName, ...(c.aliases || [])].filter((t) => t && t.length >= 3);
-            return terms.some((t) =>
-              new RegExp(`^(?:(?:Senior|Junior|Elder|Master|Lord|Lady|Director|Manager|Section Chief|Deputy Manager|General)\\s+)?${escapeRe(t)}\\b`, 'i').test(prevNarr.trim())
-            );
+            return terms.some((t) => {
+              const rx = new RegExp(`^(?:(?:Senior|Junior|Elder|Master|Lord|Lady|Director|Manager|Section Chief|Deputy Manager|General|Daoist|Cultivator)\\s+)?${escapeRe(t)}\\b`, 'i');
+              return rx.test(prevNarr.trim()) || rx.test(strippedPrev);
+            });
           })();
         if (candPrev >= 0 && candPrev !== addresseeIdx && (isBracket || leadSubject || recentTwo.length < 2)) {
           chosenCharIdx = candPrev;
@@ -1515,10 +1726,10 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       }
     }
 
-    // For bracketed speech, also scan 2-4 blocks back for the active beast/entity (e.g., "The fox licks its lips..." / "The snake replies...")
+    // 4) For bracketed speech, scan 2-5 blocks back for the active beast/entity
     if (chosenCharIdx < 0 && isBracket) {
       const lookBackNarr = segs
-        .filter((x) => !x.isDialogue && x.blockIndex >= seg.blockIndex - 4 && x.blockIndex < seg.blockIndex)
+        .filter((x) => !x.isDialogue && x.blockIndex >= seg.blockIndex - 5 && x.blockIndex < seg.blockIndex)
         .reverse()
         .map((x) => x.text);
       for (const line of lookBackNarr) {
@@ -1530,86 +1741,62 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       }
     }
 
-    // Addressee inversion! In a dialogue, you rarely address yourself.
+    // 5) Addressee inversion! In dialogue, you never address yourself (e.g., "Calm down, Kim Hyung." => NOT Kim Young-hoon => Seo!)
     if (chosenCharIdx < 0 && addresseeIdx >= 0) {
       const other = [...recentTwo].reverse().find((ci) => ci !== addresseeIdx);
       if (other !== undefined) chosenCharIdx = other;
-      else if (addresseeIdx !== seoIdx && !isBracket && (prevNarr.includes('I ') || nextNarr.includes('I ') || seg.blockIndex - lastBlockSeen <= 3)) {
-        chosenCharIdx = seoIdx;
-      }
+      else if (addresseeIdx !== seoIdx && !isBracket) chosenCharIdx = seoIdx;
+      else if (addresseeIdx === seoIdx && activePartner >= 0) chosenCharIdx = activePartner;
     }
 
-    // Pronoun gender check before blind turn-taking alternation
-    if (chosenCharIdx < 0 && nearCtx && recentTwo.length > 0) {
-      const wantsF = /\b(she|her)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed|smiled|murmured|answered|tilt(?:ed)?)\b/i.test(sameBlockCtx || nextNarr || prevNarr);
-      const wantsM = /\b(he|him)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed|smiled|murmured|answered)\b/i.test(sameBlockCtx || nextNarr || prevNarr);
-      if (wantsF && !wantsM) {
-        const matchF = [...recentTwo].reverse().find((ci) => RTOC_CAST[ci]?.traits.gender === 'F' && ci !== addresseeIdx);
-        if (matchF !== undefined) chosenCharIdx = matchF;
-      } else if (wantsM && !wantsF) {
-        const matchM = [...recentTwo].reverse().find((ci) => RTOC_CAST[ci]?.traits.gender === 'M' && ci !== addresseeIdx);
-        if (matchM !== undefined) chosenCharIdx = matchM;
-      }
-    }
-
-    // Back-and-forth alternation when quotes follow closely (ignoring intervening pure thoughts)
-    if (chosenCharIdx < 0 && seg.blockIndex - lastBlockSeen <= 4) {
-      if (isBracket) {
-        // Bracketed speaker usually continues or replies against the human speaker (prefer non-Seo recent speaker!)
-        const nonSeoRecent = [...recentTwo].reverse().find((ci) => ci !== seoIdx && ci !== addresseeIdx);
-        if (nonSeoRecent !== undefined) chosenCharIdx = nonSeoRecent;
-      } else if (recentTwo.length >= 2) {
+    // 6) Scene-level conversation partner alternation!
+    // Keeps Kim Young-hoon / Buk Hyang-hwa / etc. alive across Seo's internal monologues!
+    if (chosenCharIdx < 0 && !isBracket) {
+      if (recentTwo.length >= 2) {
         const candidate = recentTwo[recentTwo.length - 2];
-        if (candidate !== addresseeIdx) chosenCharIdx = candidate;
+        if (candidate !== addresseeIdx && (seg.blockIndex - lastBlockSeen <= 18 || isSilenceQuote)) {
+          chosenCharIdx = candidate;
+        } else if (activePartner >= 0 && activePartner !== addresseeIdx && lastDialogueSpeaker === seoIdx) {
+          chosenCharIdx = activePartner;
+        }
       } else if (recentTwo.length === 1 && recentTwo[0] !== addresseeIdx) {
-        // Avoid sticking on a single non-protagonist speaker for 10 lines straight in a 2-person conversation!
         if (seoIdx >= 0 && recentTwo[0] !== seoIdx && seg.blockIndex - lastBlockSeen >= 1) {
           chosenCharIdx = seoIdx;
-        } else if (seg.blockIndex - lastBlockSeen <= 1) {
-          chosenCharIdx = recentTwo[0];
+        } else if (seoIdx >= 0 && recentTwo[0] === seoIdx && activePartner >= 0 && activePartner !== addresseeIdx) {
+          chosenCharIdx = activePartner;
         }
+      } else if (activePartner >= 0 && activePartner !== addresseeIdx && seg.blockIndex - lastBlockSeen <= 25) {
+        chosenCharIdx = lastDialogueSpeaker === activePartner && seoIdx >= 0 ? seoIdx : activePartner;
       }
+    } else if (chosenCharIdx < 0 && isBracket) {
+      const nonSeoRecent = [...recentTwo].reverse().find((ci) => ci !== seoIdx && ci !== addresseeIdx);
+      if (nonSeoRecent !== undefined && seg.blockIndex - lastBlockSeen <= 8) chosenCharIdx = nonSeoRecent;
     }
 
-    // For bracketed boxes, keep tracking the active bracket speaker across a beast/entity monologue
-    if (chosenCharIdx < 0 && isBracket && lastBracketSpeaker >= 0 && lastBracketSpeaker !== seoIdx && seg.blockIndex - lastBracketBlock <= 20) {
+    // 7) For bracketed boxes, keep tracking active bracket speaker across a beast/entity monologue
+    if (chosenCharIdx < 0 && isBracket && lastBracketSpeaker >= 0 && lastBracketSpeaker !== seoIdx && seg.blockIndex - lastBracketBlock <= 25) {
       chosenCharIdx = lastBracketSpeaker;
     }
-
-    // For bracketed boxes in a beast/entity monologue with zero named hit, inherit previous bracket/non-Seo speaker
-    if (chosenCharIdx < 0 && isBracket && lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== seoIdx && seg.blockIndex - lastBlockSeen <= 6) {
+    if (chosenCharIdx < 0 && isBracket && lastDialogueSpeaker >= 0 && lastDialogueSpeaker !== seoIdx && seg.blockIndex - lastBlockSeen <= 8) {
       chosenCharIdx = lastDialogueSpeaker;
     }
 
-    // Single-quote pronoun fallback
-    if (chosenCharIdx < 0 && nearCtx && recentTwo.length > 0) {
-      const wantsF = /\b(she|her)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed)\b/i.test(nearCtx);
-      const wantsM = /\b(he|him)\s+(?:said|asked|replied|muttered|whispered|shouted|laughed|sighed)\b/i.test(nearCtx);
-      if (wantsF) {
-        const matchF = [...recentTwo].reverse().find((ci) => RTOC_CAST[ci]?.traits.gender === 'F' && ci !== addresseeIdx);
-        if (matchF !== undefined) chosenCharIdx = matchF;
-      } else if (wantsM) {
-        const matchM = [...recentTwo].reverse().find((ci) => RTOC_CAST[ci]?.traits.gender === 'M' && ci !== addresseeIdx);
-        if (matchM !== undefined) chosenCharIdx = matchM;
+    // 8) Track addressee into recentTwo + sceneCast
+    if (addresseeIdx >= 0) {
+      pushSceneChar(addresseeIdx);
+      if (!recentTwo.includes(addresseeIdx)) {
+        recentTwo.push(addresseeIdx);
+        if (recentTwo.length > 2) recentTwo.shift();
       }
     }
 
-    // Track addressee into recentTwo as well so "Hey, Deputy Manager Seo." followed by reply alternates properly!
-    if (addresseeIdx >= 0 && !recentTwo.includes(addresseeIdx)) {
-      if (recentTwo.length >= 2) recentTwo.shift();
-      recentTwo.push(addresseeIdx);
-    }
-
     if (isBracket && prevNarr) {
-      // Explicit beast/entity mention in prevNarr overrides a stale human turn-taker
       const prevEntity = findMentionedChar(prevNarr, addresseeIdx, true, true);
       if (prevEntity >= 0 && (RTOC_CAST[prevEntity]?.isGeneric || speechVerbRe.test(prevNarr))) {
         chosenCharIdx = prevEntity;
       }
     }
     if (isBracket && chosenCharIdx >= 0 && !RTOC_CAST[chosenCharIdx]?.isGeneric && lastBracketSpeaker >= 0 && RTOC_CAST[lastBracketSpeaker]?.isGeneric && seg.blockIndex - lastBracketBlock <= 14) {
-      // Prevent human bystanders ("I look at Jeon Myeong-hoon", "Director Kim stares") from stealing a beast's [...] line
-      // unless that human explicitly has a speech verb or voice cue attached directly to this box.
       const explicitHumanSpeech =
         (sameBlockCtx && speechVerbRe.test(sameBlockCtx)) ||
         (prevNarr && speechVerbRe.test(prevNarr) && findMentionedChar(prevNarr, addresseeIdx, true, false) === chosenCharIdx) ||
@@ -1619,10 +1806,10 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
       }
     }
 
-    // Safety check: never assign a quote directly addressing a character to that same character!
+    // Hard safety: never assign a quote directly addressing character X to character X!
     if (addresseeIdx >= 0 && chosenCharIdx === addresseeIdx) {
       const other = [...recentTwo].reverse().find((ci) => ci !== addresseeIdx);
-      chosenCharIdx = other !== undefined ? other : (seoIdx >= 0 && addresseeIdx !== seoIdx ? seoIdx : -1);
+      chosenCharIdx = other !== undefined ? other : (addresseeIdx !== seoIdx && seoIdx >= 0 ? seoIdx : activePartner);
     }
 
     const gapFromPrev = seg.blockIndex - lastBlockSeen;
@@ -1630,12 +1817,14 @@ for (let chIdx = 0; chIdx < spine.length; chIdx++) {
     if (chosenCharIdx >= 0) {
       attributedNamed++;
       lastDialogueSpeaker = chosenCharIdx;
+      pushSceneChar(chosenCharIdx);
       if (isBracket) {
         lastBracketSpeaker = chosenCharIdx;
         lastBracketBlock = seg.blockIndex;
       }
       lineCounts[chosenCharIdx]++;
       lastSeen[chosenCharIdx] = chIdx;
+      if (firstSeen[chosenCharIdx] < 0) firstSeen[chosenCharIdx] = chIdx;
       if (recentTwo[recentTwo.length - 1] !== chosenCharIdx) {
         recentTwo.push(chosenCharIdx);
         if (recentTwo.length > 2) recentTwo.shift();
@@ -1677,12 +1866,13 @@ console.log('\n=== TOP 35 CAST ASSIGNMENTS ===');
 const enriched = RTOC_CAST.map((c, idx) => ({
   ...c,
   lineCount: lineCounts[idx],
+  firstSeenChapter: firstSeen[idx] >= 0 ? firstSeen[idx] : 0,
   lastSeenChapter: lastSeen[idx] >= 0 ? lastSeen[idx] : 0
 })).sort((a, b) => b.lineCount - a.lineCount);
 
 for (const c of enriched.slice(0, 35)) {
   console.log(
-    `${c.canonicalName.padEnd(26)} ${c.traits.gender}/${c.traits.age.padEnd(5)} lines=${String(c.lineCount).padStart(5)} G=${c.geminiVoice.padEnd(13)} K=${c.kokoroVoice.padEnd(11)} P=${c.phononVoice.padEnd(11)} pt=${c.pitch.toFixed(2)} sp=${c.speed.toFixed(2)}`
+    `${c.canonicalName.padEnd(26)} ${c.traits.gender}/${c.traits.age.padEnd(5)} lines=${String(c.lineCount).padStart(5)} first=${String(c.firstSeenChapter).padStart(3)} G=${c.geminiVoice.padEnd(13)} K=${c.kokoroVoice.padEnd(11)} P=${c.phononVoice.padEnd(11)} pt=${c.pitch.toFixed(2)} sp=${c.speed.toFixed(2)}`
   );
 }
 
@@ -1693,11 +1883,13 @@ const compactPayload = {
   totalChapters: spine.length,
   keys: speakerKeys,
   chapters: chapterScriptsCompact,
-  narration: chapterNarrationRle
+  narration: chapterNarrationRle,
+  environments: chapterEnvironments
 };
 const compactJson = JSON.stringify(compactPayload);
 fs.writeFileSync('public/presets/rtoc-scripts.json', compactJson);
 console.log(`\nWrote public/presets/rtoc-scripts.json (${(compactJson.length / 1024).toFixed(1)} KB, zero novel text)`);
+console.log(`Environments classified for ${Object.keys(chapterEnvironments).length} / ${spine.length} chapters`);
 
 // 2) Write TypeScript CastPreset metadata module (only characters, aliases, voice descriptions, unique voices — NO novel text)
 fs.mkdirSync('src/data/castPresets', { recursive: true });
@@ -1716,7 +1908,7 @@ export const RTOC_CAST_PRESET: CastPreset = {
     kokoroVoice: 'am_michael',
     phononVoice: 'Hugh'
   },
-  compactScriptsUrl: '/presets/rtoc-scripts.json?v=4',
+  compactScriptsUrl: '/presets/rtoc-scripts.json?v=6',
   characters: ${JSON.stringify(enriched.map(({ isGeneric, ...rest }) => rest), null, 2)}
 };
 `;

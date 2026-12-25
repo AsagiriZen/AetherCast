@@ -4,6 +4,7 @@ export interface ChapterMeta {
   path: string;
   estPages: number;
   startPage: number;
+  wordCount?: number;
 }
 
 export interface BookRecord {
@@ -61,6 +62,7 @@ export interface CharacterRecord {
   pitch: number;
   speed: number;
   isUserLocked: boolean;
+  firstSeenChapter?: number;
   lastSeenChapter: number;
   lineCount: number;
 }
@@ -92,6 +94,7 @@ export interface CastPresetCharacter {
   pitch: number;
   speed: number;
   lineCount: number;
+  firstSeenChapter?: number;
   lastSeenChapter: number;
 }
 
@@ -119,13 +122,74 @@ export interface TextSegment {
   mode: 'd' | 't' | 'w' | 'y';
 }
 
+export type AmbientSoundscapeId =
+  | 'auto'
+  | 'none'
+  | 'rain'
+  | 'storm'
+  | 'snow'
+  | 'wind'
+  | 'fire'
+  | 'cave'
+  | 'forest'
+  | 'river'
+  | 'night'
+  | 'battle'
+  | 'temple'
+  | 'crowd';
+
 export interface ChapterScriptRecord {
   id: string; // `${bookId}::${chapterIndex}`
   bookId: string;
   chapterIndex: number;
   segments: TextSegment[];
+  environment?: Exclude<AmbientSoundscapeId, 'auto'>;
   analyzedAt?: number;
   provider?: string;
+}
+
+export interface GlossaryEntry {
+  id: string;
+  bookId: string;
+  pattern: string;
+  replacement: string;
+  isRegex?: boolean;
+  enabled: boolean;
+}
+
+export interface CustomFontRecord {
+  id: string;
+  family: string;
+  format: string;
+  data: ArrayBuffer;
+  sizeBytes: number;
+  createdAt: number;
+}
+
+export interface ReadingStatsRecord {
+  bookId: string;
+  totalReadingMs: number;
+  totalWordsRead: number;
+  streakDays: number;
+  lastReadDate: string;
+  dailyWords: Record<string, number>;
+}
+
+export interface GeminiDiagInfo {
+  mode: string; // '2-spk' | 'split' | '1-spk' | 'hybrid' | 'idle'
+  modelId: string;
+  status: string;
+  lastError: string;
+  callsThisSession: number;
+  lastChars: number;
+  timestamp: number;
+}
+
+export interface UndoSnapshot {
+  label: string;
+  chapterIndex?: number;
+  segments?: TextSegment[];
+  characters?: CharacterRecord[];
 }
 
 export interface AudioTimestamp {
@@ -213,6 +277,8 @@ export interface DisplaySettings {
   marginPct: number;
   lineSpacing: number;
   fontFamily: string;
+  bionicReading?: boolean;
+  ttsFocusDim?: boolean;
 }
 
 export interface AppSettings {
@@ -259,6 +325,21 @@ export interface VoiceSettings {
   mergeSameSpeaker: boolean;
   gapMs: number;
   sfxEnabled?: boolean; // Optional procedural Web Audio sound effects (cough, crunch, snap, knock, thunder, etc.)
+  geminiMultiSpeakerMode?: 'auto' | 'per_speaker' | 'multi_only';
+  geminiHybridMode?: boolean;          // Route 3rd-person narration to local Phonon/Kokoro, dialogue to Gemini!
+  geminiHybridLocalEngine?: 'phonon' | 'kokoro';
+  geminiCustomRpdLimit?: number;       // User's exact RPD from AI Studio (0 = auto estimate)
+  geminiMaxChunkChars?: number;        // Default 4200 chars/call to stretch free quotas
+  geminiSkipSfxSplit?: boolean;        // Default true so SFX never splits one Gemini call into 2-3
+  geminiDisableSplitFallback?: boolean; // Guard free tier: never burst 12 single-speaker calls on 1 chunk
+  modeFxEnabled?: boolean;             // Acoustic FX for thoughts/telepathy/boxed/ancient/beast lines
+  modeFxIntensity?: number;            // 0.2..2.0 multiplier for echo/reverb/whisper FX (default 1.0 = 100%)
+  ambientEnabled?: boolean;            // Toggle ambient soundscape layer
+  ambientMode?: AmbientSoundscapeId;   // 'auto' detects from chapter/scene context
+  ambientVolume?: number;              // 0..0.5
+  autoCacheOnWifi?: boolean;           // Auto-prefetch next N chapters locally when on Wi-Fi
+  autoCacheCount?: number;             // Default 3
+  spoilerSafeCast?: boolean;           // Hide characters first appearing after current chapter
 }
 
 export interface ModelEntry {

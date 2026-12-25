@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignJustify, AlignLeft, ArrowLeft, Bookmark, Check,
-  ChevronLeft, ChevronRight, Columns, Copy, Folder, Highlighter,
-  Keyboard, List, Maximize2, MessageSquarePlus, Minimize2, MoreHorizontal,
+  ChevronLeft, ChevronRight, CloudRain, Columns, Copy, Folder, Highlighter,
+  Keyboard, List, Maximize2, MessageSquarePlus, Minimize2, Moon, MoreHorizontal,
   Palette, Pause, PenLine, Play, ScrollText, Search, Settings,
   SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, Volume2,
   X, ZoomIn, ZoomOut
 } from 'lucide-react';
 import type {
   AiSettings,
+  AmbientSoundscapeId,
   AppSettings,
   AudioCacheIndexRecord,
   BookmarkRecord,
@@ -17,16 +18,21 @@ import type {
   ChapterBlock,
   ChapterMeta,
   CharacterRecord,
+  CustomFontRecord,
   DisplaySettings,
   FootnoteItem,
+  GeminiDiagInfo,
+  GlossaryEntry,
   HighlightRecord,
   ModelEntry,
   PendingMerge,
   ReaderFlow,
+  ReadingStatsRecord,
   TextSegment,
   VoiceSettings,
   WorkerModelStatus
 } from '../types';
+import { AMBIENT_OPTIONS, type ResolvedAmbient } from '../audio/ambientEngine';
 import { memo } from 'react';
 import { type SpeakerVoiceInfo } from '../audio/ttsEngine';
 import CastDrawer from './CastDrawer';
@@ -106,7 +112,46 @@ interface ReaderViewProps {
   onAddBookmark: (spreadIdx?: number) => void;
   onDeleteBookmark: (id: string) => void;
   onSearchInBook: (query: string) => Promise<Array<{ chapterIndex: number; text: string }>>;
+  onSearchRawEpub?: (
+    query: string,
+    signal?: AbortSignal,
+    onProgress?: (done: number, total: number) => void
+  ) => Promise<Array<{ chapterIndex: number; text: string }>>;
+  glossary?: GlossaryEntry[];
+  onSaveGlossaryEntry?: (entry: Omit<GlossaryEntry, 'id' | 'bookId'> & { id?: string }) => void;
+  onDeleteGlossaryEntry?: (id: string) => void;
+  onSeedGlossary?: () => void;
+  customFonts?: CustomFontRecord[];
+  readingStats?: ReadingStatsRecord | null;
+  chapterEnvironment?: ResolvedAmbient;
+  onAmbientChange?: (mode: AmbientSoundscapeId, enabled: boolean, volume: number) => void;
+  sleepTimer?: number | 'chapter' | null;
+  onSetSleepTimer?: (mode: number | 'chapter' | null) => void;
+  onLiveSpeedChange?: (rate: number) => void;
+  geminiDiag?: GeminiDiagInfo;
+  undoCount?: number;
+  onUndoLastEdit?: () => void;
+  onReanalyzeChapterWithAi?: () => void;
+  onCleanupAudio?: (action: 'keep5' | 'unpin_finished' | 'clear_before') => void;
+  onDeleteChapterAudio?: (chIdx: number) => void;
+  onExportPreset?: () => void;
+  onImportPreset?: (file: File) => void;
   onShowToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+}
+
+// Bionic Reading formatter: subtly bolds leading anchor letters of each word
+function renderBionicText(text: string) {
+  const parts = text.split(/(\s+)/);
+  return parts.map((p, i) => {
+    if (!p || /^\s+$/.test(p) || p.length <= 2) return p;
+    const cut = p.length <= 4 ? 2 : Math.ceil(p.length * 0.45);
+    return (
+      <span key={i}>
+        <strong className="font-semibold">{p.slice(0, cut)}</strong>
+        {p.slice(cut)}
+      </span>
+    );
+  });
 }
 
 // Safely highlight saved excerpts inside a plain text string
@@ -153,6 +198,8 @@ interface ChapterBlockViewProps {
   isLightTheme: boolean;
   ttsActive: boolean;
   activeSegmentIdx: number; // -1 unless this block contains the active segment!
+  bionicReading?: boolean;
+  ttsFocusDim?: boolean;
   spreadMaxImgHeight?: number;
   onImageLoad: () => void;
   onImageClick: (src: string, alt: string) => void;
@@ -169,6 +216,8 @@ const ChapterBlockView = memo(function ChapterBlockView({
   isLightTheme,
   ttsActive,
   activeSegmentIdx,
+  bionicReading,
+  ttsFocusDim,
   spreadMaxImgHeight,
   onImageLoad,
   onImageClick,
@@ -213,8 +262,9 @@ const ChapterBlockView = memo(function ChapterBlockView({
     );
   }
 
+  const dimBlock = ttsActive && ttsFocusDim && activeSegmentIdx === -1;
   return (
-    <p className={isSpreadMode ? 'mb-2 indent-6' : 'mb-3.5 indent-6 scroll-para-cv'}>
+    <p className={`${isSpreadMode ? 'mb-2 indent-6' : 'mb-3.5 indent-6 scroll-para-cv'} ${dimBlock ? 'opacity-40 transition-opacity duration-200' : 'transition-opacity duration-200'}`}>
       {segs.map((seg) => {
         const isCur = ttsActive && seg.flatIdx === activeSegmentIdx;
         const isBracketBox = seg.speakerId === 'SYS' || /^\[.+\]$/.test(seg.text);
@@ -254,7 +304,9 @@ const ChapterBlockView = memo(function ChapterBlockView({
               ttsActive ? 'cursor-pointer hover:bg-current/5' : ''
             }`}
           >
-            {renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
+            {bionicReading && !isBracketBox && chapterHighlights.length === 0
+              ? renderBionicText(seg.text)
+              : renderTextWithHighlights(seg.text, chapterHighlights)}{' '}
           </span>
         );
       })}
@@ -285,6 +337,8 @@ interface ChapterContentProps {
   ttsActive: boolean;
   activeSegmentIdx: number;
   activeBlockIndex: number;
+  bionicReading?: boolean;
+  ttsFocusDim?: boolean;
   spreadMaxImgHeight?: number;
   chapterIndex: number;
   totalChapters: number;
@@ -308,6 +362,8 @@ const ChapterContent = memo(function ChapterContent({
   ttsActive,
   activeSegmentIdx,
   activeBlockIndex,
+  bionicReading,
+  ttsFocusDim,
   spreadMaxImgHeight,
   chapterIndex,
   totalChapters,
@@ -331,6 +387,8 @@ const ChapterContent = memo(function ChapterContent({
           isLightTheme={isLightTheme}
           ttsActive={ttsActive}
           activeSegmentIdx={ttsActive && blk.blockIndex === activeBlockIndex ? activeSegmentIdx : -1}
+          bionicReading={bionicReading}
+          ttsFocusDim={ttsFocusDim}
           spreadMaxImgHeight={spreadMaxImgHeight}
           onImageLoad={onImageLoad}
           onImageClick={onImageClick}
@@ -369,13 +427,17 @@ const TOC_ROW_HEIGHT = 48;
 interface VirtualTocListProps {
   chapters: ChapterMeta[];
   activeChapterIndex: number;
+  cachedChapterSet: Set<number>;
   onSelectChapter: (idx: number) => void;
+  onDeleteChapterAudio?: (chIdx: number) => void;
 }
 
 const VirtualTocList = memo(function VirtualTocList({
   chapters,
   activeChapterIndex,
-  onSelectChapter
+  cachedChapterSet,
+  onSelectChapter,
+  onDeleteChapterAudio
 }: VirtualTocListProps) {
   const [query, setQuery] = useState('');
   const [scrollTop, setScrollTop] = useState(0);
@@ -443,10 +505,10 @@ const VirtualTocList = memo(function VirtualTocList({
             {slice.map((c, offset) => {
               const rowIndex = startIdx + offset;
               const isActive = c.index === activeChapterIndex;
+              const isCached = cachedChapterSet.has(c.index);
               return (
-                <button
+                <div
                   key={c.index}
-                  onClick={() => onSelectChapter(c.index)}
                   style={{
                     position: 'absolute',
                     top: rowIndex * TOC_ROW_HEIGHT,
@@ -454,14 +516,38 @@ const VirtualTocList = memo(function VirtualTocList({
                     right: 0,
                     height: TOC_ROW_HEIGHT
                   }}
-                  className={`px-3.5 text-left rounded-lg text-sm border-b border-white/5 truncate flex items-center ${
+                  className={`px-2 rounded-lg text-sm border-b border-white/5 flex items-center justify-between gap-1 ${
                     isActive
                       ? 'text-[#5C9CE6] font-semibold bg-[#5C9CE6]/10'
                       : 'text-white/85 hover:bg-white/5 active:bg-white/10'
                   }`}
                 >
-                  <span className="truncate">{c.title}</span>
-                </button>
+                  <button
+                    onClick={() => onSelectChapter(c.index)}
+                    className="flex-1 min-w-0 text-left truncate py-2 px-1.5"
+                  >
+                    <span className="truncate">{c.title}</span>
+                  </button>
+                  {isCached && (
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-mono">
+                        WAV
+                      </span>
+                      {onDeleteChapterAudio && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteChapterAudio(c.index);
+                          }}
+                          aria-label={`Delete cached WAV for chapter ${c.index + 1}`}
+                          className="p-1 text-white/40 hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -529,8 +615,33 @@ export default function ReaderView({
   onAddBookmark,
   onDeleteBookmark,
   onSearchInBook,
+  onSearchRawEpub,
+  glossary = [],
+  onSaveGlossaryEntry,
+  onDeleteGlossaryEntry,
+  onSeedGlossary,
+  customFonts = [],
+  readingStats,
+  chapterEnvironment = 'none',
+  onAmbientChange,
+  sleepTimer = null,
+  onSetSleepTimer,
+  onLiveSpeedChange,
+  geminiDiag,
+  undoCount = 0,
+  onUndoLastEdit,
+  onReanalyzeChapterWithAi,
+  onCleanupAudio,
+  onDeleteChapterAudio,
+  onExportPreset,
+  onImportPreset,
   onShowToast
 }: ReaderViewProps) {
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const [ambientOpen, setAmbientOpen] = useState(false);
+  const [rawSearchProgress, setRawSearchProgress] = useState<{ running: boolean; done: number; total: number }>({ running: false, done: 0, total: 0 });
+  const rawSearchAbortRef = useRef<AbortController | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [aaOpen, setAaOpen] = useState(false);
   const [customThemeModalOpen, setCustomThemeModalOpen] = useState(false);
@@ -897,6 +1008,9 @@ export default function ReaderView({
         if (castDrawerOpen) { setCastDrawerOpen(false); return; }
         if (navDrawerOpen) { setNavDrawerOpen(false); return; }
         if (aaOpen) { setAaOpen(false); return; }
+        if (ambientOpen) { setAmbientOpen(false); return; }
+        if (sleepOpen) { setSleepOpen(false); return; }
+        if (diagOpen) { setDiagOpen(false); return; }
         if (overflowMenuOpen) { setOverflowMenuOpen(false); return; }
         if (editingSegment) { setEditingSegment(null); return; }
         if (selectionPopover) { setSelectionPopover(null); return; }
@@ -1041,23 +1155,29 @@ export default function ReaderView({
         onBackToLibrary();
       } else if (e.key === '+' || e.key === '=') {
         if (autoScrollActive && !isSpreadMode) setAutoScrollSpeed((s) => Math.min(10, s + 1));
-        else if (ttsActive) setVoiceSettings((v) => ({ ...v, globalRate: Math.min(2.0, Number((v.globalRate + 0.1).toFixed(1))) }));
-        else setDisplaySettings((d) => ({ ...d, textSizePct: Math.min(180, d.textSizePct + 10) }));
+        else if (ttsActive) {
+          const next = Math.min(2.0, Number(((voiceSettings.globalRate || 1.0) + 0.1).toFixed(1)));
+          if (onLiveSpeedChange) onLiveSpeedChange(next);
+          else setVoiceSettings((v) => ({ ...v, globalRate: next }));
+        } else setDisplaySettings((d) => ({ ...d, textSizePct: Math.min(180, d.textSizePct + 10) }));
       } else if (e.key === '-' || e.key === '_') {
         if (autoScrollActive && !isSpreadMode) setAutoScrollSpeed((s) => Math.max(1, s - 1));
-        else if (ttsActive) setVoiceSettings((v) => ({ ...v, globalRate: Math.max(0.5, Number((v.globalRate - 0.1).toFixed(1))) }));
-        else setDisplaySettings((d) => ({ ...d, textSizePct: Math.max(70, d.textSizePct - 10) }));
+        else if (ttsActive) {
+          const next = Math.max(0.5, Number(((voiceSettings.globalRate || 1.0) - 0.1).toFixed(1)));
+          if (onLiveSpeedChange) onLiveSpeedChange(next);
+          else setVoiceSettings((v) => ({ ...v, globalRate: next }));
+        } else setDisplaySettings((d) => ({ ...d, textSizePct: Math.max(70, d.textSizePct - 10) }));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    aaOpen, activeBook.totalChapters, activeFootnote, activeSegmentIdx, autoScrollActive,
-    castDrawerOpen, chapterIndex, currentSpread, customThemeModalOpen, editingSegment,
+    aaOpen, activeBook.totalChapters, activeFootnote, activeSegmentIdx, ambientOpen, autoScrollActive,
+    castDrawerOpen, chapterIndex, currentSpread, customThemeModalOpen, diagOpen, editingSegment,
     goNextPageOrChapter, goPrevPageOrChapter, inBookSearchOpen, isSpreadMode, lightboxImg,
-    navDrawerOpen, onAddBookmark, onBackToLibrary, onOpenSettings, onShowToast, onStartTts,
+    navDrawerOpen, onAddBookmark, onBackToLibrary, onLiveSpeedChange, onOpenSettings, onShowToast, onStartTts,
     onStopTts, overflowMenuOpen, selectionPopover, setChapterIndex, setDisplaySettings,
-    setVoiceSettings, toggleFullscreen, totalSpreads, ttsActive, ttsPlaying
+    setVoiceSettings, sleepOpen, toggleFullscreen, totalSpreads, ttsActive, ttsPlaying, voiceSettings.globalRate
   ]);
 
   // Swipe gestures (angle-locked, ignored inside overlays/controls, zero per-pixel React state churn)
@@ -1148,6 +1268,11 @@ export default function ReaderView({
     [highlights, chapterIndex]
   );
 
+  const cachedChapterSet = useMemo(
+    () => new Set(audioCacheEntries.map((e) => e.chapterIndex)),
+    [audioCacheEntries]
+  );
+
   const currentChMeta: ChapterMeta | undefined = activeBook.chapters?.[chapterIndex];
   const currentVirtualPage = currentChMeta?.startPage || chapterIndex + 1;
   const totalVirtualPages = activeBook.totalVirtualPages || activeBook.totalChapters || 1;
@@ -1221,6 +1346,8 @@ export default function ReaderView({
       ttsActive={ttsActive}
       activeSegmentIdx={ttsActive ? activeSegmentIdx : -1}
       activeBlockIndex={activeBlockIndex}
+      bionicReading={displaySettings.bionicReading}
+      ttsFocusDim={displaySettings.ttsFocusDim}
       spreadMaxImgHeight={spreadMaxImgHeight}
       chapterIndex={chapterIndex}
       totalChapters={activeBook.totalChapters}
@@ -1261,6 +1388,9 @@ export default function ReaderView({
     setSelectionPopover(null);
     setActiveFootnote(null);
     setAaOpen(false);
+    setAmbientOpen(false);
+    setSleepOpen(false);
+    setDiagOpen(false);
     setOverflowMenuOpen(false);
 
     if (appSettings.tapToTurn) {
@@ -1716,7 +1846,7 @@ export default function ReaderView({
               </div>
             </div>
 
-            {/* Font */}
+            {/* Font + Reading Aid Toggles */}
             <select
               aria-label="Font family"
               value={displaySettings.fontFamily}
@@ -1727,7 +1857,30 @@ export default function ReaderView({
               <option value="'Times New Roman', serif">Times New Roman</option>
               <option value="system-ui, sans-serif">System Sans</option>
               <option value="monospace">Monospace</option>
+              {customFonts.map((f) => (
+                <option key={f.id} value={f.family}>{f.family} (Imported)</option>
+              ))}
             </select>
+            <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+              <label className="p-2 rounded-lg bg-[#2B2B2B] flex items-center justify-between cursor-pointer">
+                <span>Bionic Reading</span>
+                <input
+                  type="checkbox"
+                  checked={!!displaySettings.bionicReading}
+                  onChange={(e) => setDisplaySettings((d) => ({ ...d, bionicReading: e.target.checked }))}
+                  className="accent-[#F07178]"
+                />
+              </label>
+              <label className="p-2 rounded-lg bg-[#2B2B2B] flex items-center justify-between cursor-pointer">
+                <span>TTS Focus Dim</span>
+                <input
+                  type="checkbox"
+                  checked={!!displaySettings.ttsFocusDim}
+                  onChange={(e) => setDisplaySettings((d) => ({ ...d, ttsFocusDim: e.target.checked }))}
+                  className="accent-[#F07178]"
+                />
+              </label>
+            </div>
           </div>
         </div>
       )}
@@ -1945,16 +2098,63 @@ export default function ReaderView({
                 </span>
               );
             })()}
-            <span className="text-[10px] text-white/60 truncate hidden sm:inline font-mono">
+            <button
+              onClick={() => {
+                if (voiceSettings.engine === 'gemini_tts') {
+                  setDiagOpen((o) => !o);
+                  setAmbientOpen(false);
+                  setSleepOpen(false);
+                }
+              }}
+              className="text-[10px] text-white/60 hover:text-white truncate hidden sm:inline font-mono text-left"
+              title="Tap for Gemini diagnostics & voice-switching options"
+            >
               {ttsBuffering
                 ? 'Buffering...'
                 : workerStatus.state === 'loading' && workerStatus.engine === voiceSettings.engine
                   ? `Loading ${workerStatus.progress ?? 0}%`
                   : activeTtsModel || voiceSettings.engine}
-            </span>
+              {voiceSettings.engine === 'gemini_tts' && geminiDiag ? ` · ${geminiDiag.callsThisSession} req` : ''}
+            </button>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 relative">
+            {/* Live Playback Speed Pill */}
+            <button
+              onClick={() => {
+                const speeds = [0.85, 1.0, 1.25, 1.5, 2.0];
+                const cur = voiceSettings.globalRate || 1.0;
+                const idx = speeds.findIndex((s) => Math.abs(s - cur) < 0.05);
+                const next = speeds[(idx + 1) % speeds.length];
+                onLiveSpeedChange?.(next);
+              }}
+              aria-label="Cycle playback speed"
+              title="Playback speed (click to cycle)"
+              className="px-1.5 py-1 rounded bg-white/10 hover:bg-white/15 text-[10px] font-mono"
+            >
+              {(voiceSettings.globalRate || 1.0).toFixed(2).replace(/\.00$/, '')}x
+            </button>
+
+            {/* Ambient Soundscape Quick Popover */}
+            <button
+              onClick={() => { setAmbientOpen((o) => !o); setSleepOpen(false); setDiagOpen(false); }}
+              aria-label="Ambient soundscape"
+              title={`Ambient: ${voiceSettings.ambientEnabled ? (voiceSettings.ambientMode === 'auto' ? `Auto (${chapterEnvironment})` : voiceSettings.ambientMode) : 'Off'}`}
+              className={`p-1.5 rounded-full hover:bg-white/10 ${voiceSettings.ambientEnabled ? 'text-[#93C5FD]' : 'text-white/60'}`}
+            >
+              <CloudRain className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Sleep Timer Quick Popover */}
+            <button
+              onClick={() => { setSleepOpen((o) => !o); setAmbientOpen(false); setDiagOpen(false); }}
+              aria-label="Sleep timer"
+              title="Sleep timer"
+              className={`p-1.5 rounded-full hover:bg-white/10 ${sleepTimer !== null ? 'text-amber-300' : 'text-white/60'}`}
+            >
+              <Moon className="w-3.5 h-3.5" />
+            </button>
+
             {isSpreadMode && (
               <button
                 onClick={() => setVoiceSettings((v) => ({ ...v, autoPageTurn: !v.autoPageTurn }))}
@@ -1968,6 +2168,103 @@ export default function ReaderView({
               >
                 Auto-Turn {voiceSettings.autoPageTurn ? 'ON' : 'OFF'}
               </button>
+            )}
+
+            {/* Popover: Ambient */}
+            {ambientOpen && (
+              <div className="absolute right-0 bottom-12 w-60 p-3 rounded-xl bg-[#262626] border border-white/15 shadow-2xl space-y-2 text-xs z-50">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Ambient Soundscape</span>
+                  <input
+                    type="checkbox"
+                    checked={!!voiceSettings.ambientEnabled}
+                    onChange={(e) => onAmbientChange?.(voiceSettings.ambientMode || 'auto', e.target.checked, voiceSettings.ambientVolume ?? 0.14)}
+                    className="accent-[#F07178]"
+                  />
+                </div>
+                <p className="text-[10px] text-white/50">Scene detected: <strong className="text-[#93C5FD]">{chapterEnvironment}</strong></p>
+                <select
+                  value={voiceSettings.ambientMode || 'auto'}
+                  onChange={(e) => onAmbientChange?.(e.target.value as AmbientSoundscapeId, true, voiceSettings.ambientVolume ?? 0.14)}
+                  className="w-full px-2 py-1.5 rounded bg-[#1B1B1B] border border-white/10 text-xs outline-none"
+                >
+                  {AMBIENT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </select>
+                <input
+                  type="range"
+                  min={0.02}
+                  max={0.45}
+                  step={0.02}
+                  value={voiceSettings.ambientVolume ?? 0.14}
+                  onChange={(e) => onAmbientChange?.(voiceSettings.ambientMode || 'auto', !!voiceSettings.ambientEnabled, Number(e.target.value))}
+                  className="w-full accent-[#F07178]"
+                />
+              </div>
+            )}
+
+            {/* Popover: Sleep Timer */}
+            {sleepOpen && (
+              <div className="absolute right-0 bottom-12 w-48 p-2.5 rounded-xl bg-[#262626] border border-white/15 shadow-2xl space-y-1 text-xs z-50">
+                <p className="font-semibold px-1 pb-1">Sleep Timer (5s fade)</p>
+                {[
+                  { label: 'Off', val: null },
+                  { label: '15 minutes', val: 15 },
+                  { label: '30 minutes', val: 30 },
+                  { label: '60 minutes', val: 60 },
+                  { label: 'End of Chapter', val: 'chapter' as const }
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    onClick={() => {
+                      onSetSleepTimer?.(opt.val);
+                      setSleepOpen(false);
+                    }}
+                    className={`w-full text-left px-2 py-1.5 rounded-lg ${
+                      sleepTimer === opt.val ? 'bg-[#F07178] text-white font-medium' : 'hover:bg-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Popover: Gemini Live Diagnostics */}
+            {diagOpen && geminiDiag && (
+              <div className="absolute left-0 sm:right-0 sm:left-auto bottom-12 w-72 p-3 rounded-xl bg-[#262626] border border-white/15 shadow-2xl space-y-2 text-[11px] z-50">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#93C5FD]">Gemini TTS Diagnostics</span>
+                  <button onClick={() => setDiagOpen(false)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
+                </div>
+                <div className="space-y-0.5 font-mono text-[10px] text-white/75">
+                  <p>Mode: <strong>{geminiDiag.mode}</strong> ({geminiDiag.status})</p>
+                  <p>Model: {geminiDiag.modelId || '—'}</p>
+                  <p>Session calls: {geminiDiag.callsThisSession} · last {geminiDiag.lastChars} chars</p>
+                  {geminiDiag.lastError && <p className="text-rose-300 break-words">Err: {geminiDiag.lastError}</p>}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <button
+                    onClick={() => {
+                      setVoiceSettings((v) => ({ ...v, geminiMultiSpeakerMode: 'per_speaker' }));
+                      setDiagOpen(false);
+                      onShowToast('Switched to Per-Speaker calls (100% distinct voices).');
+                    }}
+                    className="px-2 py-1.5 rounded bg-[#F07178]/20 border border-[#F07178]/40 text-[#F7A3A8] text-[10px] font-medium"
+                  >
+                    Force Per-Speaker
+                  </button>
+                  <button
+                    onClick={() => {
+                      setVoiceSettings((v) => ({ ...v, geminiHybridMode: !v.geminiHybridMode }));
+                      setDiagOpen(false);
+                      onShowToast('Toggled Hybrid Mode (saves ~65% Gemini quota).');
+                    }}
+                    className="px-2 py-1.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-medium"
+                  >
+                    {voiceSettings.geminiHybridMode ? 'Hybrid ON' : 'Enable Hybrid'}
+                  </button>
+                </div>
+              </div>
             )}
             <button
               onClick={() => onStartTts(Math.max(0, activeSegmentIdx - 1))}
@@ -2217,15 +2514,33 @@ export default function ReaderView({
               ))}
             </div>
             {navTab === 'toc' ? (
-              <div className="flex-1 min-h-0">
-                <VirtualTocList
-                  chapters={activeBook.chapters}
-                  activeChapterIndex={chapterIndex}
-                  onSelectChapter={(idx) => {
-                    setChapterIndex(idx);
-                    setNavDrawerOpen(false);
-                  }}
-                />
+              <div className="flex-1 min-h-0 flex flex-col">
+                {/* Reading Stats & Est. Time Left Bar */}
+                {(() => {
+                  const chWords = chapterSegments.reduce((sum, s) => sum + (s.text ? s.text.split(/\s+/).filter(Boolean).length : 0), 0);
+                  const estMin = Math.max(1, Math.round(chWords / (220 * (voiceSettings.globalRate || 1.0))));
+                  const minsTotal = Math.round((readingStats?.totalReadingMs || 0) / 60000);
+                  return (
+                    <div className="px-3 py-2 border-b border-white/10 bg-[#272727] text-[10px] text-white/70 flex items-center justify-between gap-2 flex-shrink-0">
+                      <span>Ch. {chapterIndex + 1}: ~{estMin} min ({chWords.toLocaleString()} w)</span>
+                      <span className="font-mono text-[#93C5FD]">
+                        {readingStats ? `${readingStats.streakDays}d · ${minsTotal}m` : 'Tracking...'}
+                      </span>
+                    </div>
+                  );
+                })()}
+                <div className="flex-1 min-h-0">
+                  <VirtualTocList
+                    chapters={activeBook.chapters}
+                    activeChapterIndex={chapterIndex}
+                    cachedChapterSet={cachedChapterSet}
+                    onSelectChapter={(idx) => {
+                      setChapterIndex(idx);
+                      setNavDrawerOpen(false);
+                    }}
+                    onDeleteChapterAudio={onDeleteChapterAudio}
+                  />
+                </div>
               </div>
             ) : (
             <div className="flex-1 overflow-y-auto overscroll-contain p-2">
@@ -2327,6 +2642,19 @@ export default function ReaderView({
         onUpdateCharacter={onUpdateCharacter}
         onMergeCharacters={onMergeCharacters}
         onDismissMerge={onDismissMerge}
+        chapterSegments={chapterSegments}
+        onReassignSpeaker={onReassignSpeaker}
+        onJumpToChapter={(idx) => setChapterIndex(idx)}
+        undoCount={undoCount}
+        onUndoLastEdit={onUndoLastEdit}
+        onReanalyzeChapterWithAi={onReanalyzeChapterWithAi}
+        glossary={glossary}
+        onSaveGlossaryEntry={onSaveGlossaryEntry}
+        onDeleteGlossaryEntry={onDeleteGlossaryEntry}
+        onSeedGlossary={onSeedGlossary}
+        onCleanupAudio={onCleanupAudio}
+        onExportPreset={onExportPreset}
+        onImportPreset={onImportPreset}
       />
 
       {/* Custom Theme Modal */}
@@ -2367,10 +2695,10 @@ export default function ReaderView({
         </div>
       )}
 
-      {/* In-Book Search Modal */}
+      {/* In-Book Search Modal (Instant Analyzed + Lazy Full-EPUB Scan!) */}
       {inBookSearchOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-16" role="dialog" aria-modal="true" aria-label="Search in book">
-          <div className="fixed inset-0 bg-black/60" onClick={() => setInBookSearchOpen(false)} />
+          <div className="fixed inset-0 bg-black/60" onClick={() => { rawSearchAbortRef.current?.abort(); setInBookSearchOpen(false); }} />
           <div className="relative z-10 w-full max-w-md p-4 rounded-2xl bg-[#303030] text-white shadow-2xl space-y-3">
             <div className="flex items-center gap-2">
               <Search className="w-4 h-4 opacity-60" />
@@ -2380,21 +2708,62 @@ export default function ReaderView({
                 onChange={async (e) => {
                   const q = e.target.value;
                   setInBookQuery(q);
-                  setInBookResults(await onSearchInBook(q));
+                  if (!rawSearchProgress.running) {
+                    setInBookResults(await onSearchInBook(q));
+                  }
                 }}
-                placeholder="Search in analyzed chapters..."
+                placeholder="Search in book..."
                 className="flex-1 bg-transparent text-sm outline-none"
               />
-              <button onClick={() => setInBookSearchOpen(false)} aria-label="Close"><X className="w-4 h-4" /></button>
+              <button onClick={() => { rawSearchAbortRef.current?.abort(); setInBookSearchOpen(false); }} aria-label="Close"><X className="w-4 h-4" /></button>
             </div>
+            {onSearchRawEpub && (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                {rawSearchProgress.running ? (
+                  <>
+                    <span className="text-[#93C5FD]">
+                      Scanning EPUB... {rawSearchProgress.done} / {rawSearchProgress.total}
+                    </span>
+                    <button
+                      onClick={() => rawSearchAbortRef.current?.abort()}
+                      className="px-2 py-1 rounded bg-rose-600/80 text-white font-medium"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    disabled={!inBookQuery.trim()}
+                    onClick={async () => {
+                      const ctrl = new AbortController();
+                      rawSearchAbortRef.current = ctrl;
+                      setRawSearchProgress({ running: true, done: 0, total: activeBook.totalChapters });
+                      try {
+                        const res = await onSearchRawEpub(inBookQuery, ctrl.signal, (done, total) => {
+                          setRawSearchProgress({ running: true, done, total });
+                        });
+                        setInBookResults(res);
+                      } finally {
+                        setRawSearchProgress({ running: false, done: 0, total: 0 });
+                        rawSearchAbortRef.current = null;
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#5C9CE6]/20 border border-[#5C9CE6]/40 text-[#93C5FD] disabled:opacity-40"
+                  >
+                    Scan all {activeBook.totalChapters} EPUB chapters
+                  </button>
+                )}
+              </div>
+            )}
             <div className="max-h-72 overflow-y-auto space-y-2">
-              {inBookQuery.trim() && inBookResults.length === 0 && (
-                <p className="text-xs text-white/50 py-4 text-center">No matches found.</p>
+              {inBookQuery.trim() && !rawSearchProgress.running && inBookResults.length === 0 && (
+                <p className="text-xs text-white/50 py-4 text-center">No matches found in analyzed chapters — try full EPUB scan.</p>
               )}
               {inBookResults.map((r, i) => (
                 <button
                   key={i}
                   onClick={() => {
+                    rawSearchAbortRef.current?.abort();
                     setChapterIndex(r.chapterIndex);
                     setInBookSearchOpen(false);
                   }}

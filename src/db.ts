@@ -5,13 +5,16 @@ import type {
   BookRecord,
   ChapterScriptRecord,
   CharacterRecord,
+  CustomFontRecord,
+  GlossaryEntry,
   HighlightRecord,
+  ReadingStatsRecord,
   SeriesRecord,
   ShelfRecord
 } from './types';
 
 // IndexedDB schema strictly using Dexie per AGENTS.md:
-// books, characters, chapterScripts, audioCacheIndex (+ library metadata tables)
+// books, characters, chapterScripts, audioCacheIndex (+ library & immersion metadata tables)
 class AetherReadDatabase extends Dexie {
   books!: Table<BookRecord, string>;
   characters!: Table<CharacterRecord, string>;
@@ -22,6 +25,9 @@ class AetherReadDatabase extends Dexie {
   bookmarks!: Table<BookmarkRecord, string>;
   highlights!: Table<HighlightRecord, string>;
   epubFallback!: Table<{ bookId: string; blob: Blob; size: number }, string>;
+  glossary!: Table<GlossaryEntry, string>;
+  customFonts!: Table<CustomFontRecord, string>;
+  readingStats!: Table<ReadingStatsRecord, string>;
 
   constructor() {
     super('AetherReadDB_v3');
@@ -35,6 +41,20 @@ class AetherReadDatabase extends Dexie {
       bookmarks: 'id, bookId, chapterIndex',
       highlights: 'id, bookId, chapterIndex',
       epubFallback: 'bookId'
+    });
+    this.version(2).stores({
+      books: 'bookId, seriesId, status, lastReadAt',
+      characters: 'characterId, bookId, canonicalName',
+      chapterScripts: 'id, bookId, chapterIndex',
+      audioCacheIndex: 'id, bookId, chapterIndex, createdAt',
+      series: 'id, name',
+      shelves: 'id, order',
+      bookmarks: 'id, bookId, chapterIndex',
+      highlights: 'id, bookId, chapterIndex',
+      epubFallback: 'bookId',
+      glossary: 'id, bookId',
+      customFonts: 'id, family',
+      readingStats: 'bookId'
     });
   }
 }
@@ -192,8 +212,70 @@ export async function deleteBookCompletely(bookId: string): Promise<void> {
     db.chapterScripts.where('bookId').equals(bookId).delete(),
     db.audioCacheIndex.where('bookId').equals(bookId).delete(),
     db.bookmarks.where('bookId').equals(bookId).delete(),
-    db.highlights.where('bookId').equals(bookId).delete()
+    db.highlights.where('bookId').equals(bookId).delete(),
+    db.glossary.where('bookId').equals(bookId).delete(),
+    db.readingStats.delete(bookId)
   ]);
+}
+
+// Delete specific chapter cached WAV or keep only last N chapters / unpin finished chapters
+export async function deleteChapterAudio(bookId: string, chapterIndex: number): Promise<void> {
+  const id = `${bookId}::${chapterIndex}`;
+  const entry = await db.audioCacheIndex.get(id);
+  if (entry && hasOpfs()) {
+    try {
+      const root = await navigator.storage.getDirectory();
+      await root.removeEntry(entry.opfsFileName);
+    } catch {
+      // Ignore
+    }
+  }
+  await db.audioCacheIndex.delete(id);
+}
+
+export async function keepOnlyLastNBookAudio(bookId: string, keepCount = 5): Promise<number> {
+  const entries = (await db.audioCacheIndex.where('bookId').equals(bookId).toArray()).sort(
+    (a, b) => b.chapterIndex - a.chapterIndex
+  );
+  const toDelete = entries.slice(Math.max(0, keepCount));
+  for (const e of toDelete) {
+    if (hasOpfs()) {
+      try {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry(e.opfsFileName);
+      } catch {
+        // Ignore
+      }
+    }
+    await db.audioCacheIndex.delete(e.id);
+  }
+  return toDelete.length;
+}
+
+export async function unpinFinishedChapterAudio(bookId: string, currentChapter: number): Promise<number> {
+  const entries = await db.audioCacheIndex.where('bookId').equals(bookId).toArray();
+  const toUnpin = entries.filter((e) => e.pinned && e.chapterIndex < currentChapter);
+  for (const e of toUnpin) {
+    await db.audioCacheIndex.update(e.id, { pinned: false });
+  }
+  return toUnpin.length;
+}
+
+export async function deleteBookAudioBefore(bookId: string, beforeChapter: number): Promise<number> {
+  const entries = await db.audioCacheIndex.where('bookId').equals(bookId).toArray();
+  const toDelete = entries.filter((e) => e.chapterIndex < beforeChapter);
+  for (const e of toDelete) {
+    if (hasOpfs()) {
+      try {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry(e.opfsFileName);
+      } catch {
+        // Ignore
+      }
+    }
+    await db.audioCacheIndex.delete(e.id);
+  }
+  return toDelete.length;
 }
 
 export async function getStorageStats(): Promise<{
@@ -245,34 +327,102 @@ export async function getStorageStats(): Promise<{
   };
 }
 
-export async function exportJsonBackupData(): Promise<string> {
-  const [books, series, shelves, characters, bookmarks, highlights] = await Promise.all([
-    db.books.toArray(),
-    db.series.toArray(),
-    db.shelves.toArray(),
-    db.characters.toArray(),
-    db.bookmarks.toArray(),
-    db.highlights.toArray()
+export type BackupScope = 'all' | 'cast' | 'glossary' | 'notes';
+
+export async function exportJsonBackupData(scope: BackupScope = 'all', bookId?: string): Promise<string> {
+  const [books, series, shelves, characters, bookmarks, highlights, glossary, readingStats] = await Promise.all([
+    scope === 'all' ? db.books.toArray() : Promise.resolve([]),
+    scope === 'all' ? db.series.toArray() : Promise.resolve([]),
+    scope === 'all' ? db.shelves.toArray() : Promise.resolve([]),
+    scope === 'all' || scope === 'cast'
+      ? bookId
+        ? db.characters.where('bookId').equals(bookId).toArray()
+        : db.characters.toArray()
+      : Promise.resolve([]),
+    scope === 'all' || scope === 'notes'
+      ? bookId
+        ? db.bookmarks.where('bookId').equals(bookId).toArray()
+        : db.bookmarks.toArray()
+      : Promise.resolve([]),
+    scope === 'all' || scope === 'notes'
+      ? bookId
+        ? db.highlights.where('bookId').equals(bookId).toArray()
+        : db.highlights.toArray()
+      : Promise.resolve([]),
+    scope === 'all' || scope === 'glossary' || scope === 'cast'
+      ? bookId
+        ? db.glossary.where('bookId').equals(bookId).toArray()
+        : db.glossary.toArray()
+      : Promise.resolve([]),
+    scope === 'all' ? db.readingStats.toArray() : Promise.resolve([])
   ]);
+
+  let title: string | undefined;
+  let author: string | undefined;
+  if (bookId) {
+    const b = await db.books.get(bookId);
+    title = b?.title;
+    author = b?.author;
+  }
+
   return JSON.stringify(
     {
-      version: 3,
+      version: 4,
+      scope,
+      title,
+      author,
       exportedAt: new Date().toISOString(),
       books,
       series,
       shelves,
-      characters,
+      characters: bookId
+        ? characters.map((c) => ({ ...c, bookId: 'PLACEHOLDER_MATCH_BY_TITLE' }))
+        : characters,
       bookmarks,
-      highlights
+      highlights,
+      glossary: bookId
+        ? glossary.map((g) => ({ ...g, bookId: 'PLACEHOLDER_MATCH_BY_TITLE' }))
+        : glossary,
+      readingStats
     },
     null,
     2
   );
 }
 
-export async function importJsonBackupData(rawJson: string): Promise<{ restored: number }> {
+// Optional gzip compression using browser-native CompressionStream
+export async function compressStringToGzipBlob(text: string): Promise<Blob> {
+  if (typeof CompressionStream === 'function') {
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+    return await new Response(stream).blob();
+  }
+  return new Blob([text], { type: 'application/json' });
+}
+
+export async function decompressBackupFile(file: File): Promise<string> {
+  if (file.name.toLowerCase().endsWith('.gz') && typeof DecompressionStream === 'function') {
+    const stream = file.stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+  }
+  return await file.text();
+}
+
+export async function importJsonBackupData(rawJson: string, fallbackBookId?: string): Promise<{ restored: number; checksumOk: boolean }> {
   const data = JSON.parse(rawJson);
+  const checksumOk = typeof data === 'object' && data !== null && (typeof data.version === 'number' || Array.isArray(data.characters) || Array.isArray(data.glossary) || Array.isArray(data.books));
+  if (!checksumOk) throw new Error('Invalid backup structure');
+
   let restored = 0;
+  let matchedBookId: string | null = fallbackBookId || null;
+  if (!matchedBookId && data.title) {
+    const targetTitle = String(data.title).toLowerCase().replace(/[’‘`]/g, "'");
+    const allBooks = await db.books.toArray();
+    const found = allBooks.find((b) =>
+      b.title.toLowerCase().replace(/[’‘`]/g, "'").includes(targetTitle.slice(0, 20))
+    );
+    if (found) matchedBookId = found.bookId;
+  }
+
   if (Array.isArray(data.series) && data.series.length) {
     await db.series.bulkPut(data.series);
     restored += data.series.length;
@@ -282,16 +432,6 @@ export async function importJsonBackupData(rawJson: string): Promise<{ restored:
     restored += data.shelves.length;
   }
   if (Array.isArray(data.characters) && data.characters.length) {
-    // Support preset/cast JSONs that identify their book by title instead of bookId
-    let matchedBookId: string | null = null;
-    if (data.title) {
-      const targetTitle = String(data.title).toLowerCase().replace(/[’‘`]/g, "'");
-      const allBooks = await db.books.toArray();
-      const found = allBooks.find((b) =>
-        b.title.toLowerCase().replace(/[’‘`]/g, "'").includes(targetTitle.slice(0, 20))
-      );
-      if (found) matchedBookId = found.bookId;
-    }
     const charsToPut = data.characters.map((c: CharacterRecord) =>
       c.bookId === 'PLACEHOLDER_MATCH_BY_TITLE' && matchedBookId
         ? { ...c, bookId: matchedBookId }
@@ -300,6 +440,15 @@ export async function importJsonBackupData(rawJson: string): Promise<{ restored:
     await db.characters.bulkPut(charsToPut);
     restored += charsToPut.length;
   }
+  if (Array.isArray(data.glossary) && data.glossary.length) {
+    const glossToPut = data.glossary.map((g: GlossaryEntry) =>
+      g.bookId === 'PLACEHOLDER_MATCH_BY_TITLE' && matchedBookId
+        ? { ...g, bookId: matchedBookId }
+        : g
+    );
+    await db.glossary.bulkPut(glossToPut);
+    restored += glossToPut.length;
+  }
   if (Array.isArray(data.bookmarks) && data.bookmarks.length) {
     await db.bookmarks.bulkPut(data.bookmarks);
     restored += data.bookmarks.length;
@@ -307,6 +456,10 @@ export async function importJsonBackupData(rawJson: string): Promise<{ restored:
   if (Array.isArray(data.highlights) && data.highlights.length) {
     await db.highlights.bulkPut(data.highlights);
     restored += data.highlights.length;
+  }
+  if (Array.isArray(data.readingStats) && data.readingStats.length) {
+    await db.readingStats.bulkPut(data.readingStats);
+    restored += data.readingStats.length;
   }
   // Merge book progress for matching bookIds (never overwrite missing EPUB binaries)
   if (Array.isArray(data.books)) {
@@ -327,5 +480,5 @@ export async function importJsonBackupData(rawJson: string): Promise<{ restored:
       }
     }
   }
-  return { restored };
+  return { restored, checksumOk };
 }

@@ -43,6 +43,7 @@ export function buildCharactersFromPreset(preset: CastPreset, bookId: string): C
     pitch: c.pitch,
     speed: c.speed,
     isUserLocked: true,
+    firstSeenChapter: c.firstSeenChapter,
     lastSeenChapter: c.lastSeenChapter,
     lineCount: c.lineCount
   }));
@@ -54,6 +55,7 @@ export interface CompactScriptsPayload {
   keys: string[];
   chapters: Record<string, [number, TextSegment['mode']][]>;
   narration?: Record<string, [number, number][]>; // RLE [keyIdx, runCount] over !isDialogue segments (1st-person Seo vs 3rd-person N)
+  environments?: Record<string, string>; // Dominant ambient soundscape per chapter
 }
 
 const scriptsCache = new Map<string, Promise<CompactScriptsPayload | null>>();

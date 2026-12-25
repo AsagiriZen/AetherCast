@@ -2,30 +2,43 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Upload, WifiOff } from 'lucide-react';
 import type {
   AiSettings,
+  AmbientSoundscapeId,
   AppSettings,
   AudioCacheIndexRecord,
   BookmarkRecord,
   BookRecord,
   ChapterBlock,
   CharacterRecord,
+  CustomFontRecord,
   DisplaySettings,
+  GeminiDiagInfo,
+  GlossaryEntry,
   HighlightRecord,
   ModelEntry,
   PendingMerge,
+  ReadingStatsRecord,
   SeriesRecord,
   ShelfRecord,
   TextSegment,
+  UndoSnapshot,
   VoiceSettings,
   WorkerModelStatus
 } from './types';
 import {
+  compressStringToGzipBlob,
   db,
+  decompressBackupFile,
+  deleteBookAudioBefore,
   deleteBookCompletely,
+  deleteChapterAudio,
   exportJsonBackupData,
   importJsonBackupData,
+  keepOnlyLastNBookAudio,
   listBookAudioCache,
   loadChapterAudioFromOpfs,
-  saveEpubBinary
+  saveEpubBinary,
+  unpinFinishedChapterAudio,
+  type BackupScope
 } from './db';
 import { createDemoSeed, generateCoverSvg } from './data/demoBooks';
 import {
@@ -36,8 +49,12 @@ import {
   parseChapterToRichBlocks,
   parseEpubWithFoliate,
   prefetchChapter,
-  registerFoliateHandle
+  registerFoliateHandle,
+  searchRawEpubChapters
 } from './epub/epubEngine';
+import { detectAmbientFromText, type ResolvedAmbient } from './audio/ambientEngine';
+import { RTOC_DEFAULT_GLOSSARY } from './audio/glossary';
+import { importCustomFontFile, loadAllCustomFonts } from './utils/customFonts';
 import {
   applyCompactScriptToSegments,
   buildCharactersFromPreset,
@@ -72,7 +89,9 @@ const DEFAULT_DISPLAY: DisplaySettings = {
   textAlign: 'original',
   marginPct: 6,
   lineSpacing: 1.8,
-  fontFamily: 'original'
+  fontFamily: 'original',
+  bionicReading: false,
+  ttsFocusDim: false
 };
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -112,7 +131,22 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   prefetchCount: 3,
   mergeSameSpeaker: true,
   gapMs: 80,
-  sfxEnabled: true
+  sfxEnabled: true,
+  geminiMultiSpeakerMode: 'auto',
+  geminiHybridMode: false,
+  geminiHybridLocalEngine: 'phonon',
+  geminiCustomRpdLimit: 0,
+  geminiMaxChunkChars: 4200,
+  geminiSkipSfxSplit: true,
+  geminiDisableSplitFallback: true,
+  modeFxEnabled: true,
+  modeFxIntensity: 1.0,
+  ambientEnabled: false,
+  ambientMode: 'auto',
+  ambientVolume: 0.14,
+  autoCacheOnWifi: false,
+  autoCacheCount: 3,
+  spoilerSafeCast: false
 };
 
 function readStored<T>(key: string, fallback: T): T {
@@ -147,6 +181,23 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
   const [pendingMerges, setPendingMerges] = useState<PendingMerge[]>([]);
+  const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
+  const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
+  const [readingStats, setReadingStats] = useState<ReadingStatsRecord | null>(null);
+  const [chapterEnvironment, setChapterEnvironment] = useState<ResolvedAmbient>('none');
+  const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
+  const [sleepTimer, setSleepTimer] = useState<number | 'chapter' | null>(null);
+  const [geminiDiag, setGeminiDiag] = useState<GeminiDiagInfo>({
+    mode: 'idle',
+    modelId: '',
+    status: 'idle',
+    lastError: '',
+    callsThisSession: 0,
+    lastChars: 0,
+    timestamp: 0
+  });
+  const autoCachingRef = useRef(false);
+  const failedAutoCacheRef = useRef<Set<string>>(new Set());
 
   // Preferences
   const [displaySettings, setDisplaySettings] = useState<DisplaySettings>(() =>
@@ -365,14 +416,20 @@ export default function App() {
           }
         },
         onToast: showToast,
-        onActiveTtsModel: (id) => setActiveTtsModel(id)
+        onActiveTtsModel: (id) => setActiveTtsModel(id),
+        onGeminiDiag: (info) => setGeminiDiag(info),
+        onSleepTimerEnd: () => {
+          setSleepTimer(null);
+          showToast('Sleep timer ended — playback faded out.', 'info');
+        }
       },
       {
         voiceSettings,
         aiSettings,
         geminiTtsPool,
         availableVoices,
-        characters
+        characters,
+        glossary
       }
     );
     ttsEngineRef.current = engine;
@@ -383,16 +440,74 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync latest settings/cast into running audio engine
+  // Sync latest settings/cast/glossary into running audio engine
   useEffect(() => {
     ttsEngineRef.current?.updateConfig({
       voiceSettings,
       aiSettings,
       geminiTtsPool,
       availableVoices,
-      characters
+      characters,
+      glossary
     });
-  }, [voiceSettings, aiSettings, geminiTtsPool, availableVoices, characters]);
+  }, [voiceSettings, aiSettings, geminiTtsPool, availableVoices, characters, glossary]);
+
+  useEffect(() => {
+    ttsEngineRef.current?.setChapterEnvironment(chapterEnvironment);
+  }, [chapterEnvironment]);
+
+  // Load user-imported custom fonts on launch
+  useEffect(() => {
+    loadAllCustomFonts().then(setCustomFonts).catch(() => {});
+  }, []);
+
+  // Reading stats & daily streak tracker (lightweight, ticks every 20s only while reader is visible)
+  useEffect(() => {
+    if (view !== 'reader' || !activeBook) return;
+    const bookId = activeBook.bookId;
+    const chapterWords = chapterSegments.reduce(
+      (sum, s) => sum + (s.text ? s.text.split(/\s+/).filter(Boolean).length : 0),
+      0
+    );
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const iv = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      setReadingStats((prev) => {
+        const base: ReadingStatsRecord = prev && prev.bookId === bookId
+          ? prev
+          : {
+              bookId,
+              totalReadingMs: 0,
+              totalWordsRead: 0,
+              streakDays: 1,
+              lastReadDate: todayStr,
+              dailyWords: {}
+            };
+        let streak = base.streakDays || 1;
+        if (base.lastReadDate !== todayStr) {
+          const prevDay = new Date(`${base.lastReadDate}T00:00:00Z`).getTime();
+          const curDay = new Date(`${todayStr}T00:00:00Z`).getTime();
+          const diffDays = Math.round((curDay - prevDay) / 86400000);
+          streak = diffDays === 1 ? streak + 1 : 1;
+        }
+        const addWords = Math.min(85, Math.max(15, Math.round(chapterWords / Math.max(1, chapterWords / 75))));
+        const next: ReadingStatsRecord = {
+          ...base,
+          totalReadingMs: base.totalReadingMs + 20000,
+          totalWordsRead: base.totalWordsRead + addWords,
+          streakDays: streak,
+          lastReadDate: todayStr,
+          dailyWords: {
+            ...base.dailyWords,
+            [todayStr]: (base.dailyWords[todayStr] || 0) + addWords
+          }
+        };
+        db.readingStats.put(next).catch(() => {});
+        return next;
+      });
+    }, 20000);
+    return () => clearInterval(iv);
+  }, [view, activeBook?.bookId, chapterSegments]);
 
   const clearBlobUrls = useCallback(() => {
     for (const url of blobUrlCacheRef.current.values()) {
@@ -567,14 +682,30 @@ export default function App() {
       let updatedChars = currentChars;
       let newMerges: PendingMerge[] = [];
       let providerUsed = 'local';
+      let llmEnv: ResolvedAmbient | undefined = undefined;
+
+      const extractTrailingSpeakerNames = (segs: TextSegment[], chars: CharacterRecord[]): string[] => {
+        const names: string[] = [];
+        for (let k = segs.length - 1; k >= 0 && names.length < 3; k--) {
+          const spk = segs[k].speakerId;
+          if (!spk || spk === 'N' || spk === 'SYS' || spk === 'U_M' || spk === 'U_F') continue;
+          const ch = chars.find((c) => c.characterId === spk);
+          if (ch && !names.includes(ch.canonicalName)) names.push(ch.canonicalName);
+        }
+        return names.reverse();
+      };
 
       if (hasDialogue && aiSettings.provider !== 'local' && aiSettings.apiKey) {
         try {
           const chunks = splitMegaChapterSegments(baseSegs, 4500);
           let prevCtx: string[] = [];
+          let activeSpeakers: string[] = [];
           if (chIdx > 0) {
             const prevScript = await db.chapterScripts.get(`${book.bookId}::${chIdx - 1}`);
-            if (prevScript?.segments) prevCtx = prevScript.segments.slice(-3).map((s) => s.text);
+            if (prevScript?.segments) {
+              prevCtx = prevScript.segments.slice(-3).map((s) => s.text);
+              activeSpeakers = extractTrailingSpeakerNames(prevScript.segments, updatedChars);
+            }
           }
 
           const outSegs: TextSegment[] = [];
@@ -582,7 +713,7 @@ export default function App() {
             const chunk = chunks[partIdx];
             const slidingCast = buildSlidingCast(updatedChars, chIdx, 40);
             const partLabel = chunks.length > 1 ? `Part ${partIdx + 1}/${chunks.length}` : undefined;
-            const prompt = buildCompactLlmInput(chunk, prevCtx, slidingCast, chIdx, partLabel);
+            const prompt = buildCompactLlmInput(chunk, prevCtx, slidingCast, chIdx, partLabel, activeSpeakers);
 
             const { data: llmJson, modelUsed } = await callLlmWithFailover(aiSettings, prompt, {
               geminiTextPool,
@@ -596,7 +727,12 @@ export default function App() {
             outSegs.push(...rec.segments);
             updatedChars = rec.characters;
             newMerges.push(...rec.pendingMerges);
+            if (rec.environment !== undefined && (llmEnv === undefined || llmEnv === 'none')) {
+              llmEnv = rec.environment;
+            }
             prevCtx = chunk.slice(-3).map((s) => s.text);
+            const nextSpeakers = extractTrailingSpeakerNames(rec.segments, updatedChars);
+            if (nextSpeakers.length > 0) activeSpeakers = nextSpeakers;
 
             if (partIdx < chunks.length - 1) {
               await new Promise((r) => setTimeout(r, 4500));
@@ -610,6 +746,7 @@ export default function App() {
           updatedChars = r.characters;
           newMerges = r.pendingMerges;
           providerUsed = 'local-fallback';
+          llmEnv = undefined;
         }
       } else {
         const r = runLocalHeuristicAttribution(book.bookId, baseSegs, currentChars, chIdx);
@@ -619,6 +756,10 @@ export default function App() {
       }
 
       const refinedSegs = refineDialogueSpeakers(finalSegs, updatedChars);
+      const detectedEnv: ResolvedAmbient =
+        llmEnv !== undefined
+          ? llmEnv
+          : detectAmbientFromText(refinedSegs.map((s) => s.text).join(' '));
       const voiced = autoAssignVoices(
         updatedChars.map((c) => ({ ...c, bookId: book.bookId })),
         availableVoices,
@@ -630,11 +771,12 @@ export default function App() {
         bookId: book.bookId,
         chapterIndex: chIdx,
         segments: refinedSegs,
+        environment: detectedEnv,
         analyzedAt: Date.now(),
         provider: providerUsed
       });
       await db.characters.bulkPut(voiced);
-      return { segments: refinedSegs, characters: voiced, pendingMerges: newMerges };
+      return { segments: refinedSegs, characters: voiced, pendingMerges: newMerges, environment: detectedEnv };
     },
     [aiSettings, availableVoices, geminiTextPool, phononVoices, voiceSettings.narratorVoiceId]
   );
@@ -679,7 +821,10 @@ export default function App() {
             });
           }
           if (activeBookRef.current?.bookId === book.bookId) {
-            if (i === chapterIndexRef.current) setChapterSegments(res.segments);
+            if (i === chapterIndexRef.current) {
+              setChapterSegments(res.segments);
+              setChapterEnvironment(res.environment);
+            }
             setCharacters(workingChars);
           }
           // Polite pacing between API calls (user-configurable 4–15s, default 5s)
@@ -862,11 +1007,13 @@ export default function App() {
     setPendingMerges([]);
     setView('reader');
 
-    let [chars, bms, hls, audioList] = await Promise.all([
+    let [chars, bms, hls, audioList, glossList, rStats] = await Promise.all([
       db.characters.where('bookId').equals(book.bookId).toArray(),
       db.bookmarks.where('bookId').equals(book.bookId).toArray(),
       db.highlights.where('bookId').equals(book.bookId).toArray(),
-      listBookAudioCache(book.bookId)
+      listBookAudioCache(book.bookId),
+      db.glossary.where('bookId').equals(book.bookId).toArray(),
+      db.readingStats.get(book.bookId)
     ]);
 
     const preset = findMatchingCastPreset(book);
@@ -880,12 +1027,32 @@ export default function App() {
       setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
       showToast(`Applied ${chars.length} unique canon-matched voices for "${book.title}"!`, 'success');
     } else if (preset && chars.length > 0) {
-      // Auto-merge newly added preset characters (e.g. beasts/bracket speakers) without overwriting user voice tweaks
-      const existingIds = new Set(chars.map((c) => c.characterId));
-      const missing = buildCharactersFromPreset(preset, book.bookId).filter((c) => !existingIds.has(c.characterId));
-      if (missing.length > 0) {
-        await db.characters.bulkPut(missing);
-        chars = [...chars, ...missing];
+      // Auto-merge newly added preset characters (e.g. Buk Joong-ho, Yuk Yo, Hong Su-ryeong, Yeong Seung, Makli Hye-seo)
+      // and refresh aliases + firstSeenChapter without overwriting user voice tweaks!
+      const freshPresetChars = buildCharactersFromPreset(preset, book.bookId);
+      const existingById = new Map(chars.map((c) => [c.characterId, c]));
+      const toPut: CharacterRecord[] = [];
+      const nextChars = chars.map((c) => ({ ...c }));
+      for (const fp of freshPresetChars) {
+        const ex = existingById.get(fp.characterId);
+        if (!ex) {
+          toPut.push(fp);
+          nextChars.push(fp);
+        } else {
+          const mergedAliases = Array.from(new Set([...(ex.aliases || []), ...(fp.aliases || [])]));
+          const changedAlias = mergedAliases.length !== (ex.aliases || []).length;
+          const changedFirst = ex.firstSeenChapter === undefined && fp.firstSeenChapter !== undefined;
+          if (changedAlias || changedFirst) {
+            const upd = { ...ex, aliases: mergedAliases, firstSeenChapter: fp.firstSeenChapter ?? ex.firstSeenChapter };
+            toPut.push(upd);
+            const idx = nextChars.findIndex((x) => x.characterId === ex.characterId);
+            if (idx >= 0) nextChars[idx] = upd;
+          }
+        }
+      }
+      if (toPut.length > 0) {
+        await db.characters.bulkPut(toPut);
+        chars = nextChars;
       }
     }
     if (preset) loadPresetCompactScripts(preset).catch(() => {});
@@ -894,6 +1061,9 @@ export default function App() {
     setBookmarks(bms);
     setHighlights(hls);
     setAudioCacheEntries(audioList);
+    setGlossary(glossList);
+    setReadingStats(rStats || null);
+    setUndoStack([]);
   };
 
   const handleApplyPreset = useCallback(async () => {
@@ -924,15 +1094,18 @@ export default function App() {
           payload.narration?.[String(curCh)]
         );
         const retagged = refineDialogueSpeakers(rawRetagged, presetChars);
+        const env = (payload.environments?.[String(curCh)] || 'none') as ResolvedAmbient;
         await db.chapterScripts.put({
           id: `${book.bookId}::${curCh}`,
           bookId: book.bookId,
           chapterIndex: curCh,
           segments: retagged,
+          environment: env,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc-v5'
+          provider: 'preset-rtoc-v6'
         });
         ttsEngineRef.current?.clearChunkCache();
+        setChapterEnvironment(env);
         setChapterSegments(retagged);
       } catch {
         // Chapter will still re-tag automatically on next open
@@ -993,22 +1166,27 @@ export default function App() {
         setChapterBlocks(blocks);
 
         let effectiveSegs = segments;
+        let detectedEnv: ResolvedAmbient = 'none';
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
         const bookChars =
           characters.length > 0 && characters[0]?.bookId === bookSnapshot.bookId
             ? characters
             : await db.characters.where('bookId').equals(bookSnapshot.bookId).toArray();
-        // Automatically upgrade old preset scripts (v5 runs high-precision live cue refinement for swapped lines!)
+        // Automatically upgrade old preset scripts to v6 (full 888-ch context re-analysis + environments + Kim Hyung/Daoist/Buk aliases!)
+        // Never overwrite manual edits ('user-edited') or explicit single-chapter AI runs ('llm-override').
         const needsPresetUpgrade =
           !!preset &&
           saved?.provider !== 'user-edited' &&
+          saved?.provider !== 'llm-override' &&
           (saved?.provider === 'preset-rtoc' ||
             saved?.provider === 'preset-rtoc-v2' ||
             saved?.provider === 'preset-rtoc-v3' ||
-            saved?.provider === 'preset-rtoc-v4');
+            saved?.provider === 'preset-rtoc-v4' ||
+            saved?.provider === 'preset-rtoc-v5');
         if (saved?.segments && !needsPresetUpgrade) {
           effectiveSegs = saved.segments;
+          detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         } else if (preset) {
           const payload = await loadPresetCompactScripts(preset, needsPresetUpgrade);
           if (!cancelled && (payload?.chapters?.[String(chapterIndex)] || payload?.narration?.[String(chapterIndex)])) {
@@ -1020,23 +1198,30 @@ export default function App() {
               payload.narration?.[String(chapterIndex)]
             );
             effectiveSegs = refineDialogueSpeakers(rawSegs, bookChars);
+            detectedEnv = (payload.environments?.[String(chapterIndex)] as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
             db.chapterScripts
               .put({
                 id: `${bookSnapshot.bookId}::${chapterIndex}`,
                 bookId: bookSnapshot.bookId,
                 chapterIndex,
                 segments: effectiveSegs,
+                environment: detectedEnv,
                 analyzedAt: Date.now(),
-                provider: 'preset-rtoc-v5'
+                provider: 'preset-rtoc-v6'
               })
               .catch(() => {});
           } else if (saved?.segments) {
             effectiveSegs = needsPresetUpgrade ? refineDialogueSpeakers(saved.segments, bookChars) : saved.segments;
+            detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
           }
         } else if (saved?.segments) {
           effectiveSegs = saved.segments;
+          detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
+        } else {
+          detectedEnv = detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         }
         if (cancelled) return;
+        setChapterEnvironment(detectedEnv);
         setChapterSegments(effectiveSegs);
 
         // Auto-continue TTS across chapters seamlessly
@@ -1190,6 +1375,11 @@ export default function App() {
       aliases,
       lineCount: (t.lineCount || 0) + (f.lineCount || 0)
     };
+    // Push reversible undo snapshot BEFORE mutating characters & scripts
+    const curChSegs = chapterSegments;
+    const prevChars = characters;
+    setUndoStack((st) => [{ label: `Merge "${f.canonicalName}" → "${t.canonicalName}"`, chapterIndex, segments: curChSegs, characters: prevChars }, ...st].slice(0, 10));
+
     await db.characters.put(uTarget);
     await db.characters.delete(fromId);
 
@@ -1213,6 +1403,7 @@ export default function App() {
 
   const handleReassignSpeaker = async (segmentId: string, newSpeakerId: string) => {
     if (!activeBook) return;
+    setUndoStack((st) => [{ label: 'Speaker change', chapterIndex, segments: chapterSegments }, ...st].slice(0, 10));
     const nextSegs = chapterSegments.map((s) =>
       s.segmentId === segmentId ? { ...s, speakerId: newSpeakerId } : s
     );
@@ -1223,11 +1414,234 @@ export default function App() {
       bookId: activeBook.bookId,
       chapterIndex,
       segments: nextSegs,
+      environment: chapterEnvironment,
       analyzedAt: Date.now(),
       provider: 'user-edited'
     });
-    showToast('Speaker updated.', 'success');
+    showToast('Speaker updated (Undo available in Cast Drawer).', 'success');
   };
+
+  const handleUndoLastEdit = useCallback(async () => {
+    const book = activeBookRef.current;
+    if (!book || undoStack.length === 0) return;
+    const [top, ...rest] = undoStack;
+    setUndoStack(rest);
+    if (top.characters) {
+      await db.characters.where('bookId').equals(book.bookId).delete();
+      await db.characters.bulkPut(top.characters);
+      setCharacters(top.characters);
+    }
+    if (top.segments && top.chapterIndex !== undefined) {
+      await db.chapterScripts.put({
+        id: `${book.bookId}::${top.chapterIndex}`,
+        bookId: book.bookId,
+        chapterIndex: top.chapterIndex,
+        segments: top.segments,
+        environment: chapterEnvironment,
+        analyzedAt: Date.now(),
+        provider: 'user-edited'
+      });
+      if (top.chapterIndex === chapterIndexRef.current) setChapterSegments(top.segments);
+    }
+    ttsEngineRef.current?.clearChunkCache();
+    showToast(`Undid: ${top.label}`, 'info');
+  }, [chapterEnvironment, showToast, undoStack]);
+
+  // One-click AI re-analyze active chapter (even on preset books — saves as 'llm-override')
+  const handleReanalyzeActiveChapterWithAi = useCallback(async () => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    if (aiSettings.provider === 'local' || !aiSettings.apiKey) {
+      showToast('Configure a Gemini/Groq/OpenRouter key in Settings first.', 'error');
+      return;
+    }
+    showToast(`Re-analyzing Ch. ${chapterIndex + 1} with ${aiSettings.provider}...`);
+    try {
+      const workingChars = await db.characters.where('bookId').equals(book.bookId).toArray();
+      const res = await analyzeSingleChapter(book, chapterIndex, workingChars);
+      const nextEnv = res.environment ?? chapterEnvironment;
+      await db.chapterScripts.put({
+        id: `${book.bookId}::${chapterIndex}`,
+        bookId: book.bookId,
+        chapterIndex,
+        segments: res.segments,
+        environment: nextEnv,
+        analyzedAt: Date.now(),
+        provider: 'llm-override'
+      });
+      setChapterEnvironment(nextEnv);
+      setChapterSegments(res.segments);
+      setCharacters(res.characters);
+      ttsEngineRef.current?.clearChunkCache();
+      showToast(
+        `Ch. ${chapterIndex + 1} re-attributed with AI${nextEnv && nextEnv !== 'none' ? ` · env: ${nextEnv}` : ''} (saved as override).`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(`AI re-analysis failed: ${err?.message || 'error'}`, 'error');
+    }
+  }, [aiSettings.apiKey, aiSettings.provider, analyzeSingleChapter, chapterEnvironment, chapterIndex, showToast]);
+
+  // Pronunciation Glossary CRUD
+  const handleSaveGlossaryEntry = useCallback(async (entry: Omit<GlossaryEntry, 'id' | 'bookId'> & { id?: string }) => {
+    const book = activeBookRef.current;
+    if (!book || !entry.pattern.trim()) return;
+    const full: GlossaryEntry = {
+      id: entry.id || `gloss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      bookId: book.bookId,
+      pattern: entry.pattern.trim(),
+      replacement: entry.replacement,
+      isRegex: !!entry.isRegex,
+      enabled: entry.enabled
+    };
+    await db.glossary.put(full);
+    setGlossary((prev) => {
+      const idx = prev.findIndex((g) => g.id === full.id);
+      return idx >= 0 ? prev.map((g, i) => (i === idx ? full : g)) : [...prev, full];
+    });
+    ttsEngineRef.current?.clearChunkCache();
+  }, []);
+
+  const handleDeleteGlossaryEntry = useCallback(async (id: string) => {
+    await db.glossary.delete(id);
+    setGlossary((prev) => prev.filter((g) => g.id !== id));
+    ttsEngineRef.current?.clearChunkCache();
+  }, []);
+
+  const handleSeedGlossary = useCallback(async () => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    const existing = new Set(glossary.map((g) => g.pattern.toLowerCase()));
+    const toAdd: GlossaryEntry[] = RTOC_DEFAULT_GLOSSARY
+      .filter((g) => !existing.has(g.pattern.toLowerCase()))
+      .map((g, i) => ({
+        ...g,
+        id: `gloss_seed_${Date.now()}_${i}`,
+        bookId: book.bookId
+      }));
+    if (toAdd.length === 0) {
+      showToast('Cultivation glossary entries already loaded.', 'info');
+      return;
+    }
+    await db.glossary.bulkPut(toAdd);
+    setGlossary((prev) => [...prev, ...toAdd]);
+    showToast(`Added ${toAdd.length} cultivation pronunciation entries.`, 'success');
+  }, [glossary, showToast]);
+
+  // Custom Font Import / Delete
+  const handleImportFont = useCallback(async (file: File) => {
+    try {
+      const rec = await importCustomFontFile(file);
+      setCustomFonts((prev) => [...prev.filter((f) => f.id !== rec.id), rec]);
+      setDisplaySettings((d) => ({ ...d, fontFamily: rec.family }));
+      showToast(`Imported font "${rec.family}".`, 'success');
+    } catch (err: any) {
+      showToast(`Font import failed: ${err?.message || 'invalid file'}`, 'error');
+    }
+  }, [showToast]);
+
+  const handleDeleteFont = useCallback(async (id: string) => {
+    await db.customFonts.delete(id);
+    setCustomFonts((prev) => prev.filter((f) => f.id !== id));
+    showToast('Removed custom font.', 'info');
+  }, [showToast]);
+
+  // Sleep Timer & Live Speed
+  const handleSetSleepTimer = useCallback((mode: number | 'chapter' | null) => {
+    setSleepTimer(mode);
+    ttsEngineRef.current?.setSleepTimer(mode);
+    if (mode === null) showToast('Sleep timer cleared.');
+    else if (mode === 'chapter') showToast('Audio will stop at the end of this chapter.');
+    else showToast(`Sleep timer set for ${mode} min (5s fade-out).`);
+  }, [showToast]);
+
+  const handleLiveSpeedChange = useCallback((rate: number) => {
+    const clamped = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+    setVoiceSettings((v) => ({ ...v, globalRate: clamped }));
+    ttsEngineRef.current?.setLiveGlobalRate(clamped);
+  }, []);
+
+  // Manual Ambient Soundscape override
+  const handleAmbientChange = useCallback((mode: AmbientSoundscapeId, enabled: boolean, volume: number) => {
+    setVoiceSettings((v) => ({ ...v, ambientMode: mode, ambientEnabled: enabled, ambientVolume: volume }));
+  }, []);
+
+  // OPFS Per-Book Cleanup
+  const handleCleanupAudio = useCallback(async (action: 'keep5' | 'unpin_finished' | 'clear_before') => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    let n = 0;
+    if (action === 'keep5') n = await keepOnlyLastNBookAudio(book.bookId, 5);
+    else if (action === 'unpin_finished') n = await unpinFinishedChapterAudio(book.bookId, chapterIndexRef.current);
+    else n = await deleteBookAudioBefore(book.bookId, chapterIndexRef.current);
+    await refreshAudioCacheEntries(book.bookId);
+    showToast(
+      action === 'unpin_finished'
+        ? `Unpinned ${n} finished chapter(s).`
+        : `Cleaned ${n} cached audio file(s).`,
+      'success'
+    );
+  }, [refreshAudioCacheEntries, showToast]);
+
+  const handleDeleteSingleChapterAudio = useCallback(async (chIdx: number) => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    await deleteChapterAudio(book.bookId, chIdx);
+    await refreshAudioCacheEntries(book.bookId);
+    showToast(`Deleted cached WAV for Ch. ${chIdx + 1}.`, 'info');
+  }, [refreshAudioCacheEntries, showToast]);
+
+  // Background Auto-Cache Next N Chapters on Wi-Fi (STRICTLY local Phonon/Kokoro — never spends Gemini quota!)
+  useEffect(() => {
+    if (view !== 'reader' || !activeBook || !voiceSettings.autoCacheOnWifi || autoCachingRef.current) return;
+    if (voiceSettings.engine === 'webspeech' || voiceSettings.engine === 'edge' || voiceSettings.engine === 'orpheus') return;
+    const conn = (navigator as any).connection;
+    const isWifi =
+      !conn ||
+      (!conn.saveData && (conn.type === 'wifi' || conn.type === 'ethernet' || (!conn.type && conn.effectiveType === '4g')));
+    if (!isWifi) return;
+
+    const count = Math.max(1, Math.min(5, voiceSettings.autoCacheCount || 3));
+    const localEng = voiceSettings.engine === 'kokoro' ? 'kokoro' : 'phonon';
+    const cachedSet = new Set(audioCacheEntries.map((e) => e.chapterIndex));
+    const targetCh = Array.from({ length: count }, (_, k) => chapterIndex + 1 + k).find(
+      (i) => i < activeBook.totalChapters && !cachedSet.has(i) && !failedAutoCacheRef.current.has(`${activeBook.bookId}::${i}`)
+    );
+    if (targetCh === undefined) return;
+
+    autoCachingRef.current = true;
+    (async () => {
+      try {
+        const script = await db.chapterScripts.get(`${activeBook.bookId}::${targetCh}`);
+        let segs = script?.segments;
+        if (!segs) {
+          const parsed = await loadAndParseChapter(activeBook, targetCh, blobUrlCacheRef.current, false);
+          segs = parsed.segments;
+        }
+        if (segs.length && ttsEngineRef.current) {
+          const res = await ttsEngineRef.current.synthesizeAndCacheChapter(
+            activeBook.bookId,
+            targetCh,
+            segs,
+            undefined,
+            undefined,
+            { forceEngine: localEng, pinned: false }
+          );
+          if (!res.saved) {
+            failedAutoCacheRef.current.add(`${activeBook.bookId}::${targetCh}`);
+          } else {
+            await refreshAudioCacheEntries(activeBook.bookId);
+          }
+        } else {
+          failedAutoCacheRef.current.add(`${activeBook.bookId}::${targetCh}`);
+        }
+      } catch {
+        failedAutoCacheRef.current.add(`${activeBook.bookId}::${targetCh}`);
+      } finally {
+        autoCachingRef.current = false;
+      }
+    })();
+  }, [view, activeBook, chapterIndex, voiceSettings.autoCacheOnWifi, voiceSettings.autoCacheCount, voiceSettings.engine, audioCacheEntries, refreshAudioCacheEntries]);
 
   const handleAddHighlight = async (text: string, color: string, note: string) => {
     if (!activeBook || !text.trim()) return;
@@ -1334,28 +1748,43 @@ export default function App() {
     showToast(`Deleted ${bookIds.length} book(s).`);
   };
 
-  const handleExportBackup = async () => {
-    const json = await exportJsonBackupData();
-    const blob = new Blob([json], { type: 'application/json' });
+  const handleSearchRawEpub = useCallback(
+    async (query: string, signal?: AbortSignal, onProgress?: (done: number, total: number) => void) => {
+      if (!activeBook || !query.trim()) return [];
+      return await searchRawEpubChapters(activeBook, query, { signal, onProgress, maxResults: 60 });
+    },
+    [activeBook]
+  );
+
+  const handleExportBackup = async (scope: BackupScope = 'all', gzip = false, scopedBookId?: string) => {
+    const json = await exportJsonBackupData(scope, scopedBookId);
+    const blob = gzip ? await compressStringToGzipBlob(json) : new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `aetherread-backup-${Date.now()}.json`;
+    const ext = gzip && typeof CompressionStream === 'function' ? 'json.gz' : 'json';
+    const prefix = scope === 'all' ? 'aetherread-backup' : `aetherread-${scope}`;
+    a.download = `${prefix}-${Date.now()}.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('JSON backup exported.', 'success');
+    showToast(`Exported ${scope} backup (${ext.toUpperCase()}).`, 'success');
   };
 
   const handleImportBackup = async (file: File) => {
     try {
-      const { restored } = await importJsonBackupData(await file.text());
+      const rawText = await decompressBackupFile(file);
+      const { restored, checksumOk } = await importJsonBackupData(rawText, activeBookRef.current?.bookId);
       setSeriesList(await db.series.toArray());
       setShelves(await db.shelves.orderBy('order').toArray());
       const nextBooks = await db.books.toArray();
       setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
-      showToast(`Backup restored (${restored} records).`, 'success');
+      if (activeBookRef.current) {
+        setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
+        setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
+      }
+      showToast(`Backup restored (${restored} records · integrity ${checksumOk ? 'OK' : 'partial'}).`, 'success');
     } catch {
-      showToast('Invalid backup JSON file.', 'error');
+      showToast('Invalid or corrupted backup file.', 'error');
     }
   };
 
@@ -1561,6 +1990,26 @@ export default function App() {
           onAddBookmark={handleAddBookmark}
           onDeleteBookmark={handleDeleteBookmark}
           onSearchInBook={handleSearchInBook}
+          onSearchRawEpub={handleSearchRawEpub}
+          glossary={glossary}
+          onSaveGlossaryEntry={handleSaveGlossaryEntry}
+          onDeleteGlossaryEntry={handleDeleteGlossaryEntry}
+          onSeedGlossary={handleSeedGlossary}
+          customFonts={customFonts}
+          readingStats={readingStats}
+          chapterEnvironment={chapterEnvironment}
+          onAmbientChange={handleAmbientChange}
+          sleepTimer={sleepTimer}
+          onSetSleepTimer={handleSetSleepTimer}
+          onLiveSpeedChange={handleLiveSpeedChange}
+          geminiDiag={geminiDiag}
+          undoCount={undoStack.length}
+          onUndoLastEdit={handleUndoLastEdit}
+          onReanalyzeChapterWithAi={handleReanalyzeActiveChapterWithAi}
+          onCleanupAudio={handleCleanupAudio}
+          onDeleteChapterAudio={handleDeleteSingleChapterAudio}
+          onExportPreset={() => handleExportBackup('cast', false, activeBook.bookId)}
+          onImportPreset={handleImportBackup}
           onShowToast={showToast}
         />
       )}
@@ -1587,6 +2036,9 @@ export default function App() {
           onPreloadLocalModel={(engine) => ttsEngineRef.current?.preloadLocalModel(engine)}
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}
+          customFonts={customFonts}
+          onImportFont={handleImportFont}
+          onDeleteFont={handleDeleteFont}
           onAudioCacheChanged={() => refreshAudioCacheEntries()}
           isOnline={isOnline}
           onShowToast={showToast}

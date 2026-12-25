@@ -167,8 +167,12 @@ export function resetGeminiTtsUsage(): GeminiTtsDailyUsage {
   return fresh;
 }
 
-export function getEstimatedDailyCap(modelId: string, keyCount = 1): number {
+export function getEstimatedDailyCap(modelId: string, keyCount = 1, customPerKeyLimit = 0): number {
+  if (customPerKeyLimit > 0) {
+    return customPerKeyLimit * Math.max(1, keyCount);
+  }
   const id = (modelId || '').toLowerCase();
-  const perKey = id.includes('flash-lite') ? 100 : id.includes('flash') ? 20 : 100;
+  // Realistic unbilled free-tier project estimates (Google enforces exact caps per project in AI Studio!)
+  const perKey = id.includes('flash-lite') ? 20 : id.includes('flash') ? 10 : 15;
   return perKey * Math.max(1, keyCount);
 }

@@ -386,6 +386,59 @@ export function prefetchChapter(book: BookRecord, chIdx: number, blobUrlCache: M
   loadAndParseChapter(book, chIdx, blobUrlCache, true).catch(() => {});
 }
 
+// Lazy full-text search across ALL raw EPUB spine chapters via @zip.js/zip.js (supports progress + cancel!)
+export async function searchRawEpubChapters(
+  book: BookRecord,
+  query: string,
+  options?: {
+    signal?: AbortSignal;
+    maxResults?: number;
+    onProgress?: (scanned: number, total: number) => void;
+  }
+): Promise<Array<{ chapterIndex: number; text: string }>> {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return [];
+  const maxResults = options?.maxResults ?? 60;
+  const results: Array<{ chapterIndex: number; text: string }> = [];
+
+  for (let i = 0; i < book.totalChapters; i++) {
+    if (options?.signal?.aborted) break;
+    try {
+      const { html } = await getRawChapterSource(book, i);
+      const plain = html
+        .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&rsquo;/g, '’')
+        .replace(/&lsquo;/g, '‘')
+        .replace(/&rdquo;/g, '”')
+        .replace(/&ldquo;/g, '“')
+        .replace(/&amp;/g, '&')
+        .replace(/\s+/g, ' ');
+      const lower = plain.toLowerCase();
+      const idx = lower.indexOf(q);
+      if (idx >= 0) {
+        const start = Math.max(0, idx - 55);
+        const end = Math.min(plain.length, idx + q.length + 75);
+        const snippet = `${start > 0 ? '…' : ''}${plain.slice(start, end).trim()}${end < plain.length ? '…' : ''}`;
+        results.push({ chapterIndex: i, text: snippet });
+        if (results.length >= maxResults) {
+          options?.onProgress?.(i + 1, book.totalChapters);
+          break;
+        }
+      }
+    } catch {
+      // Skip unreadable chapter
+    }
+    if (i % 8 === 0 || i === book.totalChapters - 1) {
+      options?.onProgress?.(i + 1, book.totalChapters);
+      // Yield to UI thread so typing/cancelling stays buttery smooth on 1,000+ chapters!
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  return results;
+}
+
 // Safely extract inline runs (preserving italic, bold, and clickable superscript footnotes without XSS)
 function extractInlineRunsFromElement(el: Element, footnoteMap: Map<string, string>): {
   runs: InlineRun[];

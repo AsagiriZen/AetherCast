@@ -4,14 +4,17 @@ import {
 } from 'lucide-react';
 import type {
   AiSettings,
+  AmbientSoundscapeId,
   AppSettings,
+  CustomFontRecord,
   DisplaySettings,
   ModelEntry,
   ReaderFlow,
   VoiceSettings,
   WorkerModelStatus
 } from '../types';
-import { clearAllAudioCache, getStorageStats } from '../db';
+import { clearAllAudioCache, getStorageStats, type BackupScope } from '../db';
+import { AMBIENT_OPTIONS } from '../audio/ambientEngine';
 import { KNOWN_GEMINI_TTS_PRESETS } from '../ai/geminiModels';
 import {
   GEMINI_VOICE_POOL,
@@ -45,8 +48,11 @@ interface SettingsViewProps {
   workerStatuses: Record<'phonon' | 'kokoro', WorkerModelStatus>;
   cachedLocalModels: { phonon: boolean; kokoro: boolean };
   onPreloadLocalModel: (engine: 'phonon' | 'kokoro') => void;
-  onExportBackup: () => void;
+  onExportBackup: (scope?: BackupScope, gzip?: boolean) => void;
   onImportBackup: (file: File) => void;
+  customFonts?: CustomFontRecord[];
+  onImportFont?: (file: File) => void;
+  onDeleteFont?: (id: string) => void;
   onAudioCacheChanged?: () => void;
   isOnline?: boolean;
   onShowToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
@@ -81,12 +87,17 @@ export default function SettingsView({
   onPreloadLocalModel,
   onExportBackup,
   onImportBackup,
+  customFonts = [],
+  onImportFont,
+  onDeleteFont,
   onAudioCacheChanged,
   isOnline = true,
   onShowToast
 }: SettingsViewProps) {
   const [stats, setStats] = useState<Awaited<ReturnType<typeof getStorageStats>> | null>(null);
   const [ttsUsage, setTtsUsage] = useState<GeminiTtsDailyUsage>(() => getGeminiTtsUsage());
+  const [backupScope, setBackupScope] = useState<BackupScope>('all');
+  const [backupGzip, setBackupGzip] = useState(true);
 
   const refreshStats = () => {
     getStorageStats().then(setStats).catch(() => {});
@@ -162,6 +173,45 @@ export default function SettingsView({
                   <p className="text-[10px] text-white/50 mt-0.5">{opt.sub}</p>
                 </button>
               ))}
+            </div>
+
+            {/* Ambient Background Soundscapes */}
+            <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-white/85">Ambient Scene Soundscapes (Free)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Enable ambient soundscapes"
+                  checked={!!voiceSettings.ambientEnabled}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientEnabled: e.target.checked }))}
+                  className="accent-[#F07178] w-4 h-4"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="Ambient soundscape mode"
+                  value={voiceSettings.ambientMode || 'auto'}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientMode: e.target.value as AmbientSoundscapeId }))}
+                  className="px-2.5 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-xs outline-none"
+                >
+                  {AMBIENT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-2">
+                  <span className="text-[10px] text-white/55">Vol</span>
+                  <input
+                    type="range"
+                    min={0.02}
+                    max={0.45}
+                    step={0.02}
+                    value={voiceSettings.ambientVolume ?? 0.14}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
+                    className="flex-1 accent-[#F07178]"
+                  />
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -308,14 +358,121 @@ export default function SettingsView({
                   </label>
                 </div>
                 <p className="text-[10px] text-white/50 leading-snug">
-                  <strong>Tip:</strong> <strong>Lock 3.8 Lite</strong> packs 2-speaker turns up to <strong>3,800 chars/call</strong> (~5.5 calls per RToC chapter!), caches played chunks in memory, skips SFX/separators, and auto-rotates any backup API keys below on HTTP 429.
+                  <strong>Quota Tip:</strong> Google enforces free-tier TTS caps <strong>per Google Cloud project</strong> (typically ~10–20 RPD on unbilled projects — separate keys in the same project share one pool). Enable <strong>Hybrid Mode</strong> or set your real RPD limit below.
                 </p>
+
+                {/* Gemini Multi-Speaker Mode & Free-Tier Quota Guards */}
+                <div className="p-2.5 rounded-lg bg-[#2B2B2B] border border-white/10 space-y-2 text-[11px]">
+                  <label className="block space-y-1">
+                    <span className="font-medium text-white/85">Multi-Speaker Strategy</span>
+                    <select
+                      aria-label="Gemini multi-speaker strategy"
+                      value={voiceSettings.geminiMultiSpeakerMode || 'auto'}
+                      onChange={(e) =>
+                        setVoiceSettings((v) => ({
+                          ...v,
+                          geminiMultiSpeakerMode: e.target.value as VoiceSettings['geminiMultiSpeakerMode']
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                    >
+                      <option value="auto">Auto (2-speaker batching + fallback)</option>
+                      <option value="per_speaker">Per-Speaker Calls (100% distinct voices, more RPD)</option>
+                      <option value="multi_only">Multi-Only (Max quota saver, no burst split)</option>
+                    </select>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span>Hybrid Mode (Gemini dialogue + local narration, saves ~65%)</span>
+                    <input
+                      type="checkbox"
+                      checked={!!voiceSettings.geminiHybridMode}
+                      onChange={(e) => setVoiceSettings((v) => ({ ...v, geminiHybridMode: e.target.checked }))}
+                      className="accent-[#F07178] w-4 h-4"
+                    />
+                  </label>
+
+                  {voiceSettings.geminiHybridMode && (
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="text-white/70">Local narration engine</span>
+                      <select
+                        aria-label="Hybrid local narration engine"
+                        value={voiceSettings.geminiHybridLocalEngine || 'phonon'}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiHybridLocalEngine: e.target.value as 'phonon' | 'kokoro'
+                          }))
+                        }
+                        className="px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px]"
+                      >
+                        <option value="phonon">Phonon 31M</option>
+                        <option value="kokoro">Kokoro-82M</option>
+                      </select>
+                    </label>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[10px] text-white/55">Real RPD / project (0=auto)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        value={voiceSettings.geminiCustomRpdLimit || 0}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiCustomRpdLimit: Math.max(0, Number(e.target.value) || 0)
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded bg-[#212121] border border-white/10 font-mono text-[11px] outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[10px] text-white/55">Max chars / call</span>
+                      <input
+                        type="number"
+                        min={1200}
+                        max={4800}
+                        step={200}
+                        value={voiceSettings.geminiMaxChunkChars || 4200}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiMaxChunkChars: Math.max(1200, Math.min(4800, Number(e.target.value) || 4200))
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded bg-[#212121] border border-white/10 font-mono text-[11px] outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span>Don&apos;t split Gemini chunks on SFX</span>
+                    <input
+                      type="checkbox"
+                      checked={voiceSettings.geminiSkipSfxSplit !== false}
+                      onChange={(e) => setVoiceSettings((v) => ({ ...v, geminiSkipSfxSplit: e.target.checked }))}
+                      className="accent-[#F07178] w-4 h-4"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span>Guard free tier (block split burst fallback)</span>
+                    <input
+                      type="checkbox"
+                      checked={!!voiceSettings.geminiDisableSplitFallback}
+                      onChange={(e) => setVoiceSettings((v) => ({ ...v, geminiDisableSplitFallback: e.target.checked }))}
+                      className="accent-[#F07178] w-4 h-4"
+                    />
+                  </label>
+                </div>
 
                 {/* Daily Gemini TTS Quota / Token Meter */}
                 {(() => {
                   const activeId = voiceSettings.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
                   const keyCount = Math.max(1, parseGeminiKeyList(aiSettings.apiKey, aiSettings.backupApiKeys).length);
-                  const estCap = getEstimatedDailyCap(activeId, keyCount);
+                  const estCap = getEstimatedDailyCap(activeId, keyCount, voiceSettings.geminiCustomRpdLimit || 0);
                   const remaining = Math.max(0, estCap - ttsUsage.requests);
                   const pct = Math.min(100, Math.round((ttsUsage.requests / Math.max(1, estCap)) * 100));
                   return (
@@ -531,6 +688,47 @@ export default function SettingsView({
                   className="accent-[#F07178] w-4 h-4"
                 />
               </label>
+              <div className="p-2.5 rounded-lg bg-[#212121] space-y-2">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span>Acoustic FX (thought echo / box &amp; deity reverb)</span>
+                  <input
+                    type="checkbox"
+                    checked={voiceSettings.modeFxEnabled !== false}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, modeFxEnabled: e.target.checked }))}
+                    className="accent-[#F07178] w-4 h-4"
+                  />
+                </label>
+                {voiceSettings.modeFxEnabled !== false && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/65">
+                    <span className="shrink-0">FX Intensity</span>
+                    <input
+                      type="range"
+                      aria-label="Acoustic FX intensity"
+                      min={0.2}
+                      max={2.0}
+                      step={0.1}
+                      value={voiceSettings.modeFxIntensity ?? 1.0}
+                      onChange={(e) => setVoiceSettings((v) => ({ ...v, modeFxIntensity: Number(e.target.value) }))}
+                      className="flex-1 accent-[#F07178]"
+                    />
+                    <span className="w-10 text-right font-mono text-white/80">
+                      {Math.round((voiceSettings.modeFxIntensity ?? 1.0) * 100)}%
+                    </span>
+                  </label>
+                )}
+                <p className="text-[10px] text-white/45 leading-snug">
+                  Applies live and bakes into newly cached/downloaded offline WAV files (delete an old WAV to re-bake).
+                </p>
+              </div>
+              <label className="p-2.5 rounded-lg bg-[#212121] flex items-center justify-between cursor-pointer">
+                <span>Auto-cache next {voiceSettings.autoCacheCount || 3} ch. on Wi-Fi (local only)</span>
+                <input
+                  type="checkbox"
+                  checked={!!voiceSettings.autoCacheOnWifi}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, autoCacheOnWifi: e.target.checked }))}
+                  className="accent-[#F07178] w-4 h-4"
+                />
+              </label>
               <label className="p-2.5 rounded-lg bg-[#212121] flex items-center justify-between cursor-pointer">
                 <span>Auto page turn with audio</span>
                 <input
@@ -574,6 +772,45 @@ export default function SettingsView({
                   <option value={220}>220 ms (slow)</option>
                 </select>
               </label>
+            </div>
+
+            {/* Ambient Background Soundscapes */}
+            <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-white/85">Ambient Scene Soundscapes (Free)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Enable ambient soundscapes"
+                  checked={!!voiceSettings.ambientEnabled}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientEnabled: e.target.checked }))}
+                  className="accent-[#F07178] w-4 h-4"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="Ambient soundscape mode"
+                  value={voiceSettings.ambientMode || 'auto'}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientMode: e.target.value as AmbientSoundscapeId }))}
+                  className="px-2.5 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-xs outline-none"
+                >
+                  {AMBIENT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-2">
+                  <span className="text-[10px] text-white/55">Vol</span>
+                  <input
+                    type="range"
+                    min={0.02}
+                    max={0.45}
+                    step={0.02}
+                    value={voiceSettings.ambientVolume ?? 0.14}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
+                    className="flex-1 accent-[#F07178]"
+                  />
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -769,6 +1006,45 @@ export default function SettingsView({
                 </p>
               </div>
             </div>
+
+            {/* Ambient Background Soundscapes */}
+            <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-white/85">Ambient Scene Soundscapes (Free)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Enable ambient soundscapes"
+                  checked={!!voiceSettings.ambientEnabled}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientEnabled: e.target.checked }))}
+                  className="accent-[#F07178] w-4 h-4"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="Ambient soundscape mode"
+                  value={voiceSettings.ambientMode || 'auto'}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientMode: e.target.value as AmbientSoundscapeId }))}
+                  className="px-2.5 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-xs outline-none"
+                >
+                  {AMBIENT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-2">
+                  <span className="text-[10px] text-white/55">Vol</span>
+                  <input
+                    type="range"
+                    min={0.02}
+                    max={0.45}
+                    step={0.02}
+                    value={voiceSettings.ambientVolume ?? 0.14}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
+                    className="flex-1 accent-[#F07178]"
+                  />
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                </label>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -829,34 +1105,137 @@ export default function SettingsView({
                 </button>
               </div>
             </div>
+
+            {/* Ambient Background Soundscapes */}
+            <div className="p-3 rounded-lg bg-[#212121] border border-white/10 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-white/85">Ambient Scene Soundscapes (Free)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Enable ambient soundscapes"
+                  checked={!!voiceSettings.ambientEnabled}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientEnabled: e.target.checked }))}
+                  className="accent-[#F07178] w-4 h-4"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="Ambient soundscape mode"
+                  value={voiceSettings.ambientMode || 'auto'}
+                  onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientMode: e.target.value as AmbientSoundscapeId }))}
+                  className="px-2.5 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-xs outline-none"
+                >
+                  {AMBIENT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-2">
+                  <span className="text-[10px] text-white/55">Vol</span>
+                  <input
+                    type="range"
+                    min={0.02}
+                    max={0.45}
+                    step={0.02}
+                    value={voiceSettings.ambientVolume ?? 0.14}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientVolume: Number(e.target.value) }))}
+                    className="flex-1 accent-[#F07178]"
+                  />
+                  <span className="font-mono text-[10px] w-7">{Math.round((voiceSettings.ambientVolume ?? 0.14) * 100)}%</span>
+                </label>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* Backups */}
+        {/* Custom Fonts (.woff2 / .ttf / .otf) */}
         <section>
-          <h2 className="text-xs font-semibold text-[#F07178] uppercase tracking-wider mb-3">Backups</h2>
-          <div className="space-y-2">
-            <button
-              onClick={onExportBackup}
-              className="w-full p-3.5 rounded-xl bg-[#2B2B2B] hover:bg-[#333] flex items-center justify-between"
-            >
-              <div className="text-left">
-                <p className="font-medium">Export JSON Backup</p>
-                <p className="text-xs text-white/55">
-                  Save metadata, progress, series, highlights, bookmarks & cast
-                </p>
-              </div>
-              <Download className="w-4 h-4 text-[#F07178]" />
-            </button>
-            <label className="w-full p-3.5 rounded-xl bg-[#2B2B2B] hover:bg-[#333] flex items-center justify-between cursor-pointer">
+          <h2 className="text-xs font-semibold text-[#F07178] uppercase tracking-wider mb-3">Custom Fonts</h2>
+          <div className="p-4 rounded-xl bg-[#2B2B2B] space-y-2.5 text-xs">
+            <label className="w-full p-3 rounded-lg bg-[#212121] hover:bg-white/5 border border-dashed border-white/15 flex items-center justify-between cursor-pointer">
               <div>
-                <p className="font-medium">Import JSON Backup</p>
-                <p className="text-xs text-white/55">Restore saved progress & character registries</p>
+                <p className="font-medium">Import Font (.woff2 / .ttf / .otf)</p>
+                <p className="text-[10px] text-white/50">Stored locally in IndexedDB (Literata, Bookerly, OpenDyslexic...)</p>
               </div>
               <Upload className="w-4 h-4 text-[#F07178]" />
               <input
                 type="file"
-                accept=".json"
+                accept=".woff2,.woff,.ttf,.otf"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f && onImportFont) onImportFont(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {customFonts.length > 0 && (
+              <div className="space-y-1.5">
+                {customFonts.map((fn) => (
+                  <div key={fn.id} className="px-3 py-2 rounded-lg bg-[#212121] flex items-center justify-between">
+                    <span className="truncate" style={{ fontFamily: fn.family }}>
+                      {fn.family} <span className="text-[10px] text-white/45">({formatBytes(fn.sizeBytes)})</span>
+                    </span>
+                    <button
+                      onClick={() => onDeleteFont?.(fn.id)}
+                      aria-label={`Delete font ${fn.family}`}
+                      className="p-1 text-white/50 hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Backups (Selective & Compressed .json.gz) */}
+        <section>
+          <h2 className="text-xs font-semibold text-[#F07178] uppercase tracking-wider mb-3">Backups &amp; Selective Sync</h2>
+          <div className="p-3 rounded-xl bg-[#2B2B2B] space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <select
+                aria-label="Backup scope"
+                value={backupScope}
+                onChange={(e) => setBackupScope(e.target.value as BackupScope)}
+                className="px-2.5 py-1.5 rounded-lg bg-[#212121] border border-white/10 outline-none"
+              >
+                <option value="all">Full Backup (all data)</option>
+                <option value="cast">Cast &amp; Voices only</option>
+                <option value="glossary">Pronunciation Glossary only</option>
+                <option value="notes">Highlights &amp; Bookmarks only</option>
+              </select>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={backupGzip}
+                  onChange={(e) => setBackupGzip(e.target.checked)}
+                  className="accent-[#F07178]"
+                />
+                <span>Compress (.json.gz)</span>
+              </label>
+            </div>
+            <button
+              onClick={() => onExportBackup(backupScope, backupGzip)}
+              className="w-full p-3 rounded-lg bg-[#212121] hover:bg-[#333] flex items-center justify-between"
+            >
+              <div className="text-left">
+                <p className="font-medium">Export {backupScope === 'all' ? 'Full' : backupScope} Backup</p>
+                <p className="text-[10px] text-white/55">
+                  {backupGzip ? 'Gzip-compressed via CompressionStream' : 'Plain JSON format'}
+                </p>
+              </div>
+              <Download className="w-4 h-4 text-[#F07178]" />
+            </button>
+            <label className="w-full p-3 rounded-lg bg-[#212121] hover:bg-[#333] flex items-center justify-between cursor-pointer">
+              <div>
+                <p className="font-medium">Import Backup (.json / .json.gz)</p>
+                <p className="text-[10px] text-white/55">Validates integrity &amp; restores selected records</p>
+              </div>
+              <Upload className="w-4 h-4 text-[#F07178]" />
+              <input
+                type="file"
+                accept=".json,.gz"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) onImportBackup(f);
