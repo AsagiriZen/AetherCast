@@ -44,6 +44,11 @@ import {
 import { createDemoSeed, generateCoverSvg } from './data/demoBooks';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import {
+  extractFolderSeriesFromPath,
+  inferSeriesNameFromPair,
+  inferVolumeNumberFromText
+} from './utils/seriesHelpers';
+import {
   applyBundleScriptToSegments,
   buildCharacterRecordsFromBundle,
   buildGlossaryFromBundle,
@@ -678,12 +683,28 @@ export default function App() {
   }, [aiSettings.apiKey, showToast]);
 
   // Import EPUBs via foliate-js + @zip.js/zip.js and store raw binaries in OPFS
-  const handleImportFiles = async (fileList: FileList | File[] | null) => {
+  // Automatically creates an editable series per subfolder when uploading a folder!
+  const handleImportFiles = async (
+    fileList: FileList | File[] | null,
+    explicitPaths?: Map<File, string>
+  ) => {
     const files = Array.from(fileList || []).filter((f) => f.name.toLowerCase().endsWith('.epub'));
     if (files.length === 0) {
       showToast('No valid .epub files found.', 'error');
       return;
     }
+
+    const getRelPath = (f: File): string =>
+      explicitPaths?.get(f) || (f as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+
+    // Detect if this import includes nested subfolders (e.g., WebNovels/Nano Machine/01.epub)
+    const hasSubfolders = files.some((f) => {
+      const p = getRelPath(f).replace(/\\/g, '/').replace(/^\/+/, '');
+      return p.split('/').filter(Boolean).length >= 3;
+    });
+
+    // Sort files naturally by path + name so volume ordering stays clean
+    files.sort((a, b) => (getRelPath(a) || a.name).localeCompare(getRelPath(b) || b.name, undefined, { numeric: true }));
 
     const existingSeriesMap = new Map<string, SeriesRecord>();
     for (const s of await db.series.toArray()) {
@@ -695,6 +716,7 @@ export default function App() {
     const isBatch = files.length > 1;
     const newBooksBatch: BookRecord[] = [];
     const newSeriesBatch: SeriesRecord[] = [];
+    const folderVolCounters = new Map<string, number>();
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -705,14 +727,20 @@ export default function App() {
         registerFoliateHandle(bookId, handle);
         const saved = await saveEpubBinary(bookId, file);
 
+        // Prefer subfolder name when importing folders; fallback to EPUB's own series metadata
+        const folderSeriesName = extractFolderSeriesFromPath(getRelPath(file), hasSubfolders);
+        const targetSeriesName = folderSeriesName || meta.seriesName || null;
+
         let seriesId: string | null = null;
-        if (meta.seriesName) {
-          const sKey = meta.seriesName.toLowerCase();
+        let volumeNumber: number | null = meta.seriesIndex || inferVolumeNumberFromText(file.name) || inferVolumeNumberFromText(meta.title);
+
+        if (targetSeriesName) {
+          const sKey = targetSeriesName.toLowerCase();
           let existing = existingSeriesMap.get(sKey);
           if (!existing) {
             existing = {
               id: `series_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              name: meta.seriesName,
+              name: targetSeriesName,
               createdAt: Date.now()
             };
             await db.series.put(existing);
@@ -720,6 +748,13 @@ export default function App() {
             newSeriesBatch.push(existing);
           }
           seriesId = existing.id;
+          if (!volumeNumber && folderSeriesName) {
+            const nextSeq = (folderVolCounters.get(existing.id) || 0) + 1;
+            folderVolCounters.set(existing.id, nextSeq);
+            volumeNumber = nextSeq;
+          } else if (volumeNumber && folderSeriesName) {
+            folderVolCounters.set(existing.id, Math.max(folderVolCounters.get(existing.id) || 0, volumeNumber));
+          }
         }
 
         const newBook: BookRecord = {
@@ -729,7 +764,7 @@ export default function App() {
           coverDataUrl: meta.coverDataUrl || generateCoverSvg(meta.title, meta.author),
           isDemo: false,
           seriesId,
-          volumeNumber: meta.seriesIndex || null,
+          volumeNumber,
           totalChapters: meta.chapters.length,
           totalVirtualPages: meta.totalVirtualPages,
           chapters: meta.chapters,
@@ -760,7 +795,10 @@ export default function App() {
             );
           }
         } else if (!isBatch) {
-          showToast(`Imported "${meta.title}" (${meta.chapters.length} ch. · ${saved.storage.toUpperCase()})`, 'success');
+          showToast(
+            `Imported "${meta.title}" (${meta.chapters.length} ch. · ${saved.storage.toUpperCase()}${targetSeriesName ? ` · Series: ${targetSeriesName}` : ''})`,
+            'success'
+          );
         }
         newBooksBatch.push(newBook);
         importedCount++;
@@ -779,32 +817,40 @@ export default function App() {
       setBooks((prev) => [...newBooksBatch.reverse(), ...prev]);
     }
     if (isBatch) {
+      const seriesNote = newSeriesBatch.length > 0 ? ` · ${newSeriesBatch.length} new series` : '';
       showToast(
         failedCount > 0
-          ? `Imported ${importedCount} EPUB(s) (${failedCount} skipped/failed).`
-          : `Imported ${importedCount} EPUB(s) successfully!`,
+          ? `Imported ${importedCount} EPUB(s)${seriesNote} (${failedCount} skipped/failed).`
+          : `Imported ${importedCount} EPUB(s)${seriesNote}!`,
         importedCount > 0 ? 'success' : 'error'
       );
     }
   };
 
-  const extractEpubFilesFromDataTransfer = async (dt: DataTransfer): Promise<File[]> => {
+  const extractEpubFilesFromDataTransfer = async (
+    dt: DataTransfer
+  ): Promise<{ files: File[]; paths: Map<File, string> }> => {
     const collected: File[] = [];
+    const paths = new Map<File, string>();
     const items = Array.from(dt.items || []);
 
-    const walkEntry = async (entry: any): Promise<void> => {
+    const walkEntry = async (entry: any, prefix = ''): Promise<void> => {
       if (!entry) return;
       if (entry.isFile) {
         await new Promise<void>((resolve) => {
           entry.file(
             (f: File) => {
-              if (f.name.toLowerCase().endsWith('.epub')) collected.push(f);
+              if (f.name.toLowerCase().endsWith('.epub')) {
+                collected.push(f);
+                if (prefix) paths.set(f, `${prefix}/${f.name}`);
+              }
               resolve();
             },
             () => resolve()
           );
         });
       } else if (entry.isDirectory) {
+        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
         const reader = entry.createReader();
         while (true) {
           const batch: any[] = await new Promise((resolve) => {
@@ -814,7 +860,7 @@ export default function App() {
             );
           });
           if (!batch.length) break;
-          for (const child of batch) await walkEntry(child);
+          for (const child of batch) await walkEntry(child, nextPrefix);
         }
       }
     };
@@ -824,7 +870,7 @@ export default function App() {
       for (const item of items) {
         const entry = (item as any).webkitGetAsEntry?.();
         if (entry) {
-          await walkEntry(entry);
+          await walkEntry(entry, '');
         } else {
           const f = item.getAsFile?.();
           if (f && f.name.toLowerCase().endsWith('.epub')) collected.push(f);
@@ -835,7 +881,7 @@ export default function App() {
         if (f.name.toLowerCase().endsWith('.epub')) collected.push(f);
       }
     }
-    return collected;
+    return { files: collected, paths };
   };
 
   // Rolling 10-Chapter Speaker Attribution Engine (1 ch/call, 4.5s pacing, mega-chapter splitting)
@@ -1977,21 +2023,33 @@ export default function App() {
   };
 
   const handleCreateSeries = async (name: string) => {
-    const s: SeriesRecord = { id: `series_${Date.now()}`, name, createdAt: Date.now() };
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const s: SeriesRecord = { id: `series_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name: trimmed, createdAt: Date.now() };
     await db.series.put(s);
     setSeriesList((prev) => [...prev, s]);
-    showToast(`Series "${name}" created.`, 'success');
+    showToast(`Series "${trimmed}" created.`, 'success');
+    return s;
+  };
+
+  const handleRenameSeries = async (id: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    await db.series.update(id, { name: trimmed });
+    setSeriesList((prev) => prev.map((s) => (s.id === id ? { ...s, name: trimmed } : s)));
+    showToast(`Renamed series to "${trimmed}".`, 'success');
   };
 
   const handleDeleteSeries = async (id: string) => {
+    const target = seriesList.find((s) => s.id === id);
     await db.series.delete(id);
     setSeriesList((prev) => prev.filter((x) => x.id !== id));
     const affected = books.filter((b) => b.seriesId === id);
     for (const b of affected) {
-      const updated = { ...b, seriesId: null };
-      await db.books.put(updated);
+      await db.books.update(b.bookId, { seriesId: null });
     }
     setBooks((prev) => prev.map((b) => (b.seriesId === id ? { ...b, seriesId: null } : b)));
+    showToast(target ? `Deleted series "${target.name}" (books kept in Library).` : 'Series deleted.', 'info');
   };
 
   const handleAssignBookToSeries = async (
@@ -2000,9 +2058,39 @@ export default function App() {
     volNum: number | null
   ) => {
     const updated = { ...book, seriesId, volumeNumber: volNum };
-    await db.books.put(updated);
+    await db.books.update(book.bookId, { seriesId, volumeNumber: volNum });
     setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? updated : b)));
-    showToast('Series assignment updated.', 'success');
+    if (seriesId === null) {
+      showToast(`Removed "${book.title}" from series.`, 'info');
+    } else {
+      const sName = seriesList.find((s) => s.id === seriesId)?.name;
+      showToast(sName ? `Added "${book.title}" to "${sName}".` : 'Series assignment updated.', 'success');
+    }
+  };
+
+  const handleCreateSeriesFromBooks = async (sourceBook: BookRecord, targetBook: BookRecord): Promise<SeriesRecord | null> => {
+    if (sourceBook.bookId === targetBook.bookId) return null;
+    const autoName = inferSeriesNameFromPair(targetBook.title, sourceBook.title);
+    const s: SeriesRecord = {
+      id: `series_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: autoName,
+      createdAt: Date.now()
+    };
+    await db.series.put(s);
+    const volTarget = targetBook.volumeNumber ?? inferVolumeNumberFromText(targetBook.title) ?? 1;
+    const volSource = sourceBook.volumeNumber ?? inferVolumeNumberFromText(sourceBook.title) ?? 2;
+    await db.books.update(targetBook.bookId, { seriesId: s.id, volumeNumber: volTarget });
+    await db.books.update(sourceBook.bookId, { seriesId: s.id, volumeNumber: volSource });
+    setSeriesList((prev) => [...prev, s]);
+    setBooks((prev) =>
+      prev.map((b) => {
+        if (b.bookId === targetBook.bookId) return { ...b, seriesId: s.id, volumeNumber: volTarget };
+        if (b.bookId === sourceBook.bookId) return { ...b, seriesId: s.id, volumeNumber: volSource };
+        return b;
+      })
+    );
+    showToast(`Created series "${autoName}" (2 books).`, 'success');
+    return s;
   };
 
   const handleCreateShelf = async (name: string) => {
@@ -2369,16 +2457,21 @@ export default function App() {
     <div
       className="min-h-[100dvh] w-full bg-[var(--bg)] text-[var(--text)] font-sans overflow-x-hidden transition-colors duration-200"
       onDragOver={(e) => {
+        // Ignore internal book drag-and-drop so we never show the file import overlay!
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
         if (view === 'library') setIsDraggingFile(true);
       }}
-      onDragLeave={() => setIsDraggingFile(false)}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false);
+      }}
       onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
         setIsDraggingFile(false);
         if (view === 'library') {
-          extractEpubFilesFromDataTransfer(e.dataTransfer).then((found) => {
-            handleImportFiles(found);
+          extractEpubFilesFromDataTransfer(e.dataTransfer).then(({ files, paths }) => {
+            handleImportFiles(files, paths);
           });
         }
       }}
@@ -2453,8 +2546,10 @@ export default function App() {
           }}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCreateSeries={handleCreateSeries}
+          onRenameSeries={handleRenameSeries}
           onDeleteSeries={handleDeleteSeries}
           onAssignBookToSeries={handleAssignBookToSeries}
+          onCreateSeriesFromBooks={handleCreateSeriesFromBooks}
           onCreateShelf={handleCreateShelf}
           onDeleteBooks={handleDeleteBooks}
           canInstallApp={canInstallPwa}

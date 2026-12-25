@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   CheckSquare,
   Download,
   Folder,
+  FolderMinus,
   FolderPlus,
   Grid,
   Keyboard,
@@ -14,6 +16,7 @@ import {
   Menu,
   MoreVertical,
   Palette,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -40,9 +43,11 @@ interface LibraryViewProps {
   onImportFolderClick?: () => void;
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
-  onCreateSeries: (name: string) => void;
+  onCreateSeries: (name: string) => void | Promise<SeriesRecord | null>;
+  onRenameSeries: (id: string, newName: string) => void;
   onDeleteSeries: (id: string) => void;
   onAssignBookToSeries: (book: BookRecord, seriesId: string | null, volNum: number | null) => void;
+  onCreateSeriesFromBooks: (sourceBook: BookRecord, targetBook: BookRecord) => Promise<SeriesRecord | null>;
   onCreateShelf: (name: string) => void;
   onDeleteBooks: (bookIds: string[]) => void;
   canInstallApp?: boolean;
@@ -68,8 +73,10 @@ export default function LibraryView({
   onOpenSettings,
   onOpenShortcuts,
   onCreateSeries,
+  onRenameSeries,
   onDeleteSeries,
   onAssignBookToSeries,
+  onCreateSeriesFromBooks,
   onCreateShelf,
   onDeleteBooks,
   canInstallApp = false,
@@ -91,6 +98,13 @@ export default function LibraryView({
   const [newShelfName, setNewShelfName] = useState('');
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [newSeriesName, setNewSeriesName] = useState('');
+  const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
+  const [editingSeriesDraft, setEditingSeriesDraft] = useState('');
+  const [addBooksSeriesOpen, setAddBooksSeriesOpen] = useState(false);
+  const [renamePromptSeries, setRenamePromptSeries] = useState<SeriesRecord | null>(null);
+  const [renamePromptDraft, setRenamePromptDraft] = useState('');
+  const [draggedBookId, setDraggedBookId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [assignSeriesBook, setAssignSeriesBook] = useState<BookRecord | null>(null);
   const [assignVolDraft, setAssignVolDraft] = useState<string>('');
   const [focusedIdx, setFocusedIdx] = useState(0);
@@ -248,8 +262,55 @@ export default function LibraryView({
     themePopoverOpen
   ]);
 
-  const activeHeaderTitle = activeSeriesId
-    ? seriesList.find((s) => s.id === activeSeriesId)?.name || 'Series'
+  const draggedBook = useMemo(
+    () => (draggedBookId ? books.find((b) => b.bookId === draggedBookId) || null : null),
+    [draggedBookId, books]
+  );
+
+  const activeSeriesObj = useMemo(
+    () => (activeSeriesId ? seriesList.find((s) => s.id === activeSeriesId) || null : null),
+    [activeSeriesId, seriesList]
+  );
+
+  const handleBookDropOnBook = async (targetBook: BookRecord) => {
+    const src = draggedBook;
+    setDraggedBookId(null);
+    setDropTargetId(null);
+    if (!src || src.bookId === targetBook.bookId) return;
+    // Inside a series, don't create a nested series
+    if (activeSeriesId) return;
+    // If target already belongs to a series, drop adds the book to that series
+    if (targetBook.seriesId && groupBySeries) {
+      const vol = src.volumeNumber ?? books.filter((b) => b.seriesId === targetBook.seriesId).length + 1;
+      onAssignBookToSeries(src, targetBook.seriesId, vol);
+      return;
+    }
+    const created = await onCreateSeriesFromBooks(src, targetBook);
+    if (created) {
+      setRenamePromptSeries(created);
+      setRenamePromptDraft(created.name);
+    }
+  };
+
+  const handleBookDropOnSeries = (targetSeries: SeriesRecord) => {
+    const src = draggedBook;
+    setDraggedBookId(null);
+    setDropTargetId(null);
+    if (!src || src.seriesId === targetSeries.id) return;
+    const count = books.filter((b) => b.seriesId === targetSeries.id).length;
+    onAssignBookToSeries(src, targetSeries.id, src.volumeNumber ?? count + 1);
+  };
+
+  const handleBookDropToRemove = () => {
+    const src = draggedBook;
+    setDraggedBookId(null);
+    setDropTargetId(null);
+    if (!src || !src.seriesId) return;
+    onAssignBookToSeries(src, null, src.volumeNumber);
+  };
+
+  const activeHeaderTitle = activeSeriesObj
+    ? activeSeriesObj.name
     : activeShelfId
       ? shelves.find((s) => s.id === activeShelfId)?.name || 'Shelf'
       : 'AetherCast';
@@ -271,11 +332,32 @@ export default function LibraryView({
         <div className="flex items-center gap-2.5 min-w-0">
           {activeSeriesId ? (
             <button
-              onClick={() => setActiveSeriesId(null)}
+              onClick={() => {
+                setActiveSeriesId(null);
+                setEditingSeriesId(null);
+              }}
+              onDragOver={(e) => {
+                if (!draggedBookId) return;
+                e.preventDefault();
+                setDropTargetId('__remove_back__');
+              }}
+              onDragLeave={() => setDropTargetId((cur) => (cur === '__remove_back__' ? null : cur))}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleBookDropToRemove();
+              }}
               aria-label="Back to All Books"
-              className="p-2 rounded-xl hover:bg-[var(--chip-hover)] transition"
+              title="Back to All Books (or drop a book here to remove from series)"
+              className={`p-2 rounded-xl transition flex items-center gap-1.5 ${
+                dropTargetId === '__remove_back__'
+                  ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/60'
+                  : 'hover:bg-[var(--chip-hover)]'
+              }`}
             >
               <ArrowLeft className="w-5 h-5" />
+              {draggedBookId && (
+                <span className="text-[11px] font-medium hidden sm:inline">Drop to remove</span>
+              )}
             </button>
           ) : (
             <button
@@ -642,15 +724,24 @@ export default function LibraryView({
         {!activeSeriesId && books.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)] text-xs text-[var(--text-muted)]">
             <h2 className="font-medium text-[var(--text)]">Library</h2>
-            <p className="font-mono text-[11px] text-[var(--text-dim)]">
-              {statusCounts.all} {statusCounts.all === 1 ? 'book' : 'books'}
-              {' · '}
-              {statusCounts.reading} reading
-              {' · '}
-              {statusCounts.finished} finished
-              {' · '}
-              {statusCounts.castReady} cast ready
-            </p>
+            <div className="flex items-center gap-3 flex-wrap">
+              <p className="font-mono text-[11px] text-[var(--text-dim)]">
+                {statusCounts.all} {statusCounts.all === 1 ? 'book' : 'books'}
+                {' · '}
+                {statusCounts.reading} reading
+                {' · '}
+                {statusCounts.finished} finished
+                {' · '}
+                {statusCounts.castReady} cast ready
+              </p>
+              <button
+                onClick={() => setSeriesModalOpen(true)}
+                className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium text-[var(--text)] inline-flex items-center gap-1 transition"
+                title="Create, rename, or delete series"
+              >
+                <Folder className="w-3 h-3" /> Series{seriesList.length > 0 ? ` (${seriesList.length})` : ''}
+              </button>
+            </div>
           </div>
         )}
 
@@ -681,11 +772,78 @@ export default function LibraryView({
                   </button>
                 ))}
               </div>
-            ) : (
-              <span className="text-xs text-[var(--text-muted)]">
-                {filteredBooks.length} {filteredBooks.length === 1 ? 'volume' : 'volumes'}
-              </span>
-            )}
+            ) : activeSeriesObj ? (
+              <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
+                {editingSeriesId === activeSeriesObj.id ? (
+                  <div className="flex items-center gap-1.5 flex-1 max-w-sm">
+                    <input
+                      autoFocus
+                      value={editingSeriesDraft}
+                      onChange={(e) => setEditingSeriesDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && editingSeriesDraft.trim()) {
+                          onRenameSeries(activeSeriesObj.id, editingSeriesDraft.trim());
+                          setEditingSeriesId(null);
+                        } else if (e.key === 'Escape') {
+                          setEditingSeriesId(null);
+                        }
+                      }}
+                      aria-label="Series name"
+                      className="flex-1 ar-input px-2.5 py-1 rounded-lg text-xs"
+                    />
+                    <button
+                      onClick={() => {
+                        if (editingSeriesDraft.trim()) onRenameSeries(activeSeriesObj.id, editingSeriesDraft.trim());
+                        setEditingSeriesId(null);
+                      }}
+                      aria-label="Save series name"
+                      className="p-1.5 rounded-lg ar-btn-accent"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setEditingSeriesId(null)}
+                      aria-label="Cancel rename"
+                      className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-hover)]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="text-xs text-[var(--text-muted)] font-mono">
+                      {filteredBooks.length} {filteredBooks.length === 1 ? 'volume' : 'volumes'}
+                    </span>
+                    <button
+                      onClick={() => {
+                        setEditingSeriesId(activeSeriesObj.id);
+                        setEditingSeriesDraft(activeSeriesObj.name);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center gap-1 transition"
+                    >
+                      <Pencil className="w-3 h-3" /> Rename
+                    </button>
+                    <button
+                      onClick={() => setAddBooksSeriesOpen(true)}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center gap-1 transition"
+                    >
+                      <Plus className="w-3 h-3" /> Add / Edit Books
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (window.confirm(`Delete series "${activeSeriesObj.name}"? All books will stay safely in your Library.`)) {
+                          onDeleteSeries(activeSeriesObj.id);
+                          setActiveSeriesId(null);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-rose-500/15 hover:text-rose-400 hover:border-rose-500/35 text-[11px] font-medium inline-flex items-center gap-1 transition"
+                    >
+                      <Trash2 className="w-3 h-3" /> Delete Series
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
 
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -801,6 +959,7 @@ export default function LibraryView({
             {libraryDisplayItems.map((item, idx) => {
               if (item.kind === 'series') {
                 const topBook = item.books[0];
+                const isDropTarget = dropTargetId === `series:${item.series.id}`;
                 return (
                   <button
                     key={item.series.id}
@@ -809,7 +968,23 @@ export default function LibraryView({
                     }}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => setActiveSeriesId(item.series.id)}
-                    className="group text-left relative pt-2 rounded-xl h-full flex flex-col"
+                    onDragOver={(e) => {
+                      if (!draggedBookId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      setDropTargetId(`series:${item.series.id}`);
+                    }}
+                    onDragLeave={() =>
+                      setDropTargetId((cur) => (cur === `series:${item.series.id}` ? null : cur))
+                    }
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleBookDropOnSeries(item.series);
+                    }}
+                    className={`group text-left relative pt-2 rounded-xl h-full flex flex-col transition ${
+                      isDropTarget ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]' : ''
+                    }`}
                   >
                     <div className="absolute top-0 left-3 right-3 h-3 rounded-t-lg bg-[var(--surface-3)] border border-[var(--border)]" />
                     <div className="absolute top-1 left-1.5 right-1.5 h-3 rounded-t-lg bg-[var(--surface-2)] border border-[var(--border)]" />
@@ -820,11 +995,17 @@ export default function LibraryView({
                           alt={item.series.name}
                           loading="lazy"
                           decoding="async"
+                          draggable={false}
                           className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
                         />
                         <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-medium">
                           {item.books.length} vols
                         </span>
+                        {isDropTarget && (
+                          <div className="absolute inset-x-0 bottom-0 py-1.5 px-2 bg-black/85 text-white text-[10px] font-semibold text-center">
+                            + Add to series
+                          </div>
+                        )}
                       </div>
                       <div className="p-2.5 flex-1 flex flex-col">
                         <h3 className="text-[13px] font-medium line-clamp-2 leading-snug">
@@ -841,6 +1022,12 @@ export default function LibraryView({
 
               const b = item.book;
               const isSel = selectedBookIds.has(b.bookId);
+              const isBeingDragged = draggedBookId === b.bookId;
+              const isDropTarget =
+                !activeSeriesId &&
+                draggedBookId !== null &&
+                draggedBookId !== b.bookId &&
+                dropTargetId === `book:${b.bookId}`;
               const pct =
                 b.totalChapters > 0 && (b.currentChapterIndex || 0) > 0
                   ? Math.min(100, Math.round((((b.currentChapterIndex || 0) + 1) / b.totalChapters) * 100))
@@ -849,8 +1036,35 @@ export default function LibraryView({
               return (
                 <div
                   key={b.bookId}
-                  className={`group rounded-xl overflow-hidden ar-card relative h-full flex flex-col ${
+                  draggable={!multiSelect}
+                  onDragStart={(e) => {
+                    if (multiSelect) return;
+                    setDraggedBookId(b.bookId);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', b.bookId);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedBookId(null);
+                    setDropTargetId(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (!draggedBookId || draggedBookId === b.bookId || activeSeriesId) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDropTargetId(`book:${b.bookId}`);
+                  }}
+                  onDragLeave={() =>
+                    setDropTargetId((cur) => (cur === `book:${b.bookId}` ? null : cur))
+                  }
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleBookDropOnBook(b);
+                  }}
+                  className={`group rounded-xl overflow-hidden ar-card relative h-full flex flex-col transition ${
                     isSel ? 'ring-1 ring-[var(--accent)]' : ''
+                  } ${isBeingDragged ? 'opacity-45 scale-[0.98]' : ''} ${
+                    isDropTarget ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]' : ''
                   }`}
                 >
                   <button
@@ -878,6 +1092,7 @@ export default function LibraryView({
                         alt={b.title}
                         loading="lazy"
                         decoding="async"
+                        draggable={false}
                         className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
                       />
                       {b.volumeNumber && (
@@ -885,7 +1100,12 @@ export default function LibraryView({
                           Vol. {b.volumeNumber}
                         </span>
                       )}
-                      {pct > 0 && (
+                      {isDropTarget && (
+                        <div className="absolute inset-x-0 bottom-0 py-1.5 px-2 bg-black/85 text-white text-[10px] font-semibold text-center">
+                          Drop to create series
+                        </div>
+                      )}
+                      {pct > 0 && !isDropTarget && (
                         <div className="absolute bottom-0 inset-x-0 h-[3px] bg-black/50">
                           <div
                             className="h-full"
@@ -987,7 +1207,11 @@ export default function LibraryView({
           <div className="pt-2 text-center">
             <p className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[var(--text-dim)] px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)]">
               <Upload className="w-3 h-3 shrink-0" />
-              <span>Drop <code className="font-mono">.epub</code> files or folders anywhere to import · 100% local &amp; private</span>
+              <span>
+                {activeSeriesObj
+                  ? `Drag a book to the bottom zone or back arrow to remove from "${activeSeriesObj.name}"`
+                  : 'Drop .epub files or folders (subfolders auto-group into series) · Drag a book onto another to create a series'}
+              </span>
             </p>
             <p className="sm:hidden text-[11px] text-[var(--text-dim)]">
               100% local &amp; private · Tap + to import an EPUB
@@ -995,6 +1219,31 @@ export default function LibraryView({
           </div>
         )}
       </main>
+
+      {/* Drag-to-Remove Drop Bar (appears when dragging a book inside a series view) */}
+      {activeSeriesObj && draggedBookId && (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            setDropTargetId('__remove_bar__');
+          }}
+          onDragLeave={() => setDropTargetId((cur) => (cur === '__remove_bar__' ? null : cur))}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handleBookDropToRemove();
+          }}
+          className={`fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-2xl border-2 border-dashed text-xs font-semibold flex items-center gap-2.5 transition shadow-2xl ${
+            dropTargetId === '__remove_bar__'
+              ? 'bg-rose-600 text-white border-rose-300 scale-105'
+              : 'bg-[var(--surface)] text-[var(--text)] border-rose-400/60'
+          }`}
+        >
+          <FolderMinus className="w-4 h-4 shrink-0" />
+          <span>Drop here to remove from &ldquo;{activeSeriesObj.name}&rdquo;</span>
+        </div>
+      )}
 
       {/* Mobile Import FAB */}
       <button
@@ -1194,22 +1443,224 @@ export default function LibraryView({
                 Create
               </button>
             </div>
-            <div className="space-y-2 max-h-56 overflow-y-auto">
-              {seriesList.map((s) => (
-                <div
-                  key={s.id}
-                  className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex justify-between items-center text-xs"
-                >
-                  <span className="truncate pr-2">{s.name}</span>
-                  <button
-                    onClick={() => onDeleteSeries(s.id)}
-                    aria-label={`Delete series ${s.name}`}
-                    className="text-[var(--text-dim)] hover:text-rose-400"
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {seriesList.length === 0 && (
+                <p className="text-xs text-[var(--text-dim)] text-center py-4">
+                  No series yet. Create one above, import a folder, or drag one book onto another.
+                </p>
+              )}
+              {seriesList.map((s) => {
+                const count = books.filter((b) => b.seriesId === s.id).length;
+                const isEditing = editingSeriesId === s.id;
+                return (
+                  <div
+                    key={s.id}
+                    className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex justify-between items-center gap-2 text-xs"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                    {isEditing ? (
+                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                        <input
+                          autoFocus
+                          value={editingSeriesDraft}
+                          onChange={(e) => setEditingSeriesDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && editingSeriesDraft.trim()) {
+                              onRenameSeries(s.id, editingSeriesDraft.trim());
+                              setEditingSeriesId(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingSeriesId(null);
+                            }
+                          }}
+                          className="flex-1 min-w-0 ar-input px-2 py-1 rounded-lg text-xs"
+                        />
+                        <button
+                          onClick={() => {
+                            if (editingSeriesDraft.trim()) onRenameSeries(s.id, editingSeriesDraft.trim());
+                            setEditingSeriesId(null);
+                          }}
+                          aria-label="Save name"
+                          className="p-1 rounded-lg ar-btn-accent"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => {
+                            setActiveSeriesId(s.id);
+                            setSeriesModalOpen(false);
+                          }}
+                          className="flex-1 min-w-0 text-left truncate hover:underline"
+                        >
+                          <span className="font-medium">{s.name}</span>
+                          <span className="ml-1.5 text-[10px] font-mono text-[var(--text-dim)]">
+                            ({count})
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => {
+                              setEditingSeriesId(s.id);
+                              setEditingSeriesDraft(s.name);
+                            }}
+                            aria-label={`Rename series ${s.name}`}
+                            className="p-1 text-[var(--text-dim)] hover:text-[var(--text)]"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              onDeleteSeries(s.id);
+                              if (activeSeriesId === s.id) setActiveSeriesId(null);
+                            }}
+                            aria-label={`Delete series ${s.name}`}
+                            className="p-1 text-[var(--text-dim)] hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-Created Series Rename Prompt (right after dragging Book A onto Book B!) */}
+      {renamePromptSeries && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Name New Series"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setRenamePromptSeries(null)}
+          />
+          <div className="relative z-10 w-80 max-w-full p-5 rounded-2xl ar-surface-elevated space-y-3 text-sm">
+            <div className="flex justify-between items-center">
+              <span className="font-semibold">New Series Created</span>
+              <button
+                onClick={() => setRenamePromptSeries(null)}
+                aria-label="Close"
+                className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-muted)]">
+              Auto-named from both books — edit if you&apos;d like:
+            </p>
+            <input
+              autoFocus
+              value={renamePromptDraft}
+              onChange={(e) => setRenamePromptDraft(e.target.value)}
+              onFocus={(e) => e.target.select()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && renamePromptDraft.trim()) {
+                  onRenameSeries(renamePromptSeries.id, renamePromptDraft.trim());
+                  setRenamePromptSeries(null);
+                } else if (e.key === 'Escape') {
+                  setRenamePromptSeries(null);
+                }
+              }}
+              className="w-full ar-input px-3 py-2 rounded-xl text-xs"
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                onClick={() => setRenamePromptSeries(null)}
+                className="px-3 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs"
+              >
+                Keep
+              </button>
+              <button
+                onClick={() => {
+                  if (renamePromptDraft.trim()) {
+                    onRenameSeries(renamePromptSeries.id, renamePromptDraft.trim());
+                  }
+                  setRenamePromptSeries(null);
+                }}
+                className="px-3.5 py-1.5 rounded-lg ar-btn-accent text-xs font-semibold"
+              >
+                Save Name
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Books in Active Series Modal */}
+      {addBooksSeriesOpen && activeSeriesObj && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Books in Series"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setAddBooksSeriesOpen(false)}
+          />
+          <div className="relative z-10 w-96 max-w-full p-5 rounded-2xl ar-surface-elevated space-y-3 text-sm">
+            <div className="flex justify-between items-center">
+              <span className="font-semibold truncate pr-2">Books in &ldquo;{activeSeriesObj.name}&rdquo;</span>
+              <button
+                onClick={() => setAddBooksSeriesOpen(false)}
+                aria-label="Close"
+                className="p-1 rounded-lg hover:bg-[var(--chip-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Toggle books to add or remove them from this series:
+            </p>
+            <div className="max-h-72 overflow-y-auto space-y-1.5">
+              {books.map((bk) => {
+                const inSeries = bk.seriesId === activeSeriesObj.id;
+                return (
+                  <label
+                    key={bk.bookId}
+                    className="p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex items-center gap-2.5 cursor-pointer hover:border-[var(--border-strong)] text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={inSeries}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          const nextVol = bk.volumeNumber ?? books.filter((x) => x.seriesId === activeSeriesObj.id).length + 1;
+                          onAssignBookToSeries(bk, activeSeriesObj.id, nextVol);
+                        } else {
+                          onAssignBookToSeries(bk, null, bk.volumeNumber);
+                        }
+                      }}
+                      className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium truncate">{bk.title}</p>
+                      <p className="text-[10px] text-[var(--text-dim)] truncate">
+                        {bk.author}
+                        {bk.seriesId && bk.seriesId !== activeSeriesObj.id
+                          ? ` · in ${seriesList.find((s) => s.id === bk.seriesId)?.name || 'other series'}`
+                          : ''}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                onClick={() => setAddBooksSeriesOpen(false)}
+                className="px-4 py-1.5 rounded-lg ar-btn-accent text-xs font-semibold"
+              >
+                Done
+              </button>
             </div>
           </div>
         </div>
@@ -1267,7 +1718,7 @@ export default function LibraryView({
                 className="w-full ar-input px-3 py-2 rounded-xl text-xs"
               />
             </label>
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <button
                 onClick={() => {
                   onAssignBookToSeries(
@@ -1281,6 +1732,18 @@ export default function LibraryView({
               >
                 Save Volume
               </button>
+              {assignSeriesBook.seriesId && (
+                <button
+                  onClick={() => {
+                    onAssignBookToSeries(assignSeriesBook, null, assignSeriesBook.volumeNumber);
+                    setAssignSeriesBook(null);
+                  }}
+                  className="px-3 py-2 rounded-xl border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs flex items-center gap-1"
+                  title="Remove this book from its series"
+                >
+                  <FolderMinus className="w-3.5 h-3.5" /> Remove
+                </button>
+              )}
               <button
                 onClick={() => {
                   onDeleteBooks([assignSeriesBook.bookId]);
