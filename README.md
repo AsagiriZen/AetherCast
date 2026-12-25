@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.jpg" alt="AetherReads — Full-Cast EPUB Reader" width="100%" />
+  <img src="docs/images/banner.svg" alt="AetherReads — Full-Cast EPUB Reader" width="100%" />
 </p>
 
 <h1 align="center">AetherReads</h1>
@@ -22,7 +22,7 @@
 ## Preview
 
 <p align="center">
-  <img src="docs/images/reader-showcase.jpg" alt="AetherReads Desktop Book Spread and Mobile Scrolled Reader Showcase" width="100%" />
+  <img src="docs/images/reader-showcase.svg" alt="AetherReads Desktop Book Spread and Mobile Scrolled Reader Preview" width="100%" />
 </p>
 
 ---
@@ -30,24 +30,8 @@
 ## Full-Cast Audio Pipeline
 
 <p align="center">
-  <img src="docs/images/audio-studio.jpg" alt="AetherReads Full-Cast Audio Pipeline — EPUB to Multi-Voice TTS, Foley SFX, Ambient Soundscapes, and Master Audio" width="100%" />
+  <img src="docs/images/audio-studio.svg" alt="AetherReads Client-Side Audio Pipeline" width="100%" />
 </p>
-
-```mermaid
-flowchart LR
-    A["EPUB File (OPFS)"] --> B["foliate-js + @zip.js/zip.js"]
-    B --> C["Chapter Segments"]
-    C --> D["BYOK LLM / Local Heuristic<br/>(ACTIVE_PAIR + Scene Memory)"]
-    D --> E["Character Voice Cast<br/>(IndexedDB / Dexie)"]
-    D --> F["Scene Environment<br/>(12 Ambient Profiles)"]
-    E --> G["TTS Worker / Gemini TTS<br/>(Phonon / Kokoro / Orpheus)"]
-    F --> H["Ambient Soundscapes"]
-    C --> I["CC0 Foley SFX Engine"]
-    G --> J["Acoustic FX + OfflineAudioContext<br/>(Thought Echo / Box & Deity Reverb)"]
-    H --> K["AudioContext / OPFS WAV"]
-    I --> K
-    J --> K
-```
 
 ---
 
