@@ -1989,7 +1989,7 @@ export default function SettingsView({
                     title: 'Accessibility',
                     items: [
                       { key: 'disableDrawerSwipe' as const, label: 'Disable drawer swipe while reading' },
-                      { key: 'keepScreenAwake' as const, label: 'Keep screen awake (Wake Lock)' },
+                      { key: 'keepScreenAwake' as const, label: 'Keep screen awake always (incl. audio reading)' },
                       { key: 'openLastBookOnLaunch' as const, label: 'Open last book on launch' }
                     ]
                   },
@@ -2004,6 +2004,19 @@ export default function SettingsView({
                   <section key={grp.title} className="p-5 rounded-2xl ar-surface space-y-3 text-xs">
                     <SectionHeading title={grp.title} />
                     <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border)] divide-y divide-[var(--border)]">
+                      {grp.title === 'Accessibility' && (
+                        <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                          <span>Keep screen awake while auto-scrolling</span>
+                          <input
+                            type="checkbox"
+                            checked={appSettings.keepAwakeDuringAutoScroll !== false}
+                            onChange={(e) =>
+                              setAppSettings((s) => ({ ...s, keepAwakeDuringAutoScroll: e.target.checked }))
+                            }
+                            className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                          />
+                        </label>
+                      )}
                       {grp.title === 'Advanced' && (
                         <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
                           <span>Remember audio &amp; font settings per book</span>

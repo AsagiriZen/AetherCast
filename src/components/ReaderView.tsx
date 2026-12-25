@@ -1090,21 +1090,41 @@ export default function ReaderView({
   const requestWakeLock = useCallback(async () => {
     try {
       if (navigator.wakeLock && !wakeLockRef.current) {
-        wakeLockRef.current = await navigator.wakeLock.request('screen');
+        const sentinel = await navigator.wakeLock.request('screen');
+        sentinel.addEventListener?.('release', () => {
+          if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+        });
+        wakeLockRef.current = sentinel;
       }
     } catch {
       // Ignore
     }
   }, []);
 
+  const shouldHoldWakeLock =
+    !!appSettings.keepScreenAwake ||
+    (autoScrollActive && !autoScrollPaused && !isSpreadMode && appSettings.keepAwakeDuringAutoScroll !== false);
+
   useEffect(() => {
-    if (appSettings.keepScreenAwake) requestWakeLock();
-    else if (!autoScrollActive) releaseWakeLock();
-  }, [appSettings.keepScreenAwake, autoScrollActive, requestWakeLock, releaseWakeLock]);
+    if (shouldHoldWakeLock) requestWakeLock();
+    else releaseWakeLock();
+  }, [shouldHoldWakeLock, requestWakeLock, releaseWakeLock]);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && shouldHoldWakeLock) {
+        requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      releaseWakeLock();
+    };
+  }, [shouldHoldWakeLock, requestWakeLock, releaseWakeLock]);
 
   useEffect(() => {
     if (!autoScrollActive || autoScrollPaused || isSpreadMode) return;
-    requestWakeLock();
     lastFrameTimeRef.current = performance.now();
     let rafId: number;
     const tick = (now: number) => {
@@ -1129,9 +1149,8 @@ export default function ReaderView({
     rafId = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafId);
-      if (!appSettings.keepScreenAwake) releaseWakeLock();
     };
-  }, [autoScrollActive, autoScrollPaused, autoScrollSpeed, isSpreadMode, chapterIndex, activeBook.totalChapters, appSettings.keepScreenAwake, requestWakeLock, releaseWakeLock, setChapterIndex]);
+  }, [autoScrollActive, autoScrollPaused, autoScrollSpeed, isSpreadMode, chapterIndex, activeBook.totalChapters, setChapterIndex]);
 
   const handleManualScrollOverride = () => {
     if (ttsActive && !programmaticScrollRef.current) {
@@ -2710,11 +2729,15 @@ export default function ReaderView({
         );
       })()}
 
-      {/* Auto-Scroll Floating Pill (Infinite Scroll Mode) */}
+      {/* Auto-Scroll Floating Pill (Infinite Scroll Mode — hides cleanly with reader UI until tapped!) */}
       {autoScrollActive && !isSpreadMode && (
         <div
           data-interactive="true"
-          className="fixed bottom-20 right-4 z-40 px-3.5 py-2 rounded-full bg-[#212121]/90 text-white shadow-xl border border-white/10 flex items-center gap-2 text-xs"
+          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 px-3.5 py-2 rounded-full ar-mini-player text-[var(--text)] flex items-center gap-2 text-xs transition-all duration-200 ${
+            chromeVisible
+              ? 'opacity-100 translate-y-0'
+              : 'opacity-0 translate-y-3 pointer-events-none'
+          }`}
         >
           <button
             aria-label={autoScrollPaused ? 'Resume auto-scroll' : 'Pause auto-scroll'}
@@ -2731,7 +2754,7 @@ export default function ReaderView({
             max="10"
             value={autoScrollSpeed}
             onChange={(e) => setAutoScrollSpeed(Number(e.target.value))}
-            className="w-20 accent-[#F07178]"
+            className="w-20 accent-[var(--accent)]"
           />
           <button onClick={() => setAutoScrollSpeed((s) => Math.min(10, s + 1))} className="px-1 font-bold">+</button>
           <button onClick={() => setAutoScrollActive(false)} aria-label="Close auto-scroll" className="p-1 opacity-70 hover:opacity-100">

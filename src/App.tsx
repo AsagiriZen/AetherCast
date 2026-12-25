@@ -126,6 +126,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   confirmWebLinks: true,
   disableDrawerSwipe: false,
   keepScreenAwake: false,
+  keepAwakeDuringAutoScroll: true,
   openLastBookOnLaunch: false,
   showSeriesInDrawer: true,
   useBookWidePageIndicator: true,

@@ -308,6 +308,7 @@ export interface AppSettings {
   confirmWebLinks: boolean;
   disableDrawerSwipe: boolean;
   keepScreenAwake: boolean;
+  keepAwakeDuringAutoScroll?: boolean;
   openLastBookOnLaunch: boolean;
   showSeriesInDrawer: boolean;
   useBookWidePageIndicator: boolean;

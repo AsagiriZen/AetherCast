@@ -107,7 +107,43 @@ export default function LibraryView({
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [assignSeriesBook, setAssignSeriesBook] = useState<BookRecord | null>(null);
   const [assignVolDraft, setAssignVolDraft] = useState<string>('');
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    target: { kind: 'book'; book: BookRecord } | { kind: 'series'; series: SeriesRecord };
+  } | null>(null);
   const [focusedIdx, setFocusedIdx] = useState(0);
+
+  const openContextMenu = (
+    e: React.MouseEvent,
+    target: { kind: 'book'; book: BookRecord } | { kind: 'series'; series: SeriesRecord }
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 212;
+    const menuH = 220;
+    const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX));
+    const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY));
+    setContextMenu({ x, y, target });
+  };
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('blur', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -968,6 +1004,7 @@ export default function LibraryView({
                     }}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => setActiveSeriesId(item.series.id)}
+                    onContextMenu={(e) => openContextMenu(e, { kind: 'series', series: item.series })}
                     onDragOver={(e) => {
                       if (!draggedBookId) return;
                       e.preventDefault();
@@ -1037,6 +1074,7 @@ export default function LibraryView({
                 <div
                   key={b.bookId}
                   draggable={!multiSelect}
+                  onContextMenu={(e) => openContextMenu(e, { kind: 'book', book: b })}
                   onDragStart={(e) => {
                     if (multiSelect) return;
                     setDraggedBookId(b.bookId);
@@ -1152,6 +1190,7 @@ export default function LibraryView({
               return (
                 <div
                   key={b.bookId}
+                  onContextMenu={(e) => openContextMenu(e, { kind: 'book', book: b })}
                   className="p-2.5 rounded-2xl ar-card flex items-center gap-3 hover:border-[var(--border-strong)] transition"
                 >
                   <button
@@ -1663,6 +1702,124 @@ export default function LibraryView({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Right-Click Context Menu (Book & Series Cards) */}
+      {contextMenu && (
+        <div
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-[90] w-[208px] py-1.5 rounded-xl ar-surface-elevated text-[var(--text)] text-xs space-y-0.5"
+          role="menu"
+        >
+          {contextMenu.target.kind === 'book' ? (() => {
+            const b = contextMenu.target.book;
+            return (
+              <>
+                <div className="px-3 py-1 text-[10px] font-medium text-[var(--text-dim)] truncate border-b border-[var(--border)] mb-1">
+                  {b.title}
+                </div>
+                <button
+                  onClick={() => { onOpenBook(b); setContextMenu(null); }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Open / Read
+                </button>
+                <button
+                  onClick={() => {
+                    setAssignSeriesBook(b);
+                    setAssignVolDraft(b.volumeNumber ? String(b.volumeNumber) : '');
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Folder className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Series / Volume…
+                </button>
+                {b.seriesId && (
+                  <button
+                    onClick={() => {
+                      onAssignBookToSeries(b, null, b.volumeNumber);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                  >
+                    <FolderMinus className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Remove from Series
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setMultiSelect(true);
+                    setSelectedBookIds((prev) => new Set(prev).add(b.bookId));
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <CheckSquare className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Select Multiple
+                </button>
+                <div className="my-1 border-t border-[var(--border)]" />
+                <button
+                  onClick={() => {
+                    const ok = window.confirm(`Delete "${b.title}" from your library? This also removes its cached audio.`);
+                    if (ok) onDeleteBooks([b.bookId]);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Book
+                </button>
+              </>
+            );
+          })() : (() => {
+            const s = contextMenu.target.series;
+            return (
+              <>
+                <div className="px-3 py-1 text-[10px] font-medium text-[var(--text-dim)] truncate border-b border-[var(--border)] mb-1">
+                  {s.name}
+                </div>
+                <button
+                  onClick={() => { setActiveSeriesId(s.id); setContextMenu(null); }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Folder className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Open Series
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSeriesId(s.id);
+                    setEditingSeriesId(s.id);
+                    setEditingSeriesDraft(s.name);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Rename Series
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSeriesId(s.id);
+                    setAddBooksSeriesOpen(true);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Add / Edit Books
+                </button>
+                <div className="my-1 border-t border-[var(--border)]" />
+                <button
+                  onClick={() => {
+                    if (window.confirm(`Delete series "${s.name}"? All books will stay safely in your Library.`)) {
+                      onDeleteSeries(s.id);
+                      if (activeSeriesId === s.id) setActiveSeriesId(null);
+                    }
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Series
+                </button>
+              </>
+            );
+          })()}
         </div>
       )}
 
