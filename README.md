@@ -1,12 +1,53 @@
-# AetherReads
+<p align="center">
+  <img src="docs/images/banner.jpg" alt="AetherReads — Full-Cast EPUB Reader" width="100%" />
+</p>
 
-A **100% static, client-side full-cast EPUB reader** built for 1,000+ chapter web novels. No backend server, no accounts, and no cloud database — your books, API keys, highlights, cast presets, and cached audio stay strictly in your browser.
+<h1 align="center">AetherReads</h1>
 
-![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+<p align="center">
+  A <strong>100% static, client-side full-cast EPUB reader</strong> built for 1,000+ chapter web novels.<br />
+  No backend server, no accounts, and no cloud database — your books, API keys, highlights, cast presets, and cached audio stay strictly in your browser.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React" />
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" />
+</p>
+
+---
+
+## Preview
+
+<p align="center">
+  <img src="docs/images/reader-showcase.jpg" alt="AetherReads Desktop Book Spread and Mobile Scrolled Reader Showcase" width="100%" />
+</p>
+
+---
+
+## Full-Cast Audio Pipeline
+
+<p align="center">
+  <img src="docs/images/audio-studio.jpg" alt="AetherReads Full-Cast Audio Pipeline — EPUB to Multi-Voice TTS, Foley SFX, Ambient Soundscapes, and Master Audio" width="100%" />
+</p>
+
+```mermaid
+flowchart LR
+    A["EPUB File (OPFS)"] --> B["foliate-js + @zip.js/zip.js"]
+    B --> C["Chapter Segments"]
+    C --> D["BYOK LLM / Local Heuristic<br/>(ACTIVE_PAIR + Scene Memory)"]
+    D --> E["Character Voice Cast<br/>(IndexedDB / Dexie)"]
+    D --> F["Scene Environment<br/>(12 Ambient Profiles)"]
+    E --> G["TTS Worker / Gemini TTS<br/>(Phonon / Kokoro / Orpheus)"]
+    F --> H["Ambient Soundscapes"]
+    C --> I["CC0 Foley SFX Engine"]
+    G --> J["Acoustic FX + OfflineAudioContext<br/>(Thought Echo / Box & Deity Reverb)"]
+    H --> K["AudioContext / OPFS WAV"]
+    I --> K
+    J --> K
+```
 
 ---
 
