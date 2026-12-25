@@ -57,6 +57,7 @@ export function supportsThinkingBudget(modelId: string): boolean {
 
 export function supportsSpeechMetadata(modelId: string): boolean {
   const s = modelId.toLowerCase();
+  if (s.includes('3.1-')) return false;
   return s.includes('gemini-3.8') || s.includes('gemini-3.');
 }
 

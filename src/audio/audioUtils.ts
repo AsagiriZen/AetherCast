@@ -402,25 +402,27 @@ export interface MergedPlaybackOptions {
   kwangStyle?: SfxOptions['kwangStyle'];
 }
 
-// Find cleanest low-energy silence split points inside a TTS waveform near each cumulative char ratio.
-// Enables splicing real CC0 Foley SFX & per-line thought/box/deity FX into a SINGLE Gemini API call!
+// Find cleanest sustained silence-valley split points inside a TTS waveform near each cumulative char ratio.
+// Uses a smoothed 80 ms energy window (matching Gemini `\n\n` paragraph breaks) instead of a tiny 15 ms dip
+// so we never cut inside a consonant/comma and never splice boxes/SFX before dialogue finishes!
 export function findSilenceSplitPoints(
   pcm: Float32Array,
   sampleRate: number,
   targetRatios: number[],
-  windowRatio = 0.14
+  windowRatio = 0.16
 ): number[] {
   const n = pcm.length;
   if (n === 0 || targetRatios.length === 0) return [];
-  const frameLen = Math.max(64, Math.round(sampleRate * 0.015)); // 15 ms RMS window
-  const minGap = Math.max(frameLen * 2, Math.round(sampleRate * 0.08)); // At least 80 ms per slice
+  const stepLen = Math.max(64, Math.round(sampleRate * 0.015)); // 15 ms hop
+  const winLen = Math.max(stepLen * 2, Math.round(sampleRate * 0.085)); // 85 ms sustained pause window!
+  const minGap = Math.max(winLen * 2, Math.round(sampleRate * 0.16)); // At least 160 ms per slice
   const points: number[] = [];
   let prev = 0;
 
   for (let i = 0; i < targetRatios.length; i++) {
     const r = Math.max(0.02, Math.min(0.98, targetRatios[i]));
     const center = Math.round(r * n);
-    const halfWin = Math.round(Math.max(sampleRate * 0.25, windowRatio * n));
+    const halfWin = Math.round(Math.max(sampleRate * 0.35, windowRatio * n));
     const lo = Math.max(prev + minGap, center - halfWin);
     const hi = Math.min(n - minGap, center + halfWin);
     if (lo >= hi) {
@@ -432,16 +434,16 @@ export function findSilenceSplitPoints(
 
     let bestPos = center;
     let bestScore = Infinity;
-    for (let pos = lo; pos <= hi; pos += frameLen) {
+    for (let pos = lo; pos <= hi; pos += stepLen) {
       let sum = 0;
-      const end = Math.min(n, pos + frameLen);
+      const end = Math.min(n, pos + winLen);
       for (let k = pos; k < end; k++) {
         const s = pcm[k];
         sum += s * s;
       }
       const rms = Math.sqrt(sum / Math.max(1, end - pos));
-      // Mild distance preference so we pick the quietest natural pause near the expected ratio
-      const distPenalty = (Math.abs(pos - center) / Math.max(1, halfWin)) * 0.008;
+      // Strong bonus for true sustained paragraph silence vs tiny word gaps
+      const distPenalty = (Math.abs(pos - center) / Math.max(1, halfWin)) * 0.015;
       const score = rms + distPenalty;
       if (score < bestScore) {
         bestScore = score;
@@ -640,11 +642,14 @@ export function buildMergedPlaybackGroups(
         continue;
       }
       // 3rd+ speaker interjection inside an active 2-speaker Gemini group:
-      // route to local TTS (Phonon/Kokoro) so Gemini stays at 1 single call with zero pause!
+      // route SHORT non-box interjections to local TTS (Phonon/Kokoro) so Gemini stays at 1 call.
+      // NEVER demote boxed dialogue ([...]) or long speeches (>120 chars) like Yuan Li's monologues to local TTS!
       if (
         overflowLocalSpeaker &&
         allowMultiSpeaker &&
         speakers.size >= 2 &&
+        !segIsBox &&
+        seg.text.length <= 120 &&
         grpOverflowStreak < MAX_OVERFLOW_STREAK &&
         grpOverflowChars + seg.text.length <= MAX_OVERFLOW_CHARS
       ) {

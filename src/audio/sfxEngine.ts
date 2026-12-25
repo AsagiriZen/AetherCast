@@ -62,7 +62,8 @@ export type SfxKind =
   | 'roar'
   | 'growl'
   | 'breath'
-  | 'grunt';
+  | 'grunt'
+  | 'magic';
 
 export interface SfxMatch {
   kind: SfxKind;
@@ -122,7 +123,8 @@ const SAMPLE_POOLS: Record<SfxKind, string[]> = {
   roar: ['roar_1.ogg'],
   growl: ['growl_1.ogg', 'growl_2.ogg'],
   breath: ['breath_1.ogg'],
-  grunt: [] // Disabled: let TTS perform grunts naturally
+  grunt: [], // Disabled: let TTS perform grunts naturally
+  magic: ['summon_1.ogg']
 };
 
 const LAUGH_CTX_RE = /\b(?:laugh|laughed|laughing|laughs|chuckle|chuckled|grin|grinned|grinning|smile|smiled|smirk|smirked|snicker|cackle|cackled|mock|mocking|amused|evil\s+laugh|voice)\b/i;
@@ -168,7 +170,7 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
 
   // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash") — allow unambiguous KR/EN onomatopoeia!
   const hasSfxPunct = /[!…~]|\.{2,}/.test(inner);
-  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|ku+w?a+n?g|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+)$/i;
+  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|ku+w?a+n?g|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+|squirm|wriggle|squish|squelch|slither)$/i;
   if (words.length === 1 && !hasSfxPunct && !unambiguousSfxWord.test(words[0])) return null;
 
   const repeats = Math.min(4, Math.max(1, words.length));
@@ -212,7 +214,10 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
     return { kind: 'boom', repeats: 1 };
   }
 
-  // Lightning / ice crackle / flame / flash / energy hum / weather
+  // Lightning / ice crackle / flame / flash / energy hum / magic summon / weather
+  if (allMatch(/^(?:summon|conjure|enchant|shimmer|humm?)$/i) && hasSfxPunct) {
+    return { kind: 'magic', repeats: 1 };
+  }
   if (allMatch(/^(?:crackle|kwa-?(?:ji)+j?i*k|kwa-?chi(?:ji)*j?i*k|ch+i{3,}|zz+t|bzz+|z+a+p+)$/i)) {
     if (ICE_CTX_RE.test(ctx)) return { kind: 'ice', repeats: 1 };
     return { kind: 'lightning', repeats: Math.min(2, repeats) };
@@ -315,8 +320,10 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
     return { kind: /\b(?:punch|kick|hit|fist|palm|blow|body|chest)\b/i.test(ctx) ? 'hit_heavy' : 'thud', repeats: Math.min(3, repeats) };
   }
 
-  // Water / liquid / bell / gong
-  if (allMatch(/^(?:squelch|slurp|splurch|goo|ooze)$/i)) return { kind: 'slime', repeats: 1 };
+  // Water / liquid / squirm / bell / gong
+  if (allMatch(/^(?:squirm(?:s|ed|ing)?|wriggle(?:s|d|ing)?|slither(?:s|ed|ing)?|squish(?:y|ed)?|squelch|slurp|splurch|goo|ooze)$/i)) {
+    return { kind: 'slime', repeats: Math.min(2, repeats) };
+  }
   if (allMatch(/^(?:bubble|blub|glug|gurgle)$/i)) return { kind: 'bubble', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:splash|splat|pukwak|puhwak|gush|sploosh)$/i)) {
     if (/\b(?:punch|hit|struck|fist|body|head)\b/i.test(ctx) && !WET_CTX_RE.test(ctx)) {
@@ -574,6 +581,7 @@ export const SFX_CATALOG: SfxCatalogEntry[] = [
   { kind: 'rumble', category: 'elements', label: 'Rumble (Muffled Sub Drop)', triggers: 'kugugugu, kugugung, kururung, kugung, rumble, grumble', contextNote: 'Skipped near laugh/chuckle/cackle so TTS performs laughs', files: SAMPLE_POOLS.rumble },
   { kind: 'thunder', category: 'elements', label: 'Thunder (Layered)', triggers: 'kwarurung, kururung, thunder', contextNote: 'Layers lightning crack + thunder roll', files: SAMPLE_POOLS.thunder },
   { kind: 'lightning', category: 'elements', label: 'Lightning / Spark', triggers: 'crackle, kwajijik, kwachijik, chiii, zzt, bzz, zap, kiririk, whirr, buzz, paat/flash (bolt)', files: SAMPLE_POOLS.lightning },
+  { kind: 'magic', category: 'elements', label: 'Magic / Summon', triggers: 'summon!, conjure!, enchant!, shimmer!, hum! (standalone cue)', files: SAMPLE_POOLS.magic },
   { kind: 'fire', category: 'elements', label: 'Fire / Flame', triggers: 'hwaruruk, hururuk, blaze, fwoosh/paat/flash (fire/flame)', files: SAMPLE_POOLS.fire },
   { kind: 'ice', category: 'elements', label: 'Ice Crack', triggers: 'freeze, frost, crackle/kwajijik/kwaduduk (ice/frost)', files: SAMPLE_POOLS.ice },
   { kind: 'rain', category: 'elements', label: 'Rain', triggers: 'pitter, patter, drizzle, rain', files: SAMPLE_POOLS.rain },

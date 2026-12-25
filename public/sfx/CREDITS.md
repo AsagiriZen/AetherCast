@@ -93,3 +93,4 @@ All audio clips in this directory are sourced from [Robj1925/free-sfx-library](h
 | `water_drops.ogg` | `sounds/redeclipse-ambience/water_drops.ogg` | 107.9 KB |
 | `ominous.ogg` | `sounds/redeclipse-ambience/ominous.ogg` | 506.7 KB |
 | `loop_water_02.ogg` | `sounds/lavender-cc0-sounds/40-cc0-water-splash-slime-sfx/loop_water_02.ogg` | 263.1 KB |
+| `summon_1.ogg` | `sounds/plinkfx/magic/summon-1.ogg` | 26.5 KB |

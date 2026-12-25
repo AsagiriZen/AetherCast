@@ -392,8 +392,8 @@ function findSubjectCharacterInText(
 ): string {
   if (!ctx) return '';
   const verbRe = new RegExp(`^\\s+(?:[^.!?]{0,28})?\\b${ATTRIBUTION_SPEECH_VERBS}\\b`, 'i');
-  const voiceRe = /^['’]s\s+(?:voice|tone|words?|murmur|whisper|roar|laugh|shout|sigh|giggle|question)/i;
-  const nonSpeakerPossRe = /^['’]s\s+(?:shouting|shout|yelling|scream|gaze|eyes?|face|attack|sword|palm|hand|aura|anger|rage|body|head|shoulders?)\b/i;
+  const voiceRe = /^['’]s\s+(?:voice|tone|words?|murmur|whisper|roar|laugh|shout|sigh|giggle|question|cry|growl|response|reply|answer|command)/i;
+  const anyPossRe = /^['’]s\b/i;
 
   const hits: Array<{ characterId: string; score: number }> = [];
   const rejectedSpans: Array<[number, number]> = [];
@@ -419,7 +419,9 @@ function findSubjectCharacterInText(
     if (m.characterId === excludedCharId) continue;
 
     const isVoiceOwner = voiceRe.test(after) && !/\b(?:at|to|hearing|heard|from)\s+$/i.test(before);
-    if (nonSpeakerPossRe.test(after) && !isVoiceOwner) {
+    // Reject ALL non-voice possessive mentions ("Kim Young-hoon's Inner Core", "Yuan Li's corpse", etc.)
+    // so merely mentioning someone's body/core/item never hijacks speaker attribution!
+    if (anyPossRe.test(after) && !isVoiceOwner) {
       rejectedSpans.push([pos, end]);
       continue;
     }

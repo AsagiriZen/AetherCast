@@ -23,7 +23,8 @@ import {
   findSilenceSplitPoints,
   modeToGeminiStyle,
   sanitizeAndFadePcm,
-  type MergedPlaybackGroup
+  type MergedPlaybackGroup,
+  type MergedSubSegment
 } from './audioUtils';
 import { PHONON_VOICE_IDS, PHONON_VOICE_REPO_BASE } from './voiceCatalog';
 import { detectContextualSfx, detectInlineSfx, renderRealSfxPcm } from './sfxEngine';
@@ -70,6 +71,7 @@ interface SynthesizedAudio {
   sampleRate: number;
   modelLabel?: string;
   fxAlreadyBaked?: boolean;
+  exactSubSegments?: MergedSubSegment[]; // Actual measured slice timings so highlight never jumps ahead of audio!
 }
 
 interface ScheduledMeta {
@@ -856,16 +858,17 @@ export class FullCastAudioEngine {
   }
 
   // Silence-anchor splicing: takes a SINGLE Gemini TTS audio buffer generated with `\n\n` pauses
-  // (and NO standalone SFX words or 3rd+ overflow speakers sent to Gemini), slices it cleanly at
-  // RMS silence valleys, applies per-slice thought/whisper/box/deity/beast FX locally, splices
-  // 3rd-speaker local Phonon/Kokoro audio (zero extra API calls!), and splices real CC0 Foley SFX!
+  // (and NO standalone SFX words or short 3rd+ overflow interjections sent to Gemini), coalesces
+  // consecutive same-FX speech runs to minimize cut points, slices cleanly at sustained 85 ms
+  // silence valleys, applies per-run FX locally, splices local overflow + CC0 Foley SFX, and
+  // returns EXACT measured sub-segment highlight ratios so audio and highlight never drift!
   private async assembleSmartSplicedAudio(
     pcm: Float32Array,
     sampleRate: number,
     group: MergedPlaybackGroup,
     prefetchedLocal?: Map<number, Float32Array>,
     offlineSignal?: AbortSignal
-  ): Promise<{ pcm: Float32Array; baked: boolean }> {
+  ): Promise<{ pcm: Float32Array; baked: boolean; exactSubSegments?: MergedSubSegment[] }> {
     const items = group.embeddedItems;
     if (!items || items.length === 0 || pcm.length === 0) {
       return { pcm, baked: false };
@@ -880,101 +883,173 @@ export class FullCastAudioEngine {
 
     const fxScale = Math.max(0, Math.min(2.0, this.config.voiceSettings.modeFxIntensity ?? 1.0));
     const fxOn = this.config.voiceSettings.modeFxEnabled !== false && fxScale > 0;
-    const resolvedFx = speechItems.map((item) => {
+    const fxForItem = (item: (typeof items)[number]) => {
       const spkInfo = this.getSpeakerInfo(item.speakerId);
       const kind = fxOn ? this.getFxKind({ mode: item.mode, speakerId: item.speakerId, isBox: item.isBox }) : 'none';
-      return { item, kind, depth: spkInfo.depth || 0 };
-    });
-    const firstFx = resolvedFx[0];
-    const allUniformFx = resolvedFx.every((r) => r.kind === firstFx.kind && r.depth === firstFx.depth);
+      return { kind, depth: spkInfo.depth || 0 };
+    };
+
+    const resolvedSpeechFx = speechItems.map((it) => fxForItem(it));
+    const firstFx = resolvedSpeechFx[0];
+    const allUniformFx = resolvedSpeechFx.every((r) => r.kind === firstFx.kind && r.depth === firstFx.depth);
     // Fast path: no SFX, no local overflow, AND every line shares identical FX/depth — let normal FX handle it.
     if (!hasSfx && !hasLocal && allUniformFx) {
       return { pcm, baked: false };
     }
 
-    // Compute cumulative char-length ratios across cloud speech items to guide silence-valley search.
-    const weights = speechItems.map((it) => Math.max(4, it.text.trim().length));
-    const totalW = weights.reduce((a, b) => a + b, 0) || 1;
-    const targetRatios: number[] = [];
-    let acc = 0;
-    for (let i = 0; i < weights.length - 1; i++) {
-      acc += weights[i];
-      targetRatios.push(acc / totalW);
+    // Coalesce consecutive cloud `speech` items (not separated by SFX/local_speech) that share
+    // the exact same FX kind & depth into ONE uncut run — slashes silence cuts & eliminates drift!
+    interface SpeechRun {
+      items: (typeof items);
+      kind: ReturnType<FullCastAudioEngine['getFxKind']>;
+      depth: number;
+      charWeight: number;
     }
-    const splits = speechItems.length > 1 ? findSilenceSplitPoints(pcm, sampleRate, targetRatios) : [];
-    const bounds = [0, ...splits, pcm.length];
+    type StitchedEntry =
+      | { kind: 'run'; runIdx: number; items: (typeof items) }
+      | { kind: 'sfx'; item: (typeof items)[number] }
+      | { kind: 'local'; item: (typeof items)[number]; origIdx: number };
 
-    const speechSlices: Float32Array[] = [];
-    for (let i = 0; i < speechItems.length; i++) {
-      const start = Math.max(0, Math.min(pcm.length, bounds[i]));
-      const end = Math.max(start, Math.min(pcm.length, bounds[i + 1]));
-      const rawSlice = sanitizeAndFadePcm(pcm.subarray(start, end), sampleRate);
-      const { item, kind, depth } = resolvedFx[i];
-      if (kind !== 'none' || depth !== 0) {
-        speechSlices.push(
-          await this.bakeAcousticFxOffline(rawSlice, sampleRate, {
-            mode: item.mode,
-            speakerId: item.speakerId,
-            isBox: item.isBox,
-            depth
-          })
-        );
-      } else {
-        speechSlices.push(this.trimEdgeSilence(rawSlice, sampleRate));
+    const speechRuns: SpeechRun[] = [];
+    const stitchedOrder: StitchedEntry[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'sfx' && item.sfxMatch) {
+        stitchedOrder.push({ kind: 'sfx', item });
+      } else if (item.kind === 'local_speech') {
+        stitchedOrder.push({ kind: 'local', item, origIdx: i });
+      } else if (item.kind === 'speech') {
+        const { kind, depth } = fxForItem(item);
+        const w = Math.max(4, item.text.trim().length);
+        const prevEntry = stitchedOrder[stitchedOrder.length - 1];
+        if (
+          prevEntry &&
+          prevEntry.kind === 'run' &&
+          speechRuns[prevEntry.runIdx].kind === kind &&
+          speechRuns[prevEntry.runIdx].depth === depth
+        ) {
+          speechRuns[prevEntry.runIdx].items.push(item);
+          speechRuns[prevEntry.runIdx].charWeight += w;
+          prevEntry.items.push(item);
+        } else {
+          const runIdx = speechRuns.length;
+          speechRuns.push({ items: [item], kind, depth, charWeight: w });
+          stitchedOrder.push({ kind: 'run', runIdx, items: [item] });
+        }
       }
     }
 
-    // Stitch cloud speech slices + local 3rd-speaker slices + CC0 Foley SFX in exact reading order!
+    // Compute cumulative char-length ratios across coalesced speech runs ONLY (far fewer cuts!)
+    const totalW = speechRuns.reduce((sum, r) => sum + r.charWeight, 0) || 1;
+    const targetRatios: number[] = [];
+    let acc = 0;
+    for (let i = 0; i < speechRuns.length - 1; i++) {
+      acc += speechRuns[i].charWeight;
+      targetRatios.push(acc / totalW);
+    }
+    const splits = speechRuns.length > 1 ? findSilenceSplitPoints(pcm, sampleRate, targetRatios) : [];
+    const bounds = [0, ...splits, pcm.length];
+
+    const runSlices: Float32Array[] = [];
+    for (let i = 0; i < speechRuns.length; i++) {
+      const start = Math.max(0, Math.min(pcm.length, bounds[i]));
+      const end = Math.max(start, Math.min(pcm.length, bounds[i + 1]));
+      const rawSlice = sanitizeAndFadePcm(pcm.subarray(start, end), sampleRate);
+      const run = speechRuns[i];
+      const leadItem = run.items[0];
+      if (run.kind !== 'none' || run.depth !== 0) {
+        runSlices.push(
+          await this.bakeAcousticFxOffline(rawSlice, sampleRate, {
+            mode: leadItem.mode,
+            speakerId: leadItem.speakerId,
+            isBox: leadItem.isBox,
+            depth: run.depth
+          })
+        );
+      } else {
+        runSlices.push(this.trimEdgeSilence(rawSlice, sampleRate));
+      }
+    }
+
+    // Stitch coalesced runs + local overflow + CC0 Foley SFX in EXACT reading order
+    // while tracking exact sample offsets for frame-accurate highlighting!
     const outChunks: Float32Array[] = [];
+    const rawSpans: Array<{ segmentIndex: number; segmentId: string; startSample: number; endSample: number }> = [];
+    let cursorSample = 0;
     const sfxGapSamples = Math.round(0.02 * sampleRate); // Tight 20 ms gap around SFX
     const speechGapSamples = Math.round(
       Math.min(0.08, Math.max(0.02, (this.config.voiceSettings.gapMs ?? 80) / 1000)) * sampleRate
     );
-    let speechCursor = 0;
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
+
+    for (let i = 0; i < stitchedOrder.length; i++) {
+      const entry = stitchedOrder[i];
       let chunk: Float32Array | null = null;
-      if (item.kind === 'sfx' && item.sfxMatch) {
-        const rendered = await renderRealSfxPcm(item.sfxMatch, this.getAudioContext(), sampleRate);
+      let spanItems: (typeof items) = [];
+
+      if (entry.kind === 'sfx') {
+        const rendered = await renderRealSfxPcm(entry.item.sfxMatch!, this.getAudioContext(), sampleRate);
         if (rendered && rendered.pcm.length > 0) chunk = rendered.pcm;
-      } else if (item.kind === 'speech') {
-        chunk = speechSlices[speechCursor++] || null;
-      } else if (item.kind === 'local_speech') {
-        let localRaw = prefetchedLocal?.get(i) || null;
+        spanItems = [entry.item];
+      } else if (entry.kind === 'run') {
+        chunk = runSlices[entry.runIdx] || null;
+        spanItems = entry.items;
+      } else if (entry.kind === 'local') {
+        let localRaw = prefetchedLocal?.get(entry.origIdx) || null;
         if (!localRaw) {
           localRaw = await this.synthLocalOverflowSlice(
-            item.text,
-            this.getSpeakerInfo(item.speakerId),
+            entry.item.text,
+            this.getSpeakerInfo(entry.item.speakerId),
             sampleRate,
             offlineSignal
           );
         }
         if (localRaw && localRaw.length > 0) {
-          const spkInfo = this.getSpeakerInfo(item.speakerId);
-          const localKind = fxOn ? this.getFxKind({ mode: item.mode, speakerId: item.speakerId, isBox: item.isBox }) : 'none';
-          const localDepth = spkInfo.depth || 0;
+          const { kind: localKind, depth: localDepth } = fxForItem(entry.item);
           chunk =
             localKind !== 'none' || localDepth !== 0
               ? await this.bakeAcousticFxOffline(localRaw, sampleRate, {
-                  mode: item.mode,
-                  speakerId: item.speakerId,
-                  isBox: item.isBox,
+                  mode: entry.item.mode,
+                  speakerId: entry.item.speakerId,
+                  isBox: entry.item.isBox,
                   depth: localDepth
                 })
               : localRaw;
         }
+        spanItems = [entry.item];
       }
+
       if (!chunk || chunk.length === 0) continue;
+      const chunkStart = cursorSample;
       outChunks.push(chunk);
-      const nextItem = items[i + 1];
-      if (nextItem) {
-        const isSfxBoundary = item.kind === 'sfx' || nextItem.kind === 'sfx';
+      cursorSample += chunk.length;
+
+      // Subdivide run duration proportionally among its own items; single items get exact sample span!
+      const weights = spanItems.map((it) => Math.max(4, it.text.trim().length));
+      const wSum = weights.reduce((a, b) => a + b, 0) || 1;
+      let subCursor = chunkStart;
+      for (let k = 0; k < spanItems.length; k++) {
+        const dur = k === spanItems.length - 1 ? chunkStart + chunk.length - subCursor : Math.round((weights[k] / wSum) * chunk.length);
+        rawSpans.push({
+          segmentIndex: spanItems[k].segmentIndex,
+          segmentId: spanItems[k].segmentId,
+          startSample: subCursor,
+          endSample: subCursor + Math.max(1, dur)
+        });
+        subCursor += dur;
+      }
+
+      const nextEntry = stitchedOrder[i + 1];
+      if (nextEntry) {
+        const isSfxBoundary = entry.kind === 'sfx' || nextEntry.kind === 'sfx';
         const gap = isSfxBoundary ? sfxGapSamples : speechGapSamples;
-        if (gap > 0) outChunks.push(new Float32Array(gap));
+        if (gap > 0) {
+          outChunks.push(new Float32Array(gap));
+          cursorSample += gap;
+        }
       }
     }
 
-    const totalLen = outChunks.reduce((sum, c) => sum + c.length, 0);
+    const totalLen = cursorSample;
     if (totalLen === 0) return { pcm, baked: false };
     const stitched = new Float32Array(totalLen);
     let off = 0;
@@ -982,7 +1057,13 @@ export class FullCastAudioEngine {
       stitched.set(c, off);
       off += c.length;
     }
-    return { pcm: stitched, baked: true };
+    const exactSubSegments: MergedSubSegment[] = rawSpans.map((sp) => ({
+      segmentIndex: sp.segmentIndex,
+      segmentId: sp.segmentId,
+      startRatio: sp.startSample / totalLen,
+      endRatio: sp.endSample / totalLen
+    }));
+    return { pcm: stitched, baked: true, exactSubSegments };
   }
 
   private getAudioContext(): AudioContext {
@@ -1797,12 +1878,13 @@ export class FullCastAudioEngine {
         const prefetchedLocal = localPrefetchPromise ? await localPrefetchPromise : undefined;
         const assembled = hasEmbedded
           ? await this.assembleSmartSplicedAudio(combined, sampleRate, group, prefetchedLocal, offlineSignal)
-          : { pcm: combined, baked: false };
+          : { pcm: combined, baked: false, exactSubSegments: undefined };
         return cacheResult({
           pcm: assembled.pcm,
           sampleRate,
           modelLabel: `${modelId} (split${localEngTag})${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`,
-          fxAlreadyBaked: assembled.baked
+          fxAlreadyBaked: assembled.baked,
+          exactSubSegments: assembled.exactSubSegments
         });
       };
 
@@ -1940,14 +2022,15 @@ export class FullCastAudioEngine {
                 const prefetchedLocal = localPrefetchPromise ? await localPrefetchPromise : undefined;
                 const assembled = hasEmbedded
                   ? await this.assembleSmartSplicedAudio(decoded.pcm, decoded.sampleRate, group, prefetchedLocal, offlineSignal)
-                  : { pcm: decoded.pcm, baked: false };
+                  : { pcm: decoded.pcm, baked: false, exactSubSegments: undefined };
                 const modeTag = hasEmbedded ? (attemptMulti ? `2-spk+splice${localEngTag}` : `1-spk+splice${localEngTag}`) : attemptMulti ? '2-spk' : '1-spk';
                 emitDiag(modeTag, modelId, 'ok', '', group.text.length);
                 const out: SynthesizedAudio = {
                   pcm: assembled.pcm,
                   sampleRate: decoded.sampleRate,
                   modelLabel: `${attemptMulti ? `${modelId} (2-spk${localEngTag})` : modelId}${allKeys.length > 1 ? ` · K${keySlot + 1}` : ''}`,
-                  fxAlreadyBaked: assembled.baked
+                  fxAlreadyBaked: assembled.baked,
+                  exactSubSegments: assembled.exactSubSegments
                 };
                 return cacheResult(out);
               }
@@ -2612,12 +2695,13 @@ export class FullCastAudioEngine {
         }
 
         const primarySeg = this.segments[group.primarySegmentIndex];
+        const activeSubSegs = synth.exactSubSegments?.length ? synth.exactSubSegments : group.subSegments;
         if (primarySeg) {
           this.scheduledQueue.push({
             groupIdx,
             segmentIndex: group.primarySegmentIndex,
             segmentId: primarySeg.segmentId,
-            subSegments: group.subSegments,
+            subSegments: activeSubSegs,
             modelLabel: synth.modelLabel,
             startAt,
             endAt
@@ -2652,8 +2736,8 @@ export class FullCastAudioEngine {
           const endMs = Math.round((this.stitchedSamples / synth.sampleRate) * 1000);
           if (primarySeg) {
             const groupDurMs = Math.max(1, endMs - startMs);
-            if (group.subSegments.length > 1) {
-              for (const sub of group.subSegments) {
+            if (activeSubSegs.length > 1) {
+              for (const sub of activeSubSegs) {
                 this.stitchedTimestamps.push({
                   segmentIndex: sub.segmentIndex,
                   segmentId: sub.segmentId,
@@ -2946,11 +3030,12 @@ export class FullCastAudioEngine {
       totalSamples += fxPcm.length;
       const endMs = Math.round((totalSamples / sampleRate) * 1000);
 
+      const activeSubSegs = synth.exactSubSegments?.length ? synth.exactSubSegments : g.subSegments;
       const primarySeg = segments[g.primarySegmentIndex];
       if (primarySeg) {
         const gDurMs = Math.max(1, endMs - startMs);
-        if (g.subSegments.length > 1) {
-          for (const sub of g.subSegments) {
+        if (activeSubSegs.length > 1) {
+          for (const sub of activeSubSegs) {
             timestamps.push({
               segmentIndex: sub.segmentIndex,
               segmentId: sub.segmentId,
