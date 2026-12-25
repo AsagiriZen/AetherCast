@@ -1369,12 +1369,12 @@ export default function ReaderView({
     />
   );
 
-  // Header icon button helper
+  // Header icon button helper (opaque solid surface in scroll mode so text never bleeds behind chrome)
   const headerClass = isSpreadMode
     ? isLightTheme
       ? 'bg-inherit text-[#4B5563]'
       : 'bg-inherit text-[#D4D4D4]'
-    : 'ar-header text-[var(--text)] shadow-sm';
+    : 'bg-[var(--bg)] border-b border-[var(--border)] text-[var(--text)]';
 
   const handleTextMouseUp = () => {
     const sel = window.getSelection();
@@ -1661,7 +1661,7 @@ export default function ReaderView({
         <div
           data-interactive="true"
           data-no-swipe="true"
-          className="fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-3 sm:left-24 z-40 w-[316px] max-w-[calc(100vw-24px)] rounded-2xl ar-surface-elevated overflow-hidden text-sm"
+          className="fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-3 sm:left-24 z-40 w-[316px] max-w-[calc(100vw-24px)] rounded-2xl ar-surface-elevated text-[var(--text)] overflow-hidden text-sm"
         >
           {/* Flow Selector: Auto / Book Spread (Screenshot UI) / Infinite Scroll */}
           <div className="p-3.5 border-b border-white/10">
@@ -1737,8 +1737,8 @@ export default function ReaderView({
                 <button
                   aria-label="Custom theme"
                   onClick={() => setCustomThemeModalOpen(true)}
-                  className={`w-9 h-9 rounded-full border-2 border-white/25 flex items-center justify-center hover:bg-white/10 ${
-                    displaySettings.theme === 'custom' ? 'ring-2 ring-[#F07178]' : ''
+                  className={`w-9 h-9 rounded-full border-2 border-[var(--border-strong)] text-[var(--text)] flex items-center justify-center hover:bg-[var(--chip-hover)] ${
+                    displaySettings.theme === 'custom' ? 'ring-2 ring-[var(--accent)]' : ''
                   }`}
                 >
                   <Palette className="w-4 h-4" />
@@ -1859,7 +1859,7 @@ export default function ReaderView({
               aria-label="Font family"
               value={displaySettings.fontFamily}
               onChange={(e) => setDisplaySettings((d) => ({ ...d, fontFamily: e.target.value }))}
-              className="w-full px-3 py-2 rounded-lg bg-[#2B2B2B] border border-white/10 text-xs outline-none"
+              className="w-full px-3 py-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] text-xs outline-none"
             >
               <option value="original">Literata / Literary Serif</option>
               <option value="'Newsreader', Georgia, serif">Newsreader Serif</option>
@@ -1872,22 +1872,22 @@ export default function ReaderView({
               ))}
             </select>
             <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-              <label className="p-2 rounded-lg bg-[#2B2B2B] flex items-center justify-between cursor-pointer">
-                <span>Bionic Reading</span>
+              <label className="p-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer">
+                <span className="truncate">Bionic Reading</span>
                 <input
                   type="checkbox"
                   checked={!!displaySettings.bionicReading}
                   onChange={(e) => setDisplaySettings((d) => ({ ...d, bionicReading: e.target.checked }))}
-                  className="accent-[#F07178]"
+                  className="accent-[var(--accent)] shrink-0"
                 />
               </label>
-              <label className="p-2 rounded-lg bg-[#2B2B2B] flex items-center justify-between cursor-pointer">
-                <span>TTS Focus Dim</span>
+              <label className="p-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer">
+                <span className="truncate">TTS Focus Dim</span>
                 <input
                   type="checkbox"
                   checked={!!displaySettings.ttsFocusDim}
                   onChange={(e) => setDisplaySettings((d) => ({ ...d, ttsFocusDim: e.target.checked }))}
-                  className="accent-[#F07178]"
+                  className="accent-[var(--accent)] shrink-0"
                 />
               </label>
             </div>
@@ -2050,7 +2050,7 @@ export default function ReaderView({
       ) : (
         <footer
           data-no-swipe="true"
-          className={`fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] ar-header border-b-0 border-t border-[var(--border)] text-[var(--text)] transition-transform duration-200 will-change-transform ${
+          className={`fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[var(--bg)] border-t border-[var(--border)] text-[var(--text)] transition-transform duration-200 will-change-transform ${
             chromeVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'
           }`}
         >

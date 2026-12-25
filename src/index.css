@@ -444,11 +444,13 @@ textarea:focus-visible,
 
 .ar-surface {
   background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
 }
 
 .ar-surface-elevated {
   background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-elevated);
 }

@@ -596,9 +596,9 @@ export default function LibraryView({
 
         {/* Filter Bar, Shelf Chips & View Controls */}
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2.5">
             {!activeSeriesId ? (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {(['all', 'reading', 'unread', 'finished'] as const).map((chip) => (
                   <button
                     key={chip}
@@ -606,7 +606,7 @@ export default function LibraryView({
                       setLibFilter(chip);
                       setActiveShelfId(null);
                     }}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium capitalize whitespace-nowrap flex items-center gap-1.5 ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium capitalize whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
                       libFilter === chip && !activeShelfId ? 'ar-pill-active' : 'ar-pill'
                     }`}
                   >
@@ -627,7 +627,7 @@ export default function LibraryView({
               </span>
             )}
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 onClick={() =>
                   setLibSort((s) => (s === 'recent' ? 'title' : s === 'title' ? 'author' : 'recent'))
@@ -739,11 +739,11 @@ export default function LibraryView({
                     }}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => setActiveSeriesId(item.series.id)}
-                    className="group text-left relative pt-2 rounded-xl"
+                    className="group text-left relative pt-2 rounded-xl h-full flex flex-col"
                   >
                     <div className="absolute top-0 left-3 right-3 h-3 rounded-t-lg bg-[var(--surface-3)] border border-[var(--border)]" />
                     <div className="absolute top-1 left-1.5 right-1.5 h-3 rounded-t-lg bg-[var(--surface-2)] border border-[var(--border)]" />
-                    <div className="relative rounded-xl overflow-hidden ar-card">
+                    <div className="relative rounded-xl overflow-hidden ar-card flex-1 flex flex-col">
                       <div className="aspect-[2/3] relative overflow-hidden">
                         <img
                           src={topBook.coverDataUrl}
@@ -756,7 +756,7 @@ export default function LibraryView({
                           {item.books.length} vols
                         </span>
                       </div>
-                      <div className="p-2.5">
+                      <div className="p-2.5 flex-1 flex flex-col">
                         <h3 className="text-[13px] font-medium line-clamp-2 leading-snug">
                           {item.series.name}
                         </h3>
@@ -779,7 +779,7 @@ export default function LibraryView({
               return (
                 <div
                   key={b.bookId}
-                  className={`group rounded-xl overflow-hidden ar-card relative ${
+                  className={`group rounded-xl overflow-hidden ar-card relative h-full flex flex-col ${
                     isSel ? 'ring-1 ring-[var(--accent)]' : ''
                   }`}
                 >
@@ -800,9 +800,9 @@ export default function LibraryView({
                         onOpenBook(b);
                       }
                     }}
-                    className="w-full text-left block"
+                    className="w-full text-left flex flex-col flex-1"
                   >
-                    <div className="aspect-[2/3] relative overflow-hidden bg-[var(--surface-2)]">
+                    <div className="aspect-[2/3] w-full relative overflow-hidden bg-[var(--surface-2)]">
                       <img
                         src={b.coverDataUrl}
                         alt={b.title}
@@ -824,14 +824,14 @@ export default function LibraryView({
                         </div>
                       )}
                     </div>
-                    <div className="p-2.5">
+                    <div className="p-2.5 flex-1 flex flex-col">
                       <h3 className="text-[13px] font-medium line-clamp-2 leading-snug">
                         {b.title}
                       </h3>
                       <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                         {b.author}
                       </p>
-                      <p className="text-[10px] text-[var(--text-dim)] font-mono mt-1.5">
+                      <p className="text-[10px] text-[var(--text-dim)] font-mono mt-auto pt-1.5">
                         Ch. {(b.currentChapterIndex || 0) + 1}/{b.totalChapters}
                         {hasCast ? ' · Cast' : ''}
                       </p>
@@ -912,12 +912,15 @@ export default function LibraryView({
           </div>
         )}
 
-        {/* Subtle local-first drop hint footer */}
+        {/* Subtle local-first import hint footer */}
         {books.length > 0 && (
           <div className="pt-2 text-center">
-            <p className="text-[11px] text-[var(--text-dim)] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)]">
-              <Upload className="w-3 h-3" />
-              Drop a DRM-free <code className="font-mono">.epub</code> anywhere to add it · 100% local &amp; private
+            <p className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[var(--text-dim)] px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)]">
+              <Upload className="w-3 h-3 shrink-0" />
+              <span>Drop a DRM-free <code className="font-mono">.epub</code> anywhere to add it · 100% local &amp; private</span>
+            </p>
+            <p className="sm:hidden text-[11px] text-[var(--text-dim)]">
+              100% local &amp; private · Tap + to import an EPUB
             </p>
           </div>
         )}
