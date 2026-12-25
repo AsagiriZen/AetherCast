@@ -28,3 +28,4 @@ Thumbs.db
 # Generated local EPUB processing reports & scratch outputs
 processed/
 scripts/out/
+*.epub
