@@ -796,17 +796,24 @@ export class FullCastAudioEngine {
         const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
         const spokenText = applyGlossaryToText(clean, this.config.glossary);
         const chunks: Float32Array[] = [];
-        for await (const chunk of tts.stream(
-          spokenText,
-          validVoice
-            ? { voice: validVoice, ...(offlineSignal ? { signal: offlineSignal } : {}) }
-            : offlineSignal
-              ? { signal: offlineSignal }
-              : undefined
-        )) {
-          if (isStopped()) return null;
-          chunks.push(chunk instanceof Float32Array ? chunk : new Float32Array(chunk));
-        }
+        await this.withTimeout(
+          (async () => {
+            for await (const chunk of tts.stream(
+              spokenText,
+              validVoice
+                ? { voice: validVoice, ...(offlineSignal ? { signal: offlineSignal } : {}) }
+                : offlineSignal
+                  ? { signal: offlineSignal }
+                  : undefined
+            )) {
+              if (isStopped()) return;
+              chunks.push(chunk instanceof Float32Array ? chunk : new Float32Array(chunk));
+            }
+          })(),
+          25000,
+          'Phonon overflow stream'
+        );
+        if (isStopped()) return null;
         const total = chunks.reduce((s, c) => s + c.length, 0);
         if (total > 0) {
           rawPcm = new Float32Array(total);
@@ -1331,6 +1338,20 @@ export class FullCastAudioEngine {
     }
   }
 
+  private async withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: number | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error(`${label} timed out (${Math.round(ms / 1000)}s)`)), ms);
+        })
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
   private async ensurePhononVoice(tts: any, requestedName: string | undefined): Promise<string | undefined> {
     if (!tts) return undefined;
     const bundled: string[] = Array.isArray(tts.voices) ? tts.voices : [];
@@ -1359,12 +1380,18 @@ export class FullCastAudioEngine {
         if (hit) {
           bytes = await hit.arrayBuffer();
         } else {
-          const res = await fetch(url);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          cache?.put(url, res.clone()).catch(() => {});
-          bytes = await res.arrayBuffer();
+          const ctrl = new AbortController();
+          const tId = window.setTimeout(() => ctrl.abort('timeout'), 12000);
+          try {
+            const res = await fetch(url, { signal: ctrl.signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            cache?.put(url, res.clone()).catch(() => {});
+            bytes = await res.arrayBuffer();
+          } finally {
+            clearTimeout(tId);
+          }
         }
-        await tts.addVoice(target, bytes);
+        await this.withTimeout(Promise.resolve(tts.addVoice(target, bytes)), 10000, `Phonon voice "${target}"`);
         this.phononRegisteredVoices.add(lower);
         return target;
       } catch (err) {
@@ -1403,41 +1430,45 @@ export class FullCastAudioEngine {
         message: 'Loading Phonon 31M (~64 MB, cached in browser)...'
       });
 
-      const mod: any = await import('phonon-tts');
+      const mod: any = await this.withTimeout(import('phonon-tts'), 25000, 'Phonon module load');
       const PhononTTS = mod.PhononTTS;
       if (!PhononTTS?.load) throw new Error('phonon-tts did not export PhononTTS.load');
 
       let lastProgEmit = 0;
       const fmtMb = (b: number) => `${(b / (1024 * 1024)).toFixed(1)} MB`;
-      const instance = await PhononTTS.load({
-        lang: 'en',
-        quant: 'q8',
-        device: 'auto',
-        cache: true,
-        onProgress: (p: { file: string; loaded: number; total: number | null; cached: boolean }) => {
-          const pct = p.total ? Math.min(99, Math.max(2, Math.round((p.loaded / p.total) * 100))) : 50;
-          const now = Date.now();
-          if (!p.cached && now - lastProgEmit < 160 && pct < 99) return;
-          lastProgEmit = now;
-          const sizeText = p.total ? `${fmtMb(p.loaded)} / ${fmtMb(p.total)} · ${pct}%` : fmtMb(p.loaded);
-          this.callbacks.onModelStatus({
-            engine: 'phonon',
-            state: 'loading',
-            progress: pct,
-            message: p.cached
-              ? `Loading cached ${p.file}...`
-              : `Downloading ${p.file} (${sizeText})`
-          });
-        }
-      });
+      const instance = await this.withTimeout(
+        PhononTTS.load({
+          lang: 'en',
+          quant: 'q8',
+          device: 'auto',
+          cache: true,
+          onProgress: (p: { file: string; loaded: number; total: number | null; cached: boolean }) => {
+            const pct = p.total ? Math.min(99, Math.max(2, Math.round((p.loaded / p.total) * 100))) : 50;
+            const now = Date.now();
+            if (!p.cached && now - lastProgEmit < 160 && pct < 99) return;
+            lastProgEmit = now;
+            const sizeText = p.total ? `${fmtMb(p.loaded)} / ${fmtMb(p.total)} · ${pct}%` : fmtMb(p.loaded);
+            this.callbacks.onModelStatus({
+              engine: 'phonon',
+              state: 'loading',
+              progress: pct,
+              message: p.cached
+                ? `Loading cached ${p.file}...`
+                : `Downloading ${p.file} (${sizeText})`
+            });
+          }
+        }),
+        60000,
+        'Phonon 31M load'
+      );
 
       this.phononInstance = instance;
       this.phononRegisteredVoices.clear();
-      await this.ensurePhononVoiceCatalog();
+      await this.withTimeout(this.ensurePhononVoiceCatalog(), 8000, 'Phonon voice catalog').catch(() => {});
 
       // Pre-warm narrator voice right away so the very first line speaks in a real voice instead of "default"
       const narratorVoice = this.config.voiceSettings.narratorPhononVoice || 'Hugh';
-      await this.ensurePhononVoice(instance, narratorVoice);
+      await this.withTimeout(this.ensurePhononVoice(instance, narratorVoice), 12000, 'Phonon narrator voice').catch(() => {});
 
       this.emitPhononReady(instance);
       return instance;
@@ -1875,7 +1906,7 @@ export class FullCastAudioEngine {
         }
         this.geminiKeyIdx = keySlot;
         emitDiag('split', modelId, 'ok', '', group.text.length);
-        const prefetchedLocal = localPrefetchPromise ? await localPrefetchPromise : undefined;
+        const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 20000, 'Local overflow TTS').catch(() => undefined) : undefined;
         const assembled = hasEmbedded
           ? await this.assembleSmartSplicedAudio(combined, sampleRate, group, prefetchedLocal, offlineSignal)
           : { pcm: combined, baked: false, exactSubSegments: undefined };
@@ -2019,7 +2050,7 @@ export class FullCastAudioEngine {
                 const actualTokens = Number(data?.usageMetadata?.totalTokenCount || 0) || undefined;
                 recordGeminiTtsCall(modelId, group.text.length, { outcome: 'ok', rawKey: activeKey, actualTokens });
                 const decoded = await decodeGeminiResponseAudio(b64, mimeType);
-                const prefetchedLocal = localPrefetchPromise ? await localPrefetchPromise : undefined;
+                const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 20000, 'Local overflow TTS').catch(() => undefined) : undefined;
                 const assembled = hasEmbedded
                   ? await this.assembleSmartSplicedAudio(decoded.pcm, decoded.sampleRate, group, prefetchedLocal, offlineSignal)
                   : { pcm: decoded.pcm, baked: false, exactSubSegments: undefined };
@@ -2146,18 +2177,22 @@ export class FullCastAudioEngine {
     const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
     const spokenText = applyGlossaryToText(group.text, this.config.glossary);
     const chunks: Float32Array[] = [];
-    for await (const chunk of tts.stream(spokenText, validVoice ? { voice: validVoice } : undefined)) {
-      if (!this.playing) return null;
-      chunks.push(chunk instanceof Float32Array ? chunk : new Float32Array(chunk));
-    }
-    const total = chunks.reduce((s, c) => s + c.length, 0);
-    const merged = new Float32Array(total);
-    let off = 0;
-    for (const c of chunks) {
-      merged.set(c, off);
-      off += c.length;
-    }
-    return { pcm: merged, sampleRate: tts.sampleRate || 24000, modelLabel: `Phonon 31M (${validVoice || 'default'})` };
+    const runStream = async () => {
+      for await (const chunk of tts.stream(spokenText, validVoice ? { voice: validVoice } : undefined)) {
+        if (!this.playing) return null;
+        chunks.push(chunk instanceof Float32Array ? chunk : new Float32Array(chunk));
+      }
+      const total = chunks.reduce((s, c) => s + c.length, 0);
+      if (total === 0) return null;
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.length;
+      }
+      return { pcm: merged, sampleRate: tts.sampleRate || 24000, modelLabel: `Phonon 31M (${validVoice || 'default'})` };
+    };
+    return this.withTimeout(runStream(), 35000, 'Phonon synthesis');
   }
 
   private async synthKokoroGroup(group: MergedPlaybackGroup, info: SpeakerVoiceInfo): Promise<SynthesizedAudio | null> {
@@ -2382,10 +2417,30 @@ export class FullCastAudioEngine {
     try {
       if (useHybridLocal) {
         const localEng = this.config.voiceSettings.geminiHybridLocalEngine || 'phonon';
-        res = localEng === 'kokoro'
-          ? await this.synthKokoroGroup(effectiveGroup, info)
-          : await this.synthPhononGroup(effectiveGroup, info);
-        if (res) {
+        this.callbacks.onGeminiDiag?.({
+          mode: 'hybrid-loading',
+          modelId: localEng,
+          status: 'loading',
+          lastError: '',
+          callsThisSession: this.geminiSessionCalls,
+          lastChars: effectiveGroup.text.length,
+          timestamp: Date.now()
+        });
+        try {
+          res = localEng === 'kokoro'
+            ? await this.synthKokoroGroup(effectiveGroup, info)
+            : await this.synthPhononGroup(effectiveGroup, info);
+        } catch (localErr: any) {
+          console.warn(`[hybrid-tts] Local ${localEng} failed, falling back to Gemini TTS:`, localErr);
+          if (token === this.runToken && this.playing) {
+            this.callbacks.onToast(
+              `Local ${localEng} stalled (${localErr?.message || 'error'}) — switching this line to Gemini TTS.`,
+              'info'
+            );
+          }
+          res = await this.synthGeminiGroup(effectiveGroup, info, token);
+        }
+        if (res && !res.modelLabel?.toLowerCase().includes('gemini')) {
           res = { ...res, modelLabel: `Hybrid → ${localEng}` };
           this.callbacks.onGeminiDiag?.({
             mode: 'hybrid',
@@ -3202,8 +3257,8 @@ export class FullCastAudioEngine {
     this.startKeepAlive();
     this.syncAmbient();
 
-    // Check OPFS for a pinned/cached full-chapter WAV first (zero latency, works 100% offline & in background!)
-    loadChapterAudioFromOpfs(bookId, chapterIndex)
+    // Check OPFS for a pinned/cached full-chapter WAV first (3s guard so a stalled OPFS handle never freezes playback!)
+    this.withTimeout(loadChapterAudioFromOpfs(bookId, chapterIndex), 3000, 'OPFS cache lookup')
       .then((cached) => {
         if (token !== this.runToken || !this.playing) return;
         const fxEnabled = this.config.voiceSettings.modeFxEnabled !== false;
