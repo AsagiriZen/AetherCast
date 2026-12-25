@@ -31,9 +31,11 @@ import { detectContextualSfx, detectInlineSfx, renderRealSfxPcm } from './sfxEng
 import { AmbientSoundscapeEngine, type ResolvedAmbient } from './ambientEngine';
 import { applyGlossaryToText } from './glossary';
 import {
+  getLastGoodGeminiKeyIndex,
   isGeminiKeyReady,
   markGeminiKeyCooldown,
   parseGeminiKeyList,
+  recordGeminiKeySuccess,
   recordGeminiTtsCall
 } from './geminiUsage';
 import {
@@ -192,6 +194,12 @@ export class FullCastAudioEngine {
   private cachedAudioEl: HTMLAudioElement | null = null;
   private cachedAudioUrl: string | null = null;
   private cachedSyncTimer: number | null = null;
+
+  // Single-flight voice preview state (prevents overlapping clicks & allows instant cancel)
+  private previewReqId = 0;
+  private previewAudioEl: HTMLAudioElement | null = null;
+  private previewBufferSource: AudioBufferSourceNode | null = null;
+  private geminiKeyIdxLoaded = false;
 
   // Fallback Web Speech tracking
   private usingWebSpeech = false;
@@ -1575,6 +1583,10 @@ export class FullCastAudioEngine {
       return null;
     }
 
+    if (!opts?.pinnedKey && !this.geminiKeyIdxLoaded && allKeys.length > 0) {
+      this.geminiKeyIdx = getLastGoodGeminiKeyIndex(allKeys);
+      this.geminiKeyIdxLoaded = true;
+    }
     const isPreview = group.speakerId === 'PREVIEW';
     const isOffline = !!offlineSignal;
     const isCancelled = () =>
@@ -1685,7 +1697,7 @@ export class FullCastAudioEngine {
         ? this.prefetchLocalOverflowSlices(group, 24000, offlineSignal)
         : null;
       let lastError = '';
-      const fetchTimeoutMs = isOffline && group.text.length > 1500 ? 60000 : 45000;
+      const fetchTimeoutMs = isOffline && group.text.length > 1500 ? 60000 : 22000;
 
       const sanitizeAlias = (raw: string, fallback: string) => {
         const clean = (raw || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 18);
@@ -1860,11 +1872,11 @@ export class FullCastAudioEngine {
                 recordGeminiTtsCall(modelId, 0, { outcome: 'rate_limit', rawKey: activeKey });
                 let isDaily = false;
                 try {
-                  isDaily = /per[\s_-]*day|daily|rpd/i.test(await tRes.text());
+                  isDaily = /per[\s_-]*day|daily|rpd|free[\s_-]*tier|limit:\s*0|generaterequestsperday/i.test(await tRes.text());
                 } catch {
                   // Ignore
                 }
-                markGeminiKeyCooldown(activeKey, modelId, isDaily ? 'daily' : 'rpm', isDaily ? 0 : 18000);
+                markGeminiKeyCooldown(activeKey, modelId, isDaily ? 'daily' : 'rpm', isDaily ? 0 : 60000);
               } else {
                 recordGeminiTtsCall(modelId, 0, { outcome: 'error', rawKey: activeKey });
               }
@@ -1881,6 +1893,7 @@ export class FullCastAudioEngine {
               return null;
             }
             const tActualTokens = Number(tData?.usageMetadata?.totalTokenCount || 0) || undefined;
+            recordGeminiKeySuccess(activeKey, modelId);
             recordGeminiTtsCall(modelId, turn.text.length, { outcome: 'ok', rawKey: activeKey, actualTokens: tActualTokens });
             const decoded = await decodeGeminiResponseAudio(tAudio.data, tAudio.mimeType || '');
             sampleRate = decoded.sampleRate;
@@ -2046,6 +2059,7 @@ export class FullCastAudioEngine {
               this.geminiSessionCalls += 1;
               if (b64) {
                 this.geminiKeyIdx = keySlot;
+                recordGeminiKeySuccess(activeKey, modelId);
                 if (attemptMulti) this.geminiMultiSpeakerSupport.set(modelId, true);
                 const actualTokens = Number(data?.usageMetadata?.totalTokenCount || 0) || undefined;
                 recordGeminiTtsCall(modelId, group.text.length, { outcome: 'ok', rawKey: activeKey, actualTokens });
@@ -2105,13 +2119,13 @@ export class FullCastAudioEngine {
               let isDaily = false;
               try {
                 const errText = await res.text();
-                // Match "PerDay", "per_day", "per day", "daily", and "RPD"!
-                isDaily = /per[\s_-]*day|daily|rpd/i.test(errText);
+                // Match "PerDay", "per_day", "per day", "daily", "RPD", "limit: 0", and "free_tier"!
+                isDaily = /per[\s_-]*day|daily|rpd|free[\s_-]*tier|limit:\s*0|generaterequestsperday/i.test(errText);
                 reason = isDaily ? 'HTTP 429 (daily quota reached)' : 'HTTP 429 (rate limit)';
               } catch {
                 reason = 'HTTP 429 (rate limit)';
               }
-              markGeminiKeyCooldown(activeKey, modelId, isDaily ? 'daily' : 'rpm', isDaily ? 0 : 18000);
+              markGeminiKeyCooldown(activeKey, modelId, isDaily ? 'daily' : 'rpm', isDaily ? 0 : 60000);
               const nextSlot = readyIndices[ki + 1];
               if (nextSlot !== undefined) {
                 this.geminiKeyIdx = nextSlot;
@@ -2407,9 +2421,11 @@ export class FullCastAudioEngine {
 
     // Hybrid Mode: route pure 3rd-person narration ('N') to unlimited local Phonon/Kokoro,
     // saving 60-75% of free Gemini TTS RPD for character dialogue!
+    // Never activate Hybrid when the book is 1st-person / narrator is merged into the main character.
     const useHybridLocal =
       engine === 'gemini_tts' &&
       !!this.config.voiceSettings.geminiHybridMode &&
+      !this.narratorMergedCharId &&
       effectiveGroup.speakerId === 'N' &&
       !effectiveGroup.secondarySpeakerId;
 
@@ -2883,7 +2899,7 @@ export class FullCastAudioEngine {
     const includeSfx = this.config.voiceSettings.sfxEnabled !== false;
     const isolateSfx = includeSfx && !smartSplice && !(isGemini && this.config.voiceSettings.geminiSkipSfxSplit);
     const isolateFxModes = !isGemini || quotaMode === 'full_fx';
-    const hybridOn = isGemini && !!this.config.voiceSettings.geminiHybridMode;
+    const hybridOn = isGemini && !!this.config.voiceSettings.geminiHybridMode && !this.narratorMergedCharId;
     // Keep 2-speaker batching ON whenever smartSplice is active (even with Hybrid Mode!),
     // so Hybrid Mode routes 'N' locally inside the group instead of splitting every box into a new API call!
     const allowMulti =
@@ -2945,7 +2961,7 @@ export class FullCastAudioEngine {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (synthAbort.signal.aborted) return null;
         let synth: SynthesizedAudio | null = null;
-        if (engine === 'gemini_tts' && this.config.voiceSettings.geminiHybridMode && g.speakerId === 'N' && !g.secondarySpeakerId) {
+        if (engine === 'gemini_tts' && this.config.voiceSettings.geminiHybridMode && !this.narratorMergedCharId && g.speakerId === 'N' && !g.secondarySpeakerId) {
           const localEng = this.config.voiceSettings.geminiHybridLocalEngine || 'phonon';
           if (localEng === 'kokoro') {
             synth = await this.synthKokoroGroup(g, info);
@@ -3171,7 +3187,7 @@ export class FullCastAudioEngine {
     const includeSfx = this.config.voiceSettings.sfxEnabled !== false;
     const isolateSfx = includeSfx && !smartSplice && !(isGemini && this.config.voiceSettings.geminiSkipSfxSplit);
     const isolateFxModes = !isGemini || quotaMode === 'full_fx';
-    const hybridOn = isGemini && !!this.config.voiceSettings.geminiHybridMode;
+    const hybridOn = isGemini && !!this.config.voiceSettings.geminiHybridMode && !this.narratorMergedCharId;
     // Keep 2-speaker batching ON whenever smartSplice is active (even with Hybrid Mode!),
     // so Hybrid Mode routes 'N' locally inside the group instead of splitting every box into a new API call!
     const allowMulti =
@@ -3430,11 +3446,53 @@ export class FullCastAudioEngine {
     }
   }
 
-  // Quick single-line voice preview for Cast Drawer & AI Voice Finder (falls back to Web Speech cleanly)
+  // Cancel any currently playing or pending voice preview immediately (prevents stacked rapid clicks!)
+  public stopPreview() {
+    this.previewReqId += 1;
+    if (this.previewAudioEl) {
+      try {
+        this.previewAudioEl.pause();
+        this.previewAudioEl.src = '';
+      } catch {
+        // Ignore
+      }
+      this.previewAudioEl = null;
+    }
+    if (this.previewBufferSource) {
+      try {
+        this.previewBufferSource.stop();
+        this.previewBufferSource.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.previewBufferSource = null;
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  // Zero-API-call official Google demo preview URL for all 30 Gemini prebuilt voices
+  private getGeminiDemoAudioUrl(voiceName: string): string {
+    const clean = (voiceName || 'Charon').trim().toLowerCase();
+    // Google Cloud docs host Aoede under the filename typo `aoeda`
+    const slug = clean === 'aoede' ? 'aoeda' : clean;
+    return `https://docs.cloud.google.com/static/text-to-speech/docs/audio/chirp3-hd-${encodeURIComponent(slug)}.wav`;
+  }
+
+  // Quick single-line voice preview for Cast Drawer & AI Voice Finder
+  // Uses zero-API-call Google demo WAVs for Gemini TTS + strict single-flight cancellation for rapid clicks!
   public async previewVoice(
     sampleText: string,
     override: Partial<Pick<SpeakerVoiceInfo, 'voiceId' | 'geminiVoice' | 'phononVoice' | 'kokoroVoice' | 'pitch' | 'speed'>>
   ): Promise<void> {
+    this.stopPreview();
+    const myReq = this.previewReqId;
+
     const info: SpeakerVoiceInfo = {
       name: 'Preview',
       voiceId: override.voiceId || this.config.voiceSettings.narratorVoiceId || '',
@@ -3457,18 +3515,49 @@ export class FullCastAudioEngine {
       endBlockIndex: 0
     };
     const engine = this.config.voiceSettings.engine;
+
+    // 1) Gemini TTS: play official Google demo WAV (0 API calls, instant, never queued behind chapter audio!)
+    if (engine === 'gemini_tts') {
+      const demoUrl = this.getGeminiDemoAudioUrl(info.geminiVoice);
+      const played = await new Promise<boolean>((resolve) => {
+        if (myReq !== this.previewReqId) {
+          resolve(true);
+          return;
+        }
+        const audio = new Audio(demoUrl);
+        audio.playbackRate = Math.max(0.7, Math.min(1.5, info.speed || 1.0));
+        this.previewAudioEl = audio;
+        const done = (ok: boolean) => {
+          if (this.previewAudioEl === audio) this.previewAudioEl = null;
+          resolve(ok);
+        };
+        audio.onended = () => done(true);
+        audio.onerror = () => done(false);
+        audio.play().catch(() => done(false));
+      });
+      if (played || myReq !== this.previewReqId) return;
+      // Only fall back to local Web Speech if offline / blocked (never burn a Gemini API call!)
+    }
+
     try {
       let synth: SynthesizedAudio | null = null;
-      if (engine === 'gemini_tts') synth = await this.synthGeminiGroup(fakeGroup, info);
-      else if (engine === 'phonon') {
+      if (engine === 'phonon') {
         const tts = await this.ensurePhonon();
+        if (myReq !== this.previewReqId) return;
         const validVoice = await this.ensurePhononVoice(tts, info.phononVoice);
-        const pcm = await tts.synth(applyGlossaryToText(sampleText, this.config.glossary), validVoice ? { voice: validVoice } : undefined);
+        if (myReq !== this.previewReqId) return;
+        const pcm = await this.withTimeout(
+          Promise.resolve(tts.synth(applyGlossaryToText(sampleText, this.config.glossary), validVoice ? { voice: validVoice } : undefined)),
+          20000,
+          'Phonon preview'
+        );
+        if (myReq !== this.previewReqId) return;
         synth = { pcm: pcm instanceof Float32Array ? pcm : new Float32Array(pcm), sampleRate: tts.sampleRate || 24000 };
       } else if (engine === 'kokoro') synth = await this.synthKokoroGroup(fakeGroup, info);
       else if (engine === 'orpheus') synth = await this.synthOrpheusGroup(fakeGroup);
       else if (engine === 'edge') synth = await this.synthEdgeGroup(fakeGroup, info);
 
+      if (myReq !== this.previewReqId) return;
       if (synth && synth.pcm.length > 0) {
         const ctx = this.getAudioContext();
         const buffer = ctx.createBuffer(1, synth.pcm.length, synth.sampleRate);
@@ -3480,13 +3569,19 @@ export class FullCastAudioEngine {
           src.detune.value = Math.round(Math.max(-220, (info.pitch - 1.0) * 900));
         }
         src.connect(ctx.destination);
+        this.previewBufferSource = src;
+        src.onended = () => {
+          if (this.previewBufferSource === src) this.previewBufferSource = null;
+        };
         src.start();
         return;
       }
     } catch {
+      if (myReq !== this.previewReqId) return;
       // Fall through to Web Speech preview
     }
 
+    if (myReq !== this.previewReqId) return;
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(applyGlossaryToText(sampleText, this.config.glossary));
@@ -3499,6 +3594,7 @@ export class FullCastAudioEngine {
   }
 
   public destroy() {
+    this.stopPreview();
     this.stop(true, false);
     if (this.sleepTimerId !== null) {
       clearTimeout(this.sleepTimerId);

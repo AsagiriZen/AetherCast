@@ -3,6 +3,7 @@
 
 const STORAGE_KEY = 'aether_gemini_tts_usage_v1';
 const COOLDOWN_KEY = 'aether_gemini_key_cooldowns_v1';
+const LAST_GOOD_KEY = 'aether_gemini_last_good_key_v1';
 
 export interface ModelUsageEntry {
   requests: number;      // Succeeded HTTP 200 calls with audio
@@ -34,6 +35,7 @@ export interface GeminiTtsDailyUsage {
 interface KeyCooldownEntry {
   rpmUntil: number;
   dailyExhausted: boolean;
+  rpmStreak?: number;
 }
 
 interface StoredCooldowns {
@@ -127,20 +129,61 @@ export function markGeminiKeyCooldown(
   rawKey: string,
   modelId: string,
   mode: 'rpm' | 'daily',
-  cooldownMs = 15000
+  cooldownMs = 60000
 ) {
   const cd = readCooldowns();
   const id = `${keyFingerprint(rawKey)}::${modelId}`;
-  const prev = cd.keys[id] || { rpmUntil: 0, dailyExhausted: false };
+  const prev = cd.keys[id] || { rpmUntil: 0, dailyExhausted: false, rpmStreak: 0 };
+  const nextStreak = mode === 'rpm' ? (prev.rpmStreak || 0) + 1 : prev.rpmStreak || 0;
+  // Two consecutive 429s with no success in between strongly indicates daily/free-tier exhaustion
+  const autoDaily = mode === 'daily' || nextStreak >= 2;
   cd.keys[id] = {
     rpmUntil: mode === 'rpm' ? Date.now() + cooldownMs : prev.rpmUntil,
-    dailyExhausted: mode === 'daily' ? true : prev.dailyExhausted
+    dailyExhausted: prev.dailyExhausted || autoDaily,
+    rpmStreak: nextStreak
   };
   saveCooldowns(cd);
 }
 
+export function recordGeminiKeySuccess(rawKey: string, modelId: string) {
+  const cd = readCooldowns();
+  const fp = keyFingerprint(rawKey);
+  const id = `${fp}::${modelId}`;
+  const prev = cd.keys[id];
+  if (prev && (prev.rpmStreak || prev.rpmUntil > 0 || prev.dailyExhausted)) {
+    cd.keys[id] = { rpmUntil: 0, dailyExhausted: false, rpmStreak: 0 };
+    saveCooldowns(cd);
+  }
+  try {
+    localStorage.setItem(LAST_GOOD_KEY, JSON.stringify({ dateKey: todayKey(), fp }));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getLastGoodGeminiKeyIndex(allKeys: string[]): number {
+  if (!allKeys.length) return 0;
+  try {
+    const raw = localStorage.getItem(LAST_GOOD_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { dateKey?: string; fp?: string };
+    if (parsed?.dateKey === todayKey() && parsed.fp) {
+      const idx = allKeys.findIndex((k) => keyFingerprint(k) === parsed.fp);
+      if (idx >= 0) return idx;
+    }
+  } catch {
+    // Ignore
+  }
+  return 0;
+}
+
 export function clearGeminiKeyCooldowns() {
   saveCooldowns({ dateKey: todayKey(), keys: {} });
+  try {
+    localStorage.removeItem(LAST_GOOD_KEY);
+  } catch {
+    // Ignore
+  }
 }
 
 export function getGeminiTtsUsage(): GeminiTtsDailyUsage {

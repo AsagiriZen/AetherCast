@@ -302,6 +302,7 @@ export default function App() {
 
   const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const ttsEngineRef = useRef<FullCastAudioEngine | null>(null);
   const activeBookRef = useRef<BookRecord | null>(null);
   const chapterIndexRef = useRef(0);
@@ -618,16 +619,28 @@ export default function App() {
   }, [aiSettings.apiKey, showToast]);
 
   // Import EPUBs via foliate-js + @zip.js/zip.js and store raw binaries in OPFS
-  const handleImportFiles = async (fileList: FileList | null) => {
+  const handleImportFiles = async (fileList: FileList | File[] | null) => {
     const files = Array.from(fileList || []).filter((f) => f.name.toLowerCase().endsWith('.epub'));
     if (files.length === 0) {
-      showToast('Please select valid .epub files.', 'error');
+      showToast('No valid .epub files found.', 'error');
       return;
     }
 
-    for (const file of files) {
+    const existingSeriesMap = new Map<string, SeriesRecord>();
+    for (const s of await db.series.toArray()) {
+      existingSeriesMap.set(s.name.toLowerCase(), s);
+    }
+
+    let importedCount = 0;
+    let failedCount = 0;
+    const isBatch = files.length > 1;
+    const newBooksBatch: BookRecord[] = [];
+    const newSeriesBatch: SeriesRecord[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
       try {
-        showToast(`Importing "${file.name}"...`);
+        showToast(isBatch ? `Importing ${i + 1}/${files.length}: "${file.name}"...` : `Importing "${file.name}"...`);
         const bookId = `epub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const { meta, handle } = await parseEpubWithFoliate(bookId, file);
         registerFoliateHandle(bookId, handle);
@@ -635,7 +648,8 @@ export default function App() {
 
         let seriesId: string | null = null;
         if (meta.seriesName) {
-          let existing = seriesList.find((s) => s.name.toLowerCase() === meta.seriesName.toLowerCase());
+          const sKey = meta.seriesName.toLowerCase();
+          let existing = existingSeriesMap.get(sKey);
           if (!existing) {
             existing = {
               id: `series_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -643,7 +657,8 @@ export default function App() {
               createdAt: Date.now()
             };
             await db.series.put(existing);
-            setSeriesList((prev) => [...prev, existing!]);
+            existingSeriesMap.set(sKey, existing);
+            newSeriesBatch.push(existing);
           }
           seriesId = existing.id;
         }
@@ -666,13 +681,12 @@ export default function App() {
           highestAnalyzedChapter: -1,
           status: 'unread',
           shelfIds: [],
-          lastReadAt: Date.now(),
+          lastReadAt: Date.now() + i,
           sizeBytes: file.size,
           storageBackend: saved.storage
         };
         await db.books.put(newBook);
 
-        // Auto-apply curated cast preset (e.g. A Regressor's Tale of Cultivation) with unique canon-matched voices
         const matchedPreset = findMatchingCastPreset(newBook);
         if (matchedPreset) {
           const presetChars = buildCharactersFromPreset(matchedPreset, bookId);
@@ -680,18 +694,89 @@ export default function App() {
           newBook.highestAnalyzedChapter = Math.max(0, newBook.totalChapters - 1);
           await db.books.put(newBook);
           loadPresetCompactScripts(matchedPreset).catch(() => {});
-          showToast(
-            `Imported "${meta.title}" + ${presetChars.length} unique canon-matched voices!`,
-            'success'
-          );
-        } else {
+          if (!isBatch) {
+            showToast(
+              `Imported "${meta.title}" + ${presetChars.length} unique canon-matched voices!`,
+              'success'
+            );
+          }
+        } else if (!isBatch) {
           showToast(`Imported "${meta.title}" (${meta.chapters.length} ch. · ${saved.storage.toUpperCase()})`, 'success');
         }
-        setBooks((prev) => [newBook, ...prev]);
+        newBooksBatch.push(newBook);
+        importedCount++;
       } catch (err: any) {
-        showToast(`Import failed: ${err?.message || 'Invalid EPUB'}`, 'error');
+        failedCount++;
+        if (!isBatch) {
+          showToast(`Import failed: ${err?.message || 'Invalid EPUB'}`, 'error');
+        }
       }
     }
+
+    if (newSeriesBatch.length > 0) {
+      setSeriesList((prev) => [...prev, ...newSeriesBatch]);
+    }
+    if (newBooksBatch.length > 0) {
+      setBooks((prev) => [...newBooksBatch.reverse(), ...prev]);
+    }
+    if (isBatch) {
+      showToast(
+        failedCount > 0
+          ? `Imported ${importedCount} EPUB(s) (${failedCount} skipped/failed).`
+          : `Imported ${importedCount} EPUB(s) successfully!`,
+        importedCount > 0 ? 'success' : 'error'
+      );
+    }
+  };
+
+  const extractEpubFilesFromDataTransfer = async (dt: DataTransfer): Promise<File[]> => {
+    const collected: File[] = [];
+    const items = Array.from(dt.items || []);
+
+    const walkEntry = async (entry: any): Promise<void> => {
+      if (!entry) return;
+      if (entry.isFile) {
+        await new Promise<void>((resolve) => {
+          entry.file(
+            (f: File) => {
+              if (f.name.toLowerCase().endsWith('.epub')) collected.push(f);
+              resolve();
+            },
+            () => resolve()
+          );
+        });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        while (true) {
+          const batch: any[] = await new Promise((resolve) => {
+            reader.readEntries(
+              (entries: any[]) => resolve(entries || []),
+              () => resolve([])
+            );
+          });
+          if (!batch.length) break;
+          for (const child of batch) await walkEntry(child);
+        }
+      }
+    };
+
+    const hasEntries = items.some((it) => typeof (it as any).webkitGetAsEntry === 'function');
+    if (hasEntries) {
+      for (const item of items) {
+        const entry = (item as any).webkitGetAsEntry?.();
+        if (entry) {
+          await walkEntry(entry);
+        } else {
+          const f = item.getAsFile?.();
+          if (f && f.name.toLowerCase().endsWith('.epub')) collected.push(f);
+        }
+      }
+    } else {
+      for (const f of Array.from(dt.files || [])) {
+        if (f.name.toLowerCase().endsWith('.epub')) collected.push(f);
+      }
+    }
+    return collected;
   };
 
   // Rolling 10-Chapter Speaker Attribution Engine (1 ch/call, 4.5s pacing, mega-chapter splitting)
@@ -2120,7 +2205,11 @@ export default function App() {
       onDrop={(e) => {
         e.preventDefault();
         setIsDraggingFile(false);
-        if (view === 'library') handleImportFiles(e.dataTransfer.files);
+        if (view === 'library') {
+          extractEpubFilesFromDataTransfer(e.dataTransfer).then((found) => {
+            handleImportFiles(found);
+          });
+        }
       }}
     >
       <input
@@ -2128,6 +2217,18 @@ export default function App() {
         type="file"
         accept=".epub"
         multiple
+        className="hidden"
+        onChange={(e) => {
+          handleImportFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        accept=".epub"
+        multiple
+        webkitdirectory=""
         className="hidden"
         onChange={(e) => {
           handleImportFiles(e.target.files);
@@ -2174,6 +2275,7 @@ export default function App() {
           loading={!libraryReady}
           onOpenBook={openBook}
           onImportClick={() => fileInputRef.current?.click()}
+          onImportFolderClick={() => folderInputRef.current?.click()}
           onOpenSettings={() => {
             setPreviousView('library');
             setView('settings');

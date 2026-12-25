@@ -37,6 +37,7 @@ interface LibraryViewProps {
   loading?: boolean;
   onOpenBook: (book: BookRecord) => void;
   onImportClick: () => void;
+  onImportFolderClick?: () => void;
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
   onCreateSeries: (name: string) => void;
@@ -63,6 +64,7 @@ export default function LibraryView({
   loading = false,
   onOpenBook,
   onImportClick,
+  onImportFolderClick,
   onOpenSettings,
   onOpenShortcuts,
   onCreateSeries,
@@ -473,6 +475,27 @@ export default function LibraryView({
                 <Layers className="w-4 h-4" /> Sort: <span className="capitalize font-medium">{libSort}</span>
               </button>
               <div className="my-1 border-t border-[var(--border)]" />
+              <button
+                onClick={() => {
+                  onImportClick();
+                  setLibMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left rounded-xl hover:bg-[var(--chip-hover)] flex items-center gap-2.5 text-xs"
+              >
+                <Upload className="w-4 h-4" /> Import EPUB(s)
+              </button>
+              {onImportFolderClick && (
+                <button
+                  onClick={() => {
+                    onImportFolderClick();
+                    setLibMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-left rounded-xl hover:bg-[var(--chip-hover)] flex items-center gap-2.5 text-xs"
+                >
+                  <FolderPlus className="w-4 h-4" /> Import Folder
+                </button>
+              )}
+              <div className="my-1 border-t border-[var(--border)]" />
               {canInstallApp && onInstallApp && (
                 <button
                   onClick={() => {
@@ -600,6 +623,15 @@ export default function LibraryView({
                   >
                     <Upload className="w-3.5 h-3.5" /> Import EPUB
                   </button>
+                  {onImportFolderClick && (
+                    <button
+                      onClick={onImportFolderClick}
+                      className="px-3 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 transition"
+                      title="Import all .epub files inside a folder"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" /> Folder
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -744,12 +776,22 @@ export default function LibraryView({
             <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto leading-relaxed">
               Drop any DRM-free <code className="font-mono">.epub</code> file right onto this page — books, character casts, and audio live 100% locally in your browser.
             </p>
-            <button
-              onClick={onImportClick}
-              className="mt-2 px-5 py-2.5 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" /> Import EPUB
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                onClick={onImportClick}
+                className="px-5 py-2.5 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" /> Import EPUB(s)
+              </button>
+              {onImportFolderClick && (
+                <button
+                  onClick={onImportFolderClick}
+                  className="px-4 py-2.5 rounded-xl border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs font-medium inline-flex items-center gap-1.5"
+                >
+                  <FolderPlus className="w-4 h-4" /> Import Folder
+                </button>
+              )}
+            </div>
           </div>
         ) : libViewMode === 'grid' ? (
           <div
@@ -945,7 +987,7 @@ export default function LibraryView({
           <div className="pt-2 text-center">
             <p className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[var(--text-dim)] px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)]">
               <Upload className="w-3 h-3 shrink-0" />
-              <span>Drop a DRM-free <code className="font-mono">.epub</code> anywhere to add it · 100% local &amp; private</span>
+              <span>Drop <code className="font-mono">.epub</code> files or folders anywhere to import · 100% local &amp; private</span>
             </p>
             <p className="sm:hidden text-[11px] text-[var(--text-dim)]">
               100% local &amp; private · Tap + to import an EPUB
