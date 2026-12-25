@@ -136,6 +136,9 @@ interface ReaderViewProps {
   onDeleteChapterAudio?: (chIdx: number) => void;
   onExportPreset?: () => void;
   onImportPreset?: (file: File) => void;
+  detectedPov?: 'first' | 'third';
+  onUpdateBookPov?: (pov: 'auto' | 'first' | 'third') => void;
+  onUpdateNarratorMerge?: (charId: string | null) => void;
   onShowToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -635,6 +638,9 @@ export default function ReaderView({
   onDeleteChapterAudio,
   onExportPreset,
   onImportPreset,
+  detectedPov = 'third',
+  onUpdateBookPov,
+  onUpdateNarratorMerge,
   onShowToast
 }: ReaderViewProps) {
   const [diagOpen, setDiagOpen] = useState(false);
@@ -2657,6 +2663,9 @@ export default function ReaderView({
         onCleanupAudio={onCleanupAudio}
         onExportPreset={onExportPreset}
         onImportPreset={onImportPreset}
+        detectedPov={detectedPov}
+        onUpdateBookPov={onUpdateBookPov}
+        onUpdateNarratorMerge={onUpdateNarratorMerge}
       />
 
       {/* Custom Theme Modal */}

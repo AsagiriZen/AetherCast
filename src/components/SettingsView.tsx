@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowLeft, Cpu, Database, Download, HardDrive, Keyboard, Palette, RefreshCw, Trash2, Upload
+  ArrowLeft, Cpu, Database, Download, HardDrive, Keyboard, Palette, Play, RefreshCw, Trash2, Upload
 } from 'lucide-react';
 import type { AppSurfaceMeta, AppThemeMeta } from '../themes';
 import ThemePicker from './ThemePicker';
+import SfxLibraryPanel from './SfxLibraryPanel';
+import { playSfxPreview, type SfxKind } from '../audio/sfxEngine';
 import type {
   AiSettings,
   AmbientSoundscapeId,
@@ -241,6 +243,12 @@ export default function SettingsView({
                 </label>
               </div>
             </div>
+
+            {/* Interactive SFX Library & Sound Tester */}
+            <SfxLibraryPanel
+              kwangStyle={voiceSettings.kwangStyle || 'metal_hit'}
+              onSelectKwangStyle={(style) => setVoiceSettings((v) => ({ ...v, kwangStyle: style }))}
+            />
           </div>
         </section>
 
@@ -410,6 +418,27 @@ export default function SettingsView({
                     </select>
                   </label>
 
+                  <div className="grid grid-cols-1 gap-2">
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-white/75">Gemini Call Budget</span>
+                      <select
+                        aria-label="Gemini call budget mode"
+                        value={voiceSettings.geminiQuotaMode || 'balanced'}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiQuotaMode: e.target.value as 'balanced' | 'ultra_saver' | 'full_fx'
+                          }))
+                        }
+                        className="px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                      >
+                        <option value="ultra_saver">Smart Splice Max (100% SFX + FX, max packing)</option>
+                        <option value="balanced">Smart Splice (100% SFX + FX, recommended)</option>
+                        <option value="full_fx">Full Split (per-line Gemini style, most calls)</option>
+                      </select>
+                    </label>
+                  </div>
+
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
                     <span>Hybrid Mode (Gemini dialogue + local narration, saves ~65%)</span>
                     <input
@@ -420,9 +449,19 @@ export default function SettingsView({
                     />
                   </label>
 
-                  {voiceSettings.geminiHybridMode && (
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span>3rd+ speaker local overflow (voice extra speakers locally, 0 extra calls)</span>
+                    <input
+                      type="checkbox"
+                      checked={voiceSettings.geminiOverflowToLocal !== false}
+                      onChange={(e) => setVoiceSettings((v) => ({ ...v, geminiOverflowToLocal: e.target.checked }))}
+                      className="accent-[#F07178] w-4 h-4"
+                    />
+                  </label>
+
+                  {(voiceSettings.geminiHybridMode || voiceSettings.geminiOverflowToLocal !== false) && (
                     <label className="flex items-center justify-between gap-2">
-                      <span className="text-white/70">Local narration engine</span>
+                      <span className="text-white/70">Local engine (narration / 3rd speaker)</span>
                       <select
                         aria-label="Hybrid local narration engine"
                         value={voiceSettings.geminiHybridLocalEngine || 'phonon'}
@@ -476,6 +515,27 @@ export default function SettingsView({
                     </label>
                   </div>
 
+                  <div className="grid grid-cols-1 gap-2">
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-white/75">Gemini Call Budget</span>
+                      <select
+                        aria-label="Gemini call budget mode"
+                        value={voiceSettings.geminiQuotaMode || 'balanced'}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiQuotaMode: e.target.value as 'balanced' | 'ultra_saver' | 'full_fx'
+                          }))
+                        }
+                        className="px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                      >
+                        <option value="ultra_saver">Smart Splice Max (100% SFX + FX, max packing)</option>
+                        <option value="balanced">Smart Splice (100% SFX + FX, recommended)</option>
+                        <option value="full_fx">Full Split (per-line Gemini style, most calls)</option>
+                      </select>
+                    </label>
+                  </div>
+
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
                     <span>Don&apos;t split Gemini chunks on SFX (saves API calls, reads SFX aloud)</span>
                     <input
@@ -485,6 +545,27 @@ export default function SettingsView({
                       className="accent-[#F07178] w-4 h-4"
                     />
                   </label>
+                  <div className="grid grid-cols-1 gap-2">
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-white/75">Gemini Call Budget</span>
+                      <select
+                        aria-label="Gemini call budget mode"
+                        value={voiceSettings.geminiQuotaMode || 'balanced'}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            geminiQuotaMode: e.target.value as 'balanced' | 'ultra_saver' | 'full_fx'
+                          }))
+                        }
+                        className="px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                      >
+                        <option value="ultra_saver">Smart Splice Max (100% SFX + FX, max packing)</option>
+                        <option value="balanced">Smart Splice (100% SFX + FX, recommended)</option>
+                        <option value="full_fx">Full Split (per-line Gemini style, most calls)</option>
+                      </select>
+                    </label>
+                  </div>
+
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
                     <span>Guard free tier (block split burst fallback)</span>
                     <input
@@ -718,7 +799,7 @@ export default function SettingsView({
               </label>
               <div className="p-2.5 rounded-lg bg-[#212121] space-y-2">
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span>Acoustic FX (thought echo / box &amp; deity reverb)</span>
+                  <span>Acoustic FX (thought / spirit-comm / deity)</span>
                   <input
                     type="checkbox"
                     checked={voiceSettings.modeFxEnabled !== false}
@@ -727,22 +808,81 @@ export default function SettingsView({
                   />
                 </label>
                 {voiceSettings.modeFxEnabled !== false && (
-                  <label className="flex items-center gap-2 text-[11px] text-white/65">
-                    <span className="shrink-0">FX Intensity</span>
-                    <input
-                      type="range"
-                      aria-label="Acoustic FX intensity"
-                      min={0.2}
-                      max={2.0}
-                      step={0.1}
-                      value={voiceSettings.modeFxIntensity ?? 1.0}
-                      onChange={(e) => setVoiceSettings((v) => ({ ...v, modeFxIntensity: Number(e.target.value) }))}
-                      className="flex-1 accent-[#F07178]"
-                    />
-                    <span className="w-10 text-right font-mono text-white/80">
-                      {Math.round((voiceSettings.modeFxIntensity ?? 1.0) * 100)}%
-                    </span>
-                  </label>
+                  <>
+                    <label className="flex items-center gap-2 text-[11px] text-white/65">
+                      <span className="shrink-0">FX Intensity</span>
+                      <input
+                        type="range"
+                        aria-label="Acoustic FX intensity"
+                        min={0.2}
+                        max={2.0}
+                        step={0.1}
+                        value={voiceSettings.modeFxIntensity ?? 1.0}
+                        onChange={(e) => setVoiceSettings((v) => ({ ...v, modeFxIntensity: Number(e.target.value) }))}
+                        className="flex-1 accent-[#F07178]"
+                      />
+                      <span className="w-10 text-right font-mono text-white/80">
+                        {Math.round((voiceSettings.modeFxIntensity ?? 1.0) * 100)}%
+                      </span>
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-white/70">
+                      <span>Box / Spirit-Comm FX</span>
+                      <select
+                        aria-label="Box and spirit communication effect"
+                        value={voiceSettings.boxFxStyle || 'telepathy'}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({
+                            ...v,
+                            boxFxStyle: e.target.value as NonNullable<VoiceSettings['boxFxStyle']>
+                          }))
+                        }
+                        className="px-2 py-1 rounded bg-[#2B2B2B] border border-white/10 text-[11px] outline-none"
+                      >
+                        <option value="telepathy">Telepathy (crisp close voice)</option>
+                        <option value="ethereal">Ethereal (airy shimmer)</option>
+                        <option value="crystalline">Crystalline (spirit-stone ring)</option>
+                        <option value="radio">Radio / System (bandpass)</option>
+                        <option value="hall">Hall Reverb (cathedral)</option>
+                        <option value="off">Off (plain dry voice)</option>
+                      </select>
+                    </label>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-white/70">
+                      <span>Kwang / Impact SFX</span>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          aria-label="Kwang SFX style"
+                          value={voiceSettings.kwangStyle || 'metal_hit'}
+                          onChange={(e) =>
+                            setVoiceSettings((v) => ({
+                              ...v,
+                              kwangStyle: e.target.value as NonNullable<VoiceSettings['kwangStyle']>
+                            }))
+                          }
+                          className="px-2 py-1 rounded bg-[#2B2B2B] border border-white/10 text-[11px] outline-none"
+                        >
+                          <option value="metal_hit">Metal Hit (heavy clang)</option>
+                          <option value="anvil">Anvil / Blade Strike</option>
+                          <option value="clash">Sword Clash</option>
+                          <option value="gong">War Gong</option>
+                          <option value="boom">Deep Boom</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const style = voiceSettings.kwangStyle || 'metal_hit';
+                            const mapped: SfxKind =
+                              style === 'clash' ? 'sword_clash' : style;
+                            playSfxPreview(mapped, style === 'clash' ? 2 : 1);
+                          }}
+                          title="Play selected Kwang sound"
+                          aria-label="Play selected Kwang sound"
+                          className="p-1.5 rounded bg-[#2B2B2B] border border-white/10 hover:bg-white/10 text-white"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
                 <p className="text-[10px] text-white/45 leading-snug">
                   Applies live and bakes into newly cached/downloaded offline WAV files (delete an old WAV to re-bake).
@@ -840,6 +980,12 @@ export default function SettingsView({
                 </label>
               </div>
             </div>
+
+            {/* Interactive SFX Library & Sound Tester */}
+            <SfxLibraryPanel
+              kwangStyle={voiceSettings.kwangStyle || 'metal_hit'}
+              onSelectKwangStyle={(style) => setVoiceSettings((v) => ({ ...v, kwangStyle: style }))}
+            />
           </div>
         </section>
 
@@ -1073,6 +1219,12 @@ export default function SettingsView({
                 </label>
               </div>
             </div>
+
+            {/* Interactive SFX Library & Sound Tester */}
+            <SfxLibraryPanel
+              kwangStyle={voiceSettings.kwangStyle || 'metal_hit'}
+              onSelectKwangStyle={(style) => setVoiceSettings((v) => ({ ...v, kwangStyle: style }))}
+            />
           </div>
         </section>
 
@@ -1172,6 +1324,12 @@ export default function SettingsView({
                 </label>
               </div>
             </div>
+
+            {/* Interactive SFX Library & Sound Tester */}
+            <SfxLibraryPanel
+              kwangStyle={voiceSettings.kwangStyle || 'metal_hit'}
+              onSelectKwangStyle={(style) => setVoiceSettings((v) => ({ ...v, kwangStyle: style }))}
+            />
           </div>
         </section>
 

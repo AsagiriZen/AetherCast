@@ -87,3 +87,4 @@ All audio clips in this directory are sourced from [Robj1925/free-sfx-library](h
 | `hurt_2.ogg` | `sounds/plinkfx/hit/hurt-2.ogg` | 6.2 KB |
 | `hurt_3.ogg` | `sounds/plinkfx/hit/hurt-3.ogg` | 6.1 KB |
 | `gasp_1.ogg` | `sounds/lavender-cc0-sounds/warfork-cc0/sounds/players/female/gasp.ogg` | 47.1 KB |
+| `muffled_sub_drop.wav` | `sounds/soundkit/sfx/muffled-sub-drop.wav` *(downsampled to 16 kHz mono)* | 81.6 KB |

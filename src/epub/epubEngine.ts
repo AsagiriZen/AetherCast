@@ -737,7 +737,7 @@ export async function parseChapterToRichBlocks(
       return;
     }
 
-    const quoteRegex = /([“"][^”"]+[”"])/g;
+    const quoteRegex = /([“"][^”"]+[”"]|「[^」]+」|『[^』]+』)/g;
     let last = 0;
     let match: RegExpExecArray | null;
     let found = false;

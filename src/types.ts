@@ -29,6 +29,8 @@ export interface BookRecord {
   lastReadAt: number;
   sizeBytes: number;
   storageBackend?: 'opfs' | 'idb' | 'demo';
+  povMode?: 'auto' | 'first' | 'third';
+  narratorMergedCharId?: string | null; // null/'' = separate narrator; charId = merge narrator into character
 }
 
 export interface SeriesRecord {
@@ -60,6 +62,7 @@ export interface CharacterRecord {
   phononVoice: string;   // Phonon 31M voice name
   kokoroVoice: string;   // Kokoro-82M voice ID
   pitch: number;
+  depth?: number; // -8..+4 semitones deep/beast shift + low-shelf bass boost
   speed: number;
   isUserLocked: boolean;
   firstSeenChapter?: number;
@@ -74,6 +77,7 @@ export interface VoiceRecommendation {
   browserVoiceUri: string;
   browserVoiceName: string;
   pitch: number;
+  depth?: number; // -8..+4 semitones deep/beast shift + low-shelf bass boost
   speed: number;
   inferredGender: 'M' | 'F' | 'U';
   inferredAge: 'child' | 'young' | 'adult' | 'elder';
@@ -92,6 +96,7 @@ export interface CastPresetCharacter {
   kokoroVoice: string;
   phononVoice: string;
   pitch: number;
+  depth?: number; // -8..+4 semitones deep/beast shift + low-shelf bass boost
   speed: number;
   lineCount: number;
   firstSeenChapter?: number;
@@ -331,8 +336,12 @@ export interface VoiceSettings {
   mergeSameSpeaker: boolean;
   gapMs: number;
   sfxEnabled?: boolean; // Optional procedural Web Audio sound effects (cough, crunch, snap, knock, thunder, etc.)
+  kwangStyle?: 'metal_hit' | 'anvil' | 'boom' | 'gong' | 'clash';
+  boxFxStyle?: 'telepathy' | 'ethereal' | 'crystalline' | 'radio' | 'hall' | 'off';
+  geminiQuotaMode?: 'balanced' | 'ultra_saver' | 'full_fx';
   geminiMultiSpeakerMode?: 'auto' | 'per_speaker' | 'multi_only';
   geminiHybridMode?: boolean;          // Route 3rd-person narration to local Phonon/Kokoro, dialogue to Gemini!
+  geminiOverflowToLocal?: boolean;     // Voice 3rd+ speakers inside a 2-speaker Gemini scene via local Phonon/Kokoro (0 extra calls!)
   geminiHybridLocalEngine?: 'phonon' | 'kokoro';
   geminiCustomRpdLimit?: number;       // User's exact RPD from AI Studio (0 = auto estimate)
   geminiMaxChunkChars?: number;        // Default 4200 chars/call to stretch free quotas

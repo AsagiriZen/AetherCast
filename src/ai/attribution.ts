@@ -15,7 +15,7 @@ export const ALLOWED_ENVIRONMENTS: ResolvedAmbient[] = [
 export const SYSTEM_PROMPT = `You are a literary dialogue-attribution engine. Read the provided chapter and return ONLY valid JSON matching the schema.
 Rules:
 1. Label every numbered line [1..K]. Ignore [CTX], ACTIVE_PAIR, and [N] lines in the output.
-2. Speaker IDs: Reuse existing c# IDs from CAST whenever possible. Only create n# entries in "new" for named or recurring speakers. Use U_M/U_F for unnamed one-off extras, SYS for system/UI boxes, and N for non-dialogue quotes (sarcasm, signs, titles).
+2. Speaker IDs: Reuse existing c# IDs from CAST whenever possible. NEVER dump unnamed speaking characters into N (Narrator)! For recurring nameless speakers, create descriptive n# entries in "new" (e.g. "Old Man", "Man in Suit", "Subway Passenger", "Guard", "Dokkaebi") so they keep a consistent voice. Use U_M (unnamed male), U_F (unnamed female), U_E (unnamed elder), or U_C (unnamed child) for one-off extras, SYS for system/UI boxes, and N strictly for non-dialogue quotes (signs, titles, emphasis).
 3. Conversation Memory: Track active speakers and conversation partners (including ACTIVE_PAIR from the previous chapter) across long inner monologues, narration gaps, and silence beats ("..."). Reset active conversation partners ONLY on explicit scene breaks (***, ---, time/location jumps). In 1st-person prose, "I/my" speech beats belong to the protagonist; direct vocatives inside quotes (e.g. "Kim Hyung,", "Daoist Seo,") name the addressee, NOT the speaker; alternating unattributed lines swap between the active pair.
 4. Modes: Set "m" to "d" (spoken dialogue), "t" (internal thought/telepathy), "w" (whisper/murmur), or "y" (shout/scream).
 5. Aliases & Merges: Only add to "aliases" or "merges" when the text explicitly confirms identity (e.g. a character unmasking or stating their true name).
@@ -301,7 +301,7 @@ export function reconcileLlmOutput(
       resolved = recentTwo.length >= 2 ? recentTwo[recentTwo.length - 2] : (recentTwo[recentTwo.length - 1] || 'N');
     } else {
       const rawS = String(lab.s || '').trim();
-      if (['N', 'SYS', 'U_M', 'U_F'].includes(rawS)) {
+      if (['N', 'SYS', 'U_M', 'U_F', 'U_E', 'U_C'].includes(rawS)) {
         resolved = rawS;
       } else if (idMap.has(rawS)) {
         resolved = idMap.get(rawS)!;
@@ -699,6 +699,32 @@ export function refineDialogueSpeakers(
   });
 
   return changed ? out : segments;
+}
+
+// Auto-detect 1st-person vs 3rd-person POV strictly from non-dialogue prose narration
+export function detectBookPov(
+  segments: TextSegment[],
+  protagonistName = ''
+): 'first' | 'third' {
+  const narrLines = segments.filter((s) => !s.isDialogue && (s.text || '').trim().length > 15);
+  if (narrLines.length === 0) return 'third';
+  const fpRe = /\b(?:I|I['’]m|I['’]ve|I['’]d|I['’]ll|my|myself|mine)\b/g;
+  const tpRe = /\b(?:he|him|his|she|her|hers|himself|herself)\b/gi;
+  const protRe = protagonistName.trim().length >= 3
+    ? new RegExp(`\\b${protagonistName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi')
+    : null;
+  let fpHits = 0;
+  let tpHits = 0;
+  let protHits = 0;
+  for (const s of narrLines.slice(0, 180)) {
+    const t = s.text;
+    fpHits += (t.match(fpRe) || []).length;
+    tpHits += (t.match(tpRe) || []).length;
+    if (protRe) protHits += (t.match(protRe) || []).length;
+  }
+  if (fpHits >= 4 && fpHits >= protHits * 1.5) return 'first';
+  if (fpHits >= 8 && fpHits >= tpHits * 0.45) return 'first';
+  return 'third';
 }
 
 // Local deterministic JS heuristic fallback (works offline with zero API keys)

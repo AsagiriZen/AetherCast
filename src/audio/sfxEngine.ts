@@ -20,6 +20,8 @@ export type SfxKind =
   | 'gasp'
   | 'sword_clash'
   | 'sword_draw'
+  | 'metal_hit'
+  | 'anvil'
   | 'slash'
   | 'arrow'
   | 'hit_heavy'
@@ -67,18 +69,24 @@ export interface SfxMatch {
   repeats: number;
 }
 
+export interface SfxOptions {
+  kwangStyle?: 'metal_hit' | 'anvil' | 'boom' | 'gong' | 'clash';
+}
+
 const SAMPLE_POOLS: Record<SfxKind, string[]> = {
-  cough: ['cough_2.ogg', 'cough_1.ogg', 'cough_3.ogg'],
-  scream: ['hurt_1.ogg', 'hurt_2.ogg', 'hurt_3.ogg'],
-  hurt: ['hurt_1.ogg', 'hurt_2.ogg', 'hurt_3.ogg'],
+  cough: ['cough_3.ogg', 'cough_2.ogg'],
+  scream: [], // Disabled: retro game hurt clips sounded cartoonish — let TTS perform screams/shrieks!
+  hurt: [],   // Disabled: retro game hurt clips sounded cartoonish — let TTS perform pain/grunts!
   gasp: ['gasp_1.ogg'],
   sword_clash: ['sword_clash_1.ogg', 'sword_clash_2.ogg', 'blade_1.ogg', 'blade_2.ogg', 'blade_3.ogg', 'metal_1.ogg', 'metal_2.ogg', 'metal_hit_1.ogg'],
-  sword_draw: ['sword_draw_1.ogg', 'sword_draw_2.ogg'],
-  slash: ['slash.wav', 'swish_hard.wav'],
+  sword_draw: ['sword_draw_2.ogg'],
+  metal_hit: ['metal_1.ogg'],
+  anvil: ['metal_2.ogg'],
+  slash: ['swish_hard.wav'],
   arrow: ['arrow_hit_1.ogg', 'arrow_hit_2.ogg'],
-  hit_heavy: ['hit_heavy_1.ogg', 'thud_1.ogg', 'thud_2.ogg'],
-  whoosh: ['whoosh_1.ogg', 'swish_hard.wav'],
-  crack: ['crack_1.ogg', 'crack_2.ogg', 'crack_3.ogg', 'crack_4.ogg'],
+  hit_heavy: ['thud_2.ogg'],
+  whoosh: ['swish_hard.wav'],
+  crack: ['crack_2.ogg'],
   debris: ['debris_1.ogg', 'rock_hit_1.ogg'],
   knock: ['knock_1.wav'],
   door_open: ['door_open_1.ogg'],
@@ -86,10 +94,10 @@ const SAMPLE_POOLS: Record<SfxKind, string[]> = {
   creak: ['creak_1.ogg'],
   step: ['step_wood_1.wav', 'step_wood_2.wav'],
   step_wet: ['step_wet_1.ogg', 'step_wet_2.ogg'],
-  thud: ['thud_1.ogg', 'thud_2.ogg', 'rock_hit_1.ogg'],
+  thud: ['thud_2.ogg'],
   heartbeat: ['heartbeat_1.ogg', 'heartbeat_2.ogg'],
   boom: ['boom_1.ogg'],
-  rumble: ['rumble_1.ogg', 'rumble_2.ogg'],
+  rumble: ['muffled_sub_drop.wav'],
   thunder: ['thunder_1.ogg', 'thunder_2.ogg'],
   lightning: ['lightning_1.ogg', 'lightning_2.ogg'],
   fire: ['fire_1.ogg', 'fire_2.ogg'],
@@ -100,11 +108,11 @@ const SAMPLE_POOLS: Record<SfxKind, string[]> = {
   drip: ['drip_1.wav'],
   bubble: ['bubble_1.ogg'],
   slime: ['slime_1.ogg'],
-  bell: ['bell_1.ogg', 'bell_2.ogg'],
-  gong: ['gong_1.ogg', 'gong_2.ogg'],
+  bell: ['bell_1.ogg'],
+  gong: ['gong_2.ogg'],
   chain: ['chain_1.ogg', 'chain_2.ogg'],
   cloth: ['cloth_1.ogg', 'cloth_2.ogg'],
-  glass: ['glass_1.ogg', 'glass_2.ogg'],
+  glass: ['glass_2.ogg'],
   snap: ['snap_1.wav'],
   clap: ['clap_1.wav'],
   rip: ['rip_1.wav'],
@@ -114,7 +122,7 @@ const SAMPLE_POOLS: Record<SfxKind, string[]> = {
   roar: ['roar_1.ogg'],
   growl: ['growl_1.ogg', 'growl_2.ogg'],
   breath: ['breath_1.ogg'],
-  grunt: ['grunt_1.ogg']
+  grunt: [] // Disabled: let TTS perform grunts naturally
 };
 
 const LAUGH_CTX_RE = /\b(?:laugh|laughed|laughing|laughs|chuckle|chuckled|grin|grinned|grinning|smile|smiled|smirk|smirked|snicker|cackle|cackled|mock|mocking|amused|evil\s+laugh|voice)\b/i;
@@ -132,7 +140,7 @@ const PAIN_WORD_RE = /^(?:a+h+|a+r+g+h+|u+r+g+h+|g+a+h+|o+w+|o+u+c+h+|k+u+a+h*|k
 // Context-aware detector for standalone SFX-only lines ("Cough! Cough!", "Clang! Clang!", "Kugugugugu!", etc.)
 // Also allows short pain-groan cues ("Ah... Argh... Ahh..."), while leaving long screams to TTS
 // so creature shriek clips don't sound unnatural for human characters.
-export function detectContextualSfx(rawText: string, surroundingContext = ''): SfxMatch | null {
+export function detectContextualSfx(rawText: string, surroundingContext = '', options?: SfxOptions): SfxMatch | null {
   const cleaned = (rawText || '').trim();
   if (!cleaned || cleaned.length > 56) return null;
   if (/^\[/.test(cleaned)) return null;
@@ -149,14 +157,10 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   const ctx = surroundingContext || '';
   const allMatch = (re: RegExp) => words.every((w) => re.test(w));
 
-  // Pure pain vocalizations: skip creature screams (let TTS perform long screams naturally),
-  // use crisp human hurt/grunt SFX only for short pain grunts ("Argh!", "Urgh!", "Gah!").
-  if (allMatch(PAIN_WORD_RE) && !words.every((w) => w === 'no' || w === 'ah')) {
-    const hasLongScream = words.some((w) => w.length >= 5) || /!/.test(inner);
-    if (hasLongScream && words.some((w) => /^(?:a{3,}h+|a+r+g+h+|k+u+a+h*)$/i.test(w))) {
-      return null;
-    }
-    return { kind: 'hurt', repeats: Math.min(2, words.length) };
+  // Pure pain vocalizations ("Ah!", "Argh!", "Urgh!", "Gah!"): always let TTS act them naturally
+  // instead of playing retro game-hurt clips.
+  if (allMatch(PAIN_WORD_RE)) {
+    return null;
   }
 
   // Ordinary quoted dialogue never triggers Foley SFX (only inline cues handle coughs inside quotes)
@@ -164,21 +168,19 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
 
   // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash") — allow unambiguous KR/EN onomatopoeia!
   const hasSfxPunct = /[!…~]|\.{2,}/.test(inner);
-  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+)$/i;
+  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+)$/i;
   if (words.length === 1 && !hasSfxPunct && !unambiguousSfxWord.test(words[0])) return null;
 
   const repeats = Math.min(4, Math.max(1, words.length));
 
-  // Body / vocal cues
+  // Body / vocal cues (pain/grunt/scream/screech/shriek left to TTS so they sound natural!)
   if (allMatch(/^(?:cough(?:s|ed|ing)?|hack|ahem|koff)$/i)) {
     return { kind: 'cough', repeats: Math.min(3, repeats) };
   }
   if (allMatch(/^(?:roar(?:s|ed|ing)?|raaa*r)$/i)) return { kind: 'roar', repeats: 1 };
   if (allMatch(/^(?:growl(?:s|ed|ing)?|grr+|snarl)$/i)) return { kind: 'growl', repeats: 1 };
   if (allMatch(/^(?:gasp|gasps)$/i)) return { kind: 'gasp', repeats: 1 };
-  if (allMatch(/^(?:screech|shriek)$/i)) return { kind: 'scream', repeats: 1 };
   if (allMatch(/^(?:huff|pant|wheeze|inhale|exhale)$/i)) return { kind: 'breath', repeats: Math.min(2, repeats) };
-  if (allMatch(/^(?:grunt|ugh|hngh|argh|aargh|urgh|gah)$/i)) return { kind: 'hurt', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:badump|ba-dump|dugeun|throb)$/i)) return { kind: 'heartbeat', repeats: Math.min(3, Math.max(2, repeats)) };
 
   // Korean "kugugugu" / "kururung" — SKIP if evil laugh context so TTS performs the laugh!
@@ -187,9 +189,19 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
     return { kind: 'rumble', repeats: 1 };
   }
 
-  // Thunder / explosion / boom / kwaaaang / kwagwagwang / tukwang
+  // Thunder / explosion / kwang / kwaang / kwagwagwang / tukwang (configurable metal-hit style!)
   if (allMatch(/^(?:kwa(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|thunder)$/i)) return { kind: 'thunder', repeats: 1 };
-  if (allMatch(/^(?:boom|bang|kaboom|ku(?:gwa)+g?wa*n?g?|kwa+(?:gwa)*g?wa*n?g?|kwa+n?g|kwa+k|ku+ng|tukwang|crash|smash|blast)$/i)) {
+  if (allMatch(/^(?:kwa+n?g|kwang)$/i)) {
+    const style = options?.kwangStyle || 'metal_hit';
+    const mapped: SfxKind =
+      style === 'boom' ? 'boom' :
+      style === 'gong' ? 'gong' :
+      style === 'anvil' ? 'anvil' :
+      style === 'clash' ? 'sword_clash' :
+      'metal_hit';
+    return { kind: mapped, repeats: Math.min(3, repeats) };
+  }
+  if (allMatch(/^(?:boom|bang|kaboom|ku(?:gwa)+g?wa*n?g?|kwa+(?:gwa)*g?wa*n?g?|kwa+k|ku+ng|tukwang|crash|smash|blast)$/i)) {
     return { kind: 'boom', repeats: 1 };
   }
 
@@ -214,6 +226,13 @@ export function detectContextualSfx(rawText: string, surroundingContext = ''): S
   if (allMatch(/^(?:h[uw]a?(?:ru)+r?u*k|blaze)$/i)) return { kind: 'fire', repeats: 1 };
   if (allMatch(/^(?:pitter|patter|drizzle|rain)$/i)) return { kind: 'rain', repeats: 1 };
   if (allMatch(/^(?:howl|gust|breeze|sh{3,})$/i)) return { kind: 'wind', repeats: 1 };
+
+  // Chalalalalak! / chalarak / chararak / jararak (rattling glass swords, blades, chains, crystals)
+  if (allMatch(/^(?:cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?)$/i)) {
+    if (CHAIN_CTX_RE.test(ctx) && !SWORD_CTX_RE.test(ctx)) return { kind: 'chain', repeats: 1 };
+    if (/\b(?:glass|crystal|ice|mirror|jade)\b/i.test(ctx)) return { kind: 'glass', repeats: 1 };
+    return { kind: 'sword_clash', repeats: Math.min(3, Math.max(2, repeats)) };
+  }
 
   // Sword draw / clash / clang / clack / kwaching / chain (context-sensitive!)
   if (allMatch(/^(?:shing|srng|ching|unsheath|schwing)$/i)) {
@@ -419,14 +438,17 @@ export async function renderRealSfxPcm(
   const layers: Array<{ pcm: Float32Array; startSec: number; gain: number }> = [];
 
   if (match.kind === 'cough') {
-    const order = ['cough_2.ogg', 'cough_1.ogg', 'cough_3.ogg'];
-    let t = 0;
-    for (let r = 0; r < Math.min(3, Math.max(1, match.repeats)); r++) {
-      const buf = await loadDecodedSample(order[r % order.length], ctx);
+    // Custom layered cough mix tuned in SFX Studio: cough_3 @ 0s + cough_2 @ 1.06s
+    const customCough = [
+      { file: 'cough_3.ogg', delaySec: 0, gain: 0.95, rate: 0.99 },
+      { file: 'cough_2.ogg', delaySec: 1.06, gain: 0.88, rate: 1.03 }
+    ];
+    const takeCount = Math.min(customCough.length, Math.max(1, match.repeats));
+    for (let r = 0; r < takeCount; r++) {
+      const layer = customCough[r];
+      const buf = await loadDecodedSample(layer.file, ctx);
       if (!buf) continue;
-      const rate = 0.96 + Math.random() * 0.08;
-      layers.push({ pcm: resampleMono(buf, sampleRate, rate), startSec: t, gain: r === 0 ? 0.95 : 0.88 });
-      t += Math.min(0.36, Math.max(0.24, (buf.duration / rate) * 0.82));
+      layers.push({ pcm: resampleMono(buf, sampleRate, layer.rate), startSec: layer.delaySec, gain: layer.gain });
     }
   } else if (match.kind === 'sword_clash') {
     // Combat mixer: alternate sword_clash + blade + metal clashes with leading slash/swish swings!
@@ -510,3 +532,149 @@ export async function renderRealSfxPcm(
 }
 
 export const detectStandaloneSfx = detectContextualSfx;
+
+// --- Auditionable SFX Catalog & Browser Preview Helpers ---
+export type SfxCategory = 'combat' | 'elements' | 'objects' | 'vocals';
+
+export interface SfxCatalogEntry {
+  kind: SfxKind;
+  category: SfxCategory;
+  label: string;
+  triggers: string;
+  contextNote?: string;
+  files: string[];
+  previewRepeats?: number;
+}
+
+export const EXTRA_SFX_FILES = ['scream_1.ogg', 'scream_2.ogg', 'hurt_1.ogg', 'hurt_2.ogg', 'hurt_3.ogg', 'grunt_1.ogg'];
+
+export const SFX_CATALOG: SfxCatalogEntry[] = [
+  // Combat, Weapons & Impacts
+  { kind: 'metal_hit', category: 'combat', label: 'Metal Hit', triggers: 'kwang, kwaang (default kwangStyle)', contextNote: 'Heavy metallic clang', files: SAMPLE_POOLS.metal_hit },
+  { kind: 'anvil', category: 'combat', label: 'Anvil / Blade Strike', triggers: 'kwang, kwaang (when kwangStyle = anvil)', contextNote: 'Ringing steel impact', files: SAMPLE_POOLS.anvil },
+  { kind: 'sword_clash', category: 'combat', label: 'Sword Clash (Layered)', triggers: 'clang, clink, cheok, kwaching, chalalalalak, clack/rattle (sword), kwang (clash)', contextNote: 'Mixes swish/slash + blade clashes', files: SAMPLE_POOLS.sword_clash, previewRepeats: 2 },
+  { kind: 'sword_draw', category: 'combat', label: 'Sword Draw', triggers: 'shing, srng, ching, unsheath, schwing', files: SAMPLE_POOLS.sword_draw },
+  { kind: 'slash', category: 'combat', label: 'Slash', triggers: 'slash, slice, tsuaat, shuk, shukwak, chwararak (sword), whoosh (sword)', files: SAMPLE_POOLS.slash },
+  { kind: 'arrow', category: 'combat', label: 'Arrow Hit', triggers: 'thwack, twang, fletch', files: SAMPLE_POOLS.arrow },
+  { kind: 'hit_heavy', category: 'combat', label: 'Heavy Hit', triggers: 'thud, thump, bam, wham, pow, pukwak (punch/fist/kick)', contextNote: 'Used near combat blow keywords', files: SAMPLE_POOLS.hit_heavy },
+  { kind: 'whoosh', category: 'combat', label: 'Whoosh', triggers: 'fwoosh, fwwoosh, whoosh, swoosh, swish, whiz, sururuk, hwirik, paat, flash', contextNote: 'Default air movement cue', files: SAMPLE_POOLS.whoosh },
+  { kind: 'boom', category: 'combat', label: 'Boom (Layered)', triggers: 'boom, bang, kaboom, kugwagwang, kwagwagwang, kwak, kung, tukwang, crash, smash, blast, kwang (boom)', contextNote: 'Layers boom + debris + rumble', files: SAMPLE_POOLS.boom },
+  { kind: 'crack', category: 'combat', label: 'Crack / Crunch', triggers: 'crunch, chomp, crack, kwaduduk, clack/rattle (bone/teeth/wood)', files: SAMPLE_POOLS.crack },
+  { kind: 'debris', category: 'combat', label: 'Debris', triggers: 'crumble, tumble, clatter', files: SAMPLE_POOLS.debris },
+  { kind: 'thud', category: 'combat', label: 'Thud', triggers: 'thud, thump, stomp, bam, wham, pow, whomp', contextNote: 'Default when not heart/punch', files: SAMPLE_POOLS.thud },
+
+  // Environment, Magic & Elements
+  { kind: 'rumble', category: 'elements', label: 'Rumble (Muffled Sub Drop)', triggers: 'kugugugu, kugugung, kururung, kugung, rumble, grumble', contextNote: 'Skipped near laugh/chuckle/cackle so TTS performs laughs', files: SAMPLE_POOLS.rumble },
+  { kind: 'thunder', category: 'elements', label: 'Thunder (Layered)', triggers: 'kwarurung, kururung, thunder', contextNote: 'Layers lightning crack + thunder roll', files: SAMPLE_POOLS.thunder },
+  { kind: 'lightning', category: 'elements', label: 'Lightning / Spark', triggers: 'crackle, kwajijik, kwachijik, chiii, zzt, bzz, zap, kiririk, whirr, buzz, paat/flash (bolt)', files: SAMPLE_POOLS.lightning },
+  { kind: 'fire', category: 'elements', label: 'Fire / Flame', triggers: 'hwaruruk, hururuk, blaze, fwoosh/paat/flash (fire/flame)', files: SAMPLE_POOLS.fire },
+  { kind: 'ice', category: 'elements', label: 'Ice Crack', triggers: 'freeze, frost, crackle/kwajijik/kwaduduk (ice/frost)', files: SAMPLE_POOLS.ice },
+  { kind: 'rain', category: 'elements', label: 'Rain', triggers: 'pitter, patter, drizzle, rain', files: SAMPLE_POOLS.rain },
+  { kind: 'wind', category: 'elements', label: 'Wind', triggers: 'howl, gust, breeze, shhh', files: SAMPLE_POOLS.wind },
+  { kind: 'splash', category: 'elements', label: 'Splash', triggers: 'splash, splat, pukwak, puhwak, gush, sploosh, chwararak (water/blood)', files: SAMPLE_POOLS.splash },
+  { kind: 'drip', category: 'elements', label: 'Drip', triggers: 'drip, plop, drop', files: SAMPLE_POOLS.drip },
+  { kind: 'bubble', category: 'elements', label: 'Bubble', triggers: 'bubble, blub, glug, gurgle', files: SAMPLE_POOLS.bubble },
+  { kind: 'slime', category: 'elements', label: 'Slime / Goo', triggers: 'squelch, slurp, splurch, goo, ooze', files: SAMPLE_POOLS.slime },
+
+  // Metals, Objects, Doors & Movement
+  { kind: 'bell', category: 'objects', label: 'Bell / Sword Ring', triggers: 'ding, chime, toll, bell, woong/kiiing (sword)', files: SAMPLE_POOLS.bell },
+  { kind: 'gong', category: 'objects', label: 'War Gong', triggers: 'gong, dong, bong, woong, wung, kiiing, kwang (gong)', files: SAMPLE_POOLS.gong },
+  { kind: 'chain', category: 'objects', label: 'Chains', triggers: 'clang/clink/clack/rattle/jingle/kiririk/chalalak (chain/armor/iron)', files: SAMPLE_POOLS.chain },
+  { kind: 'glass', category: 'objects', label: 'Glass / Crystal', triggers: 'shatter, tinkle, chalalalalak/chalarak/jararak (glass/crystal/ice/jade)', files: SAMPLE_POOLS.glass },
+  { kind: 'coin', category: 'objects', label: 'Coins', triggers: 'clink, jingle (gold/silver/coin/pouch)', files: SAMPLE_POOLS.coin },
+  { kind: 'knock', category: 'objects', label: 'Knock', triggers: 'knock, rap, clack/rattle (door/gate/wood)', contextNote: 'Also triggers inline "knock knock"', files: SAMPLE_POOLS.knock, previewRepeats: 2 },
+  { kind: 'door_open', category: 'objects', label: 'Door Open', triggers: 'latch, unlatch', files: SAMPLE_POOLS.door_open },
+  { kind: 'door_close', category: 'objects', label: 'Door Slam', triggers: 'slam', files: SAMPLE_POOLS.door_close },
+  { kind: 'creak', category: 'objects', label: 'Creak', triggers: 'creak, squeak', files: SAMPLE_POOLS.creak },
+  { kind: 'step', category: 'objects', label: 'Footstep (Wood)', triggers: 'step, steps, tap', files: SAMPLE_POOLS.step, previewRepeats: 2 },
+  { kind: 'step_wet', category: 'objects', label: 'Footstep (Wet)', triggers: 'step, steps, tap (water/rain/mud/blood)', files: SAMPLE_POOLS.step_wet, previewRepeats: 2 },
+  { kind: 'cloth', category: 'objects', label: 'Cloth / Robe', triggers: 'rustle, flutter, fwoosh/swish (robe/cloak/sleeve)', files: SAMPLE_POOLS.cloth },
+  { kind: 'page', category: 'objects', label: 'Page Turn', triggers: 'flip, turn, rustle, flutter (page/book/scroll)', files: SAMPLE_POOLS.page },
+  { kind: 'flap', category: 'objects', label: 'Wing Flap', triggers: 'flap, flaps', files: SAMPLE_POOLS.flap, previewRepeats: 2 },
+  { kind: 'snap', category: 'objects', label: 'Snap / Click', triggers: 'snap, click, pop, clack/rattle (fallback)', files: SAMPLE_POOLS.snap },
+  { kind: 'clap', category: 'objects', label: 'Clap / Slap', triggers: 'clap, slap, smack', contextNote: 'Also triggers inline "clap clap"', files: SAMPLE_POOLS.clap },
+  { kind: 'rip', category: 'objects', label: 'Rip / Tear', triggers: 'rip, tear, shred, chwararak (fallback)', files: SAMPLE_POOLS.rip },
+
+  // Human, Pain & Creature Vocal Cues
+  { kind: 'cough', category: 'vocals', label: 'Cough (Custom Layered)', triggers: 'cough, hack, ahem, koff', contextNote: 'cough_3 @ 0s + cough_2 @ 1.06s; also inline "cough cough"', files: SAMPLE_POOLS.cough, previewRepeats: 2 },
+  { kind: 'gasp', category: 'vocals', label: 'Gasp', triggers: 'gasp, gasps', files: SAMPLE_POOLS.gasp },
+  { kind: 'breath', category: 'vocals', label: 'Breath / Pant', triggers: 'huff, pant, wheeze, inhale, exhale', files: SAMPLE_POOLS.breath },
+  { kind: 'heartbeat', category: 'vocals', label: 'Heartbeat (Lub-dub)', triggers: 'badump, ba-dump, dugeun, throb, thump (heart/chest)', files: SAMPLE_POOLS.heartbeat, previewRepeats: 2 },
+  { kind: 'roar', category: 'vocals', label: 'Roar', triggers: 'roar, raaar', files: SAMPLE_POOLS.roar },
+  { kind: 'growl', category: 'vocals', label: 'Growl', triggers: 'growl, grr, snarl', files: SAMPLE_POOLS.growl }
+];
+
+let previewCtx: AudioContext | null = null;
+let previewSource: AudioBufferSourceNode | null = null;
+let previewHtmlAudio: HTMLAudioElement | null = null;
+
+export function stopSfxPreview() {
+  if (previewSource) {
+    try {
+      previewSource.onended = null;
+      previewSource.stop();
+      previewSource.disconnect();
+    } catch {
+      // Ignore
+    }
+    previewSource = null;
+  }
+  if (previewHtmlAudio) {
+    try {
+      previewHtmlAudio.pause();
+      previewHtmlAudio.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    previewHtmlAudio = null;
+  }
+}
+
+export async function playSfxPreview(
+  kind: SfxKind,
+  repeats = 1,
+  onEnded?: () => void
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  stopSfxPreview();
+  const AC = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AC) return false;
+  if (!previewCtx || previewCtx.state === 'closed') {
+    previewCtx = new AC({ sampleRate: 24000 });
+  }
+  if (previewCtx.state === 'suspended') {
+    await previewCtx.resume().catch(() => {});
+  }
+  const rendered = await renderRealSfxPcm({ kind, repeats }, previewCtx, previewCtx.sampleRate || 24000);
+  if (!rendered || rendered.pcm.length === 0) {
+    onEnded?.();
+    return false;
+  }
+  const buf = previewCtx.createBuffer(1, rendered.pcm.length, rendered.sampleRate);
+  buf.getChannelData(0).set(rendered.pcm);
+  const src = previewCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(previewCtx.destination);
+  src.onended = () => {
+    if (previewSource === src) previewSource = null;
+    onEnded?.();
+  };
+  previewSource = src;
+  src.start();
+  return true;
+}
+
+export function playSfxFilePreview(file: string, onEnded?: () => void): boolean {
+  if (typeof window === 'undefined') return false;
+  stopSfxPreview();
+  const audio = new Audio(`/sfx/${file}`);
+  previewHtmlAudio = audio;
+  const finish = () => {
+    if (previewHtmlAudio === audio) previewHtmlAudio = null;
+    onEnded?.();
+  };
+  audio.onended = finish;
+  audio.onerror = finish;
+  audio.play().catch(finish);
+  return true;
+}

@@ -67,6 +67,7 @@ import {
   buildCompactLlmInput,
   buildSlidingCast,
   callLlmWithFailover,
+  detectBookPov,
   reconcileLlmOutput,
   refineDialogueSpeakers,
   runLocalHeuristicAttribution,
@@ -134,8 +135,12 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   mergeSameSpeaker: true,
   gapMs: 80,
   sfxEnabled: true,
+  kwangStyle: 'metal_hit',
+  boxFxStyle: 'telepathy',
+  geminiQuotaMode: 'balanced',
   geminiMultiSpeakerMode: 'auto',
   geminiHybridMode: false,
+  geminiOverflowToLocal: true,
   geminiHybridLocalEngine: 'phonon',
   geminiCustomRpdLimit: 0,
   geminiMaxChunkChars: 4200,
@@ -187,6 +192,7 @@ export default function App() {
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [readingStats, setReadingStats] = useState<ReadingStatsRecord | null>(null);
   const [chapterEnvironment, setChapterEnvironment] = useState<ResolvedAmbient>('none');
+  const [detectedPov, setDetectedPov] = useState<'first' | 'third'>('third');
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
   const [sleepTimer, setSleepTimer] = useState<number | 'chapter' | null>(null);
   const [geminiDiag, setGeminiDiag] = useState<GeminiDiagInfo>({
@@ -1238,6 +1244,19 @@ export default function App() {
         setChapterEnvironment(detectedEnv);
         setChapterSegments(effectiveSegs);
 
+        // Auto-detect 1st-person vs 3rd-person POV & sync narrator merge with protagonist
+        const topProtag = [...bookChars].sort((a, b) => (b.lineCount || 0) - (a.lineCount || 0))[0];
+        const pov = detectBookPov(effectiveSegs, topProtag?.canonicalName || '');
+        setDetectedPov(pov);
+        const effPovMode = bookSnapshot.povMode || 'auto';
+        const autoMergedId =
+          bookSnapshot.narratorMergedCharId !== undefined
+            ? bookSnapshot.narratorMergedCharId
+            : (effPovMode === 'first' || (effPovMode === 'auto' && pov === 'first')) && topProtag
+              ? topProtag.characterId
+              : null;
+        ttsEngineRef.current?.setNarratorMerge(autoMergedId);
+
         // Auto-continue TTS across chapters seamlessly
         if (pendingAutoPlayOnChapterRef.current) {
           pendingAutoPlayOnChapterRef.current = false;
@@ -1831,6 +1850,38 @@ export default function App() {
     });
   }, [ttsPlaying, flushPendingPositionSave]);
 
+  const handleUpdateBookPov = useCallback(async (povMode: 'auto' | 'first' | 'third') => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    const topProtag = [...characters].sort((a, b) => (b.lineCount || 0) - (a.lineCount || 0))[0];
+    const nextMerge =
+      povMode === 'first' ? (book.narratorMergedCharId || topProtag?.characterId || null) :
+      povMode === 'third' ? null :
+      detectedPov === 'first' ? (topProtag?.characterId || null) : null;
+    const updated: BookRecord = { ...book, povMode, narratorMergedCharId: nextMerge };
+    await db.books.update(book.bookId, { povMode, narratorMergedCharId: nextMerge });
+    activeBookRef.current = updated;
+    setActiveBook(updated);
+    setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? updated : b)));
+    ttsEngineRef.current?.setNarratorMerge(nextMerge);
+    ttsEngineRef.current?.clearChunkCache();
+    showToast(`POV set to ${povMode === 'auto' ? `Auto (${detectedPov})` : povMode === 'first' ? '1st Person' : '3rd Person'}.`, 'info');
+  }, [characters, detectedPov, showToast]);
+
+  const handleUpdateNarratorMerge = useCallback(async (charId: string | null) => {
+    const book = activeBookRef.current;
+    if (!book) return;
+    const updated: BookRecord = { ...book, narratorMergedCharId: charId };
+    await db.books.update(book.bookId, { narratorMergedCharId: charId });
+    activeBookRef.current = updated;
+    setActiveBook(updated);
+    setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? updated : b)));
+    ttsEngineRef.current?.setNarratorMerge(charId);
+    ttsEngineRef.current?.clearChunkCache();
+    const targetName = charId ? characters.find((c) => c.characterId === charId)?.canonicalName : null;
+    showToast(targetName ? `Narrator merged with ${targetName} (fewer Gemini calls!).` : 'Narrator restored to separate voice.', 'success');
+  }, [characters, showToast]);
+
   const handleBackToLibrary = useCallback(async () => {
     handleStopTts(true);
     await flushPendingPositionSave();
@@ -2057,6 +2108,9 @@ export default function App() {
           onDeleteChapterAudio={handleDeleteSingleChapterAudio}
           onExportPreset={() => handleExportBackup('cast', false, activeBook.bookId)}
           onImportPreset={handleImportBackup}
+          detectedPov={detectedPov}
+          onUpdateBookPov={handleUpdateBookPov}
+          onUpdateNarratorMerge={handleUpdateNarratorMerge}
           onShowToast={showToast}
         />
       )}

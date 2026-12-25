@@ -95,6 +95,9 @@ interface CastDrawerProps {
   onCleanupAudio?: (action: 'keep5' | 'unpin_finished' | 'clear_before') => void;
   onExportPreset?: () => void;
   onImportPreset?: (file: File) => void;
+  detectedPov?: 'first' | 'third';
+  onUpdateBookPov?: (pov: 'auto' | 'first' | 'third') => void;
+  onUpdateNarratorMerge?: (charId: string | null) => void;
 }
 
 interface CharacterCardProps {
@@ -443,6 +446,45 @@ const CharacterCard = memo(function CharacterCard({
           />
         </label>
       </div>
+      <div className="flex items-center gap-2 pt-0.5 text-[10px] text-white/65">
+        <label className="flex-1 min-w-0 space-y-1 block">
+          <div className="flex items-center justify-between">
+            <span>Voice Depth (bass / beast)</span>
+            <span className="font-mono text-white/85">
+              {(c.depth || 0) > 0 ? `+${c.depth}` : (c.depth || 0)} st
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label={`Voice depth for ${c.canonicalName}`}
+            min="-8"
+            max="4"
+            step="1"
+            value={c.depth || 0}
+            onChange={(e) => onUpdateCharacter(c.characterId, { depth: Number(e.target.value), isUserLocked: true })}
+            className="w-full min-w-0 block accent-[#F07178]"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateCharacter(c.characterId, {
+              depth: (c.depth || 0) <= -4 ? 0 : -5,
+              pitch: (c.depth || 0) <= -4 ? 1.0 : 0.85,
+              speed: (c.depth || 0) <= -4 ? 1.0 : 0.92,
+              isUserLocked: true
+            })
+          }
+          title="Toggle deep monstrous beast voice preset (-5 st + bass boost)"
+          className={`px-2 py-1 rounded text-[10px] font-medium shrink-0 mt-3 border transition ${
+            (c.depth || 0) <= -4
+              ? 'bg-[#F07178] text-white border-transparent'
+              : 'bg-white/5 border-white/10 text-white/75 hover:bg-white/10'
+          }`}
+        >
+          {(c.depth || 0) <= -4 ? 'Beast ON' : 'Beast'}
+        </button>
+      </div>
     </div>
   );
 });
@@ -491,7 +533,10 @@ export default function CastDrawer({
   onSeedGlossary,
   onCleanupAudio,
   onExportPreset,
-  onImportPreset
+  onImportPreset,
+  detectedPov = 'third',
+  onUpdateBookPov,
+  onUpdateNarratorMerge
 }: CastDrawerProps) {
   const [drawerTab, setDrawerTab] = useState<'cast' | 'qa' | 'glossary'>('cast');
   const [glossPattern, setGlossPattern] = useState('');
@@ -826,6 +871,54 @@ export default function CastDrawer({
           )}
 
           {drawerTab === 'cast' && (<>
+          {/* POV Auto-Detection & Merge Narrator into Character (cuts Gemini calls ~2x on 1st-person books!) */}
+          {(onUpdateBookPov || onUpdateNarratorMerge) && (
+            <div className="p-3 rounded-xl bg-[#2B2B2B] border border-white/10 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 text-[#93C5FD]" /> POV &amp; Narrator
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-mono text-[#93C5FD]">
+                  Detected: {detectedPov === 'first' ? '1st Person' : '3rd Person'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-white/50">POV Mode</span>
+                  <select
+                    aria-label="Book POV mode"
+                    value={activeBook.povMode || 'auto'}
+                    onChange={(e) => onUpdateBookPov?.(e.target.value as 'auto' | 'first' | 'third')}
+                    className="w-full px-2 py-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                  >
+                    <option value="auto">Auto ({detectedPov === 'first' ? '1st' : '3rd'})</option>
+                    <option value="first">1st Person (MC = Narrator)</option>
+                    <option value="third">3rd Person (Separate)</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-white/50">Narrator Voice</span>
+                  <select
+                    aria-label="Merge narrator with character"
+                    value={activeBook.narratorMergedCharId || ''}
+                    onChange={(e) => onUpdateNarratorMerge?.(e.target.value || null)}
+                    className="w-full px-2 py-1.5 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+                  >
+                    <option value="">Separate Narrator</option>
+                    {characters.slice(0, 60).map((ch) => (
+                      <option key={ch.characterId} value={ch.characterId}>
+                        Merge → {ch.canonicalName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <p className="text-[10px] text-white/50 leading-snug">
+                Merging Narrator with the protagonist in 1st-person books combines both into 1 Gemini speaker slot (~50% fewer calls).
+              </p>
+            </div>
+          )}
+
           {/* Prompt-Based AI Voice Finder */}
           {finderOpen && (
             <div className="p-3 rounded-xl bg-gradient-to-br from-[#2E2528] to-[#26262C] border border-[#F07178]/35 text-xs space-y-2">

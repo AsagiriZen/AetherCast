@@ -1,5 +1,5 @@
 import type { CharacterRecord, TextSegment } from '../types';
-import { detectContextualSfx } from './sfxEngine';
+import { detectContextualSfx, type SfxMatch, type SfxOptions } from './sfxEngine';
 import {
   GEMINI_VOICE_CATALOG,
   KOKORO_VOICE_CATALOG,
@@ -364,11 +364,23 @@ export interface MergedTurn {
   text: string;
 }
 
+export interface EmbeddedGroupItem {
+  kind: 'speech' | 'local_speech' | 'sfx';
+  speakerId: string;
+  mode: TextSegment['mode'];
+  text: string;
+  isBox?: boolean;
+  segmentIndex: number;
+  segmentId: string;
+  sfxMatch?: SfxMatch;
+}
+
 export interface MergedPlaybackGroup {
   groupIndex: number;
   speakerId: string;
   secondarySpeakerId?: string; // Present when 2 speakers are packed into 1 Gemini multiSpeakerVoiceConfig call!
   turns?: MergedTurn[];
+  embeddedItems?: EmbeddedGroupItem[]; // Present when smartSplice keeps SFX / FX modes inside 1 Gemini API call!
   mode: TextSegment['mode'];
   text: string;
   segmentIndices: number[]; // indices in chapterSegments
@@ -381,6 +393,64 @@ export interface MergedPlaybackGroup {
 export interface MergedPlaybackOptions {
   maxMultiTurns?: number;
   isolateSpeakerFn?: (speakerId: string) => boolean;
+  isolateFxModes?: boolean; // false = keep thoughts/whispers batched to cut Gemini calls!
+  narratorAliasId?: string | null; // merge 'N' into protagonist so 1st-person books cut Gemini calls in half!
+  smartSplice?: boolean; // Keep SFX & FX modes inside ONE Gemini call, silence-splicing audio locally!
+  overflowLocalSpeaker?: boolean; // Voice 3rd+ speaker interjections locally (Phonon/Kokoro) to stay in 1 Gemini call!
+  includeSfx?: boolean; // false when user disabled SFX completely (even under smartSplice)
+  kwangStyle?: SfxOptions['kwangStyle'];
+}
+
+// Find cleanest low-energy silence split points inside a TTS waveform near each cumulative char ratio.
+// Enables splicing real CC0 Foley SFX & per-line thought/box/deity FX into a SINGLE Gemini API call!
+export function findSilenceSplitPoints(
+  pcm: Float32Array,
+  sampleRate: number,
+  targetRatios: number[],
+  windowRatio = 0.14
+): number[] {
+  const n = pcm.length;
+  if (n === 0 || targetRatios.length === 0) return [];
+  const frameLen = Math.max(64, Math.round(sampleRate * 0.015)); // 15 ms RMS window
+  const minGap = Math.max(frameLen * 2, Math.round(sampleRate * 0.08)); // At least 80 ms per slice
+  const points: number[] = [];
+  let prev = 0;
+
+  for (let i = 0; i < targetRatios.length; i++) {
+    const r = Math.max(0.02, Math.min(0.98, targetRatios[i]));
+    const center = Math.round(r * n);
+    const halfWin = Math.round(Math.max(sampleRate * 0.25, windowRatio * n));
+    const lo = Math.max(prev + minGap, center - halfWin);
+    const hi = Math.min(n - minGap, center + halfWin);
+    if (lo >= hi) {
+      const clamped = Math.max(prev + 1, Math.min(n - 1, center));
+      points.push(clamped);
+      prev = clamped;
+      continue;
+    }
+
+    let bestPos = center;
+    let bestScore = Infinity;
+    for (let pos = lo; pos <= hi; pos += frameLen) {
+      let sum = 0;
+      const end = Math.min(n, pos + frameLen);
+      for (let k = pos; k < end; k++) {
+        const s = pcm[k];
+        sum += s * s;
+      }
+      const rms = Math.sqrt(sum / Math.max(1, end - pos));
+      // Mild distance preference so we pick the quietest natural pause near the expected ratio
+      const distPenalty = (Math.abs(pos - center) / Math.max(1, halfWin)) * 0.008;
+      const score = rms + distPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPos = pos + Math.round((end - pos) / 2);
+      }
+    }
+    points.push(bestPos);
+    prev = bestPos;
+  }
+  return points;
 }
 
 function computeSubSegments(indices: number[], segments: TextSegment[]): MergedSubSegment[] {
@@ -413,6 +483,11 @@ export function buildMergedPlaybackGroups(
   options?: MergedPlaybackOptions
 ): MergedPlaybackGroup[] {
   const maxMultiTurns = options?.maxMultiTurns ?? 24;
+  const isolateFxModes = options?.isolateFxModes !== false;
+  const smartSplice = !!options?.smartSplice;
+  const overflowLocalSpeaker = smartSplice && !!options?.overflowLocalSpeaker;
+  const narratorAlias = options?.narratorAliasId || '';
+  const effSpk = (id: string) => (narratorAlias && id === 'N' ? narratorAlias : id);
   if (!enabled) {
     return segments.map((s, idx) => ({
       groupIndex: idx,
@@ -427,12 +502,15 @@ export function buildMergedPlaybackGroups(
     }));
   }
 
-  const isStandaloneSfx = (idx: number): boolean => {
-    if (!isolateSfx) return false;
+  const getSfxMatch = (idx: number): SfxMatch | null => {
+    if (options?.includeSfx === false) return null;
+    if (!isolateSfx && !smartSplice) return null;
     const prev = segments.slice(Math.max(0, idx - 2), idx).map((s) => s.text).join(' ');
     const next = segments.slice(idx + 1, Math.min(segments.length, idx + 3)).map((s) => s.text).join(' ');
-    return !!detectContextualSfx(segments[idx].text, `${prev} ${next}`);
+    return detectContextualSfx(segments[idx].text, `${prev} ${next}`, { kwangStyle: options?.kwangStyle });
   };
+
+  const isStandaloneSfx = (idx: number): boolean => !smartSplice && !!getSfxMatch(idx);
 
   const isIgnorableSeparator = (rawText: string): boolean => {
     const t = (rawText || '').trim();
@@ -443,60 +521,169 @@ export function buildMergedPlaybackGroups(
 
   const isBracketBox = (s: TextSegment) =>
     s.speakerId === 'SYS' || /^[“"']?\[[\s\S]+\][”"']?$/.test((s.text || '').trim());
-  const isSpecialFxMode = (m: TextSegment['mode']) => m === 't' || m === 'w';
-  const isReverbSpeaker = (id: string) => !!options?.isolateSpeakerFn?.(id);
+  const isSpecialFxMode = (m: TextSegment['mode']) => !smartSplice && isolateFxModes && (m === 't' || m === 'w');
+  const isReverbSpeaker = (id: string) => !smartSplice && !!options?.isolateSpeakerFn?.(effSpk(id));
 
   const groups: MergedPlaybackGroup[] = [];
+  let grpOverflowChars = 0;
+  let grpOverflowStreak = 0;
+  const MAX_OVERFLOW_CHARS = 480;
+  const MAX_OVERFLOW_STREAK = 3;
   for (let idx = 0; idx < segments.length; idx++) {
     const seg = segments[idx];
     if (isIgnorableSeparator(seg.text)) continue;
+    const sfxHit = smartSplice ? getSfxMatch(idx) : null;
+    const segEff = effSpk(seg.speakerId);
     const segIsSfx = isStandaloneSfx(idx);
     const segIsBox = isBracketBox(seg);
-    const segNeedsFx = segIsBox || isSpecialFxMode(seg.mode) || isReverbSpeaker(seg.speakerId);
+    const segNeedsFx = segIsBox || isSpecialFxMode(seg.mode) || isReverbSpeaker(segEff);
     const prev = groups[groups.length - 1];
+    const prevEff = prev ? effSpk(prev.speakerId) : '';
     const prevIsSfx = prev && prev.segmentIndices.length === 1 && isStandaloneSfx(prev.primarySegmentIndex);
     const prevIsBox = prev && isBracketBox(segments[prev.primarySegmentIndex]);
-    const prevNeedsFx = prev && (prevIsBox || isSpecialFxMode(prev.mode) || isReverbSpeaker(prev.speakerId));
-    const sameSpeakerMode = prev && prev.speakerId === seg.speakerId && prev.mode === seg.mode;
-    const fits = prev && prev.text.length + seg.text.length + 1 <= maxChars;
+    const prevNeedsFx = prev && (prevIsBox || isSpecialFxMode(prev.mode) || isReverbSpeaker(prevEff));
+    const sameSpeakerMode = prev && prevEff === segEff && prev.mode === seg.mode;
+    const fits = prev && prev.text.length + seg.text.length + 2 <= maxChars;
+
+    // Smart Splice: attach standalone SFX right onto the active Gemini chunk (ZERO extra API calls!)
+    if (smartSplice && sfxHit && prev && prev.embeddedItems) {
+      prev.embeddedItems.push({
+        kind: 'sfx',
+        speakerId: segEff,
+        mode: seg.mode,
+        text: seg.text,
+        segmentIndex: idx,
+        segmentId: seg.segmentId,
+        sfxMatch: sfxHit
+      });
+      prev.segmentIndices.push(idx);
+      prev.endBlockIndex = seg.blockIndex;
+      continue;
+    }
+
+    // Smart Splice: attach same-speaker (any mode/box!) or up to 2 speakers into ONE Gemini call
+    // with `\n\n` silence anchors so every slice still gets its exact individual FX locally!
+    if (smartSplice && !sfxHit && prev && prev.embeddedItems && fits) {
+      // If the active group started with a pure-SFX segment (prev.text === ''), promote this
+      // speech segment to become the group's first speaker cleanly with NO leading `\n\n`!
+      if (!prev.text) {
+        prev.speakerId = segEff;
+        prev.mode = seg.mode;
+        prev.text = seg.text;
+        prev.turns = [{ speakerId: segEff, mode: seg.mode, text: seg.text }];
+        prev.embeddedItems.push({
+          kind: 'speech',
+          speakerId: segEff,
+          mode: seg.mode,
+          text: seg.text,
+          isBox: segIsBox,
+          segmentIndex: idx,
+          segmentId: seg.segmentId
+        });
+        prev.segmentIndices.push(idx);
+        prev.endBlockIndex = seg.blockIndex;
+        grpOverflowStreak = 0;
+        continue;
+      }
+      const speakers = new Set<string>([prevEff]);
+      if (prev.secondarySpeakerId) speakers.add(effSpk(prev.secondarySpeakerId));
+      const existingTurns = prev.turns || [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
+      const lastExisting = existingTurns[existingTurns.length - 1];
+      const addsNewTurn = !(lastExisting && effSpk(lastExisting.speakerId) === segEff);
+      const withinTurnLimit = !addsNewTurn || existingTurns.length < maxMultiTurns;
+      const canMergeSameSpk = speakers.size === 1 && speakers.has(segEff);
+      const canMergeTwoSpk = allowMultiSpeaker && withinTurnLimit && (speakers.has(segEff) || speakers.size < 2);
+      if (canMergeSameSpk || canMergeTwoSpk) {
+        if (!prev.turns) {
+          prev.turns = [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
+        }
+        if (segEff !== prevEff && !prev.secondarySpeakerId) {
+          prev.secondarySpeakerId = segEff;
+        }
+        const lastTurn = prev.turns[prev.turns.length - 1];
+        if (lastTurn && effSpk(lastTurn.speakerId) === segEff) {
+          lastTurn.text = `${lastTurn.text}\n\n${seg.text}`;
+        } else {
+          prev.turns.push({ speakerId: segEff, mode: seg.mode, text: seg.text });
+        }
+        prev.embeddedItems.push({
+          kind: 'speech',
+          speakerId: segEff,
+          mode: seg.mode,
+          text: seg.text,
+          isBox: segIsBox,
+          segmentIndex: idx,
+          segmentId: seg.segmentId
+        });
+        prev.text = `${prev.text}\n\n${seg.text}`;
+        prev.segmentIndices.push(idx);
+        prev.endBlockIndex = seg.blockIndex;
+        grpOverflowStreak = 0;
+        continue;
+      }
+      // 3rd+ speaker interjection inside an active 2-speaker Gemini group:
+      // route to local TTS (Phonon/Kokoro) so Gemini stays at 1 single call with zero pause!
+      if (
+        overflowLocalSpeaker &&
+        allowMultiSpeaker &&
+        speakers.size >= 2 &&
+        grpOverflowStreak < MAX_OVERFLOW_STREAK &&
+        grpOverflowChars + seg.text.length <= MAX_OVERFLOW_CHARS
+      ) {
+        prev.embeddedItems.push({
+          kind: 'local_speech',
+          speakerId: segEff,
+          mode: seg.mode,
+          text: seg.text,
+          isBox: segIsBox,
+          segmentIndex: idx,
+          segmentId: seg.segmentId
+        });
+        prev.segmentIndices.push(idx);
+        prev.endBlockIndex = seg.blockIndex;
+        grpOverflowChars += seg.text.length;
+        grpOverflowStreak += 1;
+        continue;
+      }
+    }
 
     // Never swallow a standalone SFX cue or mix boxed [...] dialogue with regular unboxed speech!
-    if (!segIsSfx && !prevIsSfx && segIsBox === prevIsBox && prev && fits && sameSpeakerMode && !prev.secondarySpeakerId) {
+    if (!smartSplice && !segIsSfx && !prevIsSfx && segIsBox === prevIsBox && prev && fits && sameSpeakerMode && !prev.secondarySpeakerId) {
       prev.text = `${prev.text} ${seg.text}`;
       prev.segmentIndices.push(idx);
       prev.endBlockIndex = seg.blockIndex;
       if (prev.turns?.length) {
         const lastTurn = prev.turns[prev.turns.length - 1];
-        if (lastTurn.speakerId === seg.speakerId && lastTurn.mode === seg.mode) {
+        if (effSpk(lastTurn.speakerId) === segEff && lastTurn.mode === seg.mode) {
           lastTurn.text = `${lastTurn.text} ${seg.text}`;
         } else {
-          prev.turns.push({ speakerId: seg.speakerId, mode: seg.mode, text: seg.text });
+          prev.turns.push({ speakerId: segEff, mode: seg.mode, text: seg.text });
         }
       }
       continue;
     }
 
     // Never pack thoughts ('t'), whispers ('w'), boxed ([...]/SYS), or reverb/deity speakers into a
-    // dry Gemini multi-speaker group — otherwise Web Audio & offline FX baking lose their distinct FX!
-    if (!segIsSfx && !prevIsSfx && !segNeedsFx && !prevNeedsFx && allowMultiSpeaker && prev && fits) {
-      const speakers = new Set<string>([prev.speakerId]);
-      if (prev.secondarySpeakerId) speakers.add(prev.secondarySpeakerId);
-      const existingTurns = prev.turns || [{ speakerId: prev.speakerId, mode: prev.mode, text: prev.text }];
+    // dry Gemini multi-speaker group when smartSplice is OFF.
+    if (!smartSplice && !segIsSfx && !prevIsSfx && !segNeedsFx && !prevNeedsFx && allowMultiSpeaker && prev && fits) {
+      const speakers = new Set<string>([prevEff]);
+      if (prev.secondarySpeakerId) speakers.add(effSpk(prev.secondarySpeakerId));
+      const existingTurns = prev.turns || [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
       const lastExisting = existingTurns[existingTurns.length - 1];
-      const addsNewTurn = !(lastExisting && lastExisting.speakerId === seg.speakerId && lastExisting.mode === seg.mode);
+      const addsNewTurn = !(lastExisting && effSpk(lastExisting.speakerId) === segEff && lastExisting.mode === seg.mode);
       const withinTurnLimit = !addsNewTurn || existingTurns.length < maxMultiTurns;
-      if (withinTurnLimit && (speakers.has(seg.speakerId) || speakers.size < 2)) {
+      if (withinTurnLimit && (speakers.has(segEff) || speakers.size < 2)) {
         if (!prev.turns) {
-          prev.turns = [{ speakerId: prev.speakerId, mode: prev.mode, text: prev.text }];
+          prev.turns = [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
         }
-        if (seg.speakerId !== prev.speakerId && !prev.secondarySpeakerId) {
-          prev.secondarySpeakerId = seg.speakerId;
+        if (segEff !== prevEff && !prev.secondarySpeakerId) {
+          prev.secondarySpeakerId = segEff;
         }
         const lastTurn = prev.turns[prev.turns.length - 1];
-        if (lastTurn && lastTurn.speakerId === seg.speakerId && lastTurn.mode === seg.mode) {
+        if (lastTurn && effSpk(lastTurn.speakerId) === segEff && lastTurn.mode === seg.mode) {
           lastTurn.text = `${lastTurn.text} ${seg.text}`;
         } else {
-          prev.turns.push({ speakerId: seg.speakerId, mode: seg.mode, text: seg.text });
+          prev.turns.push({ speakerId: segEff, mode: seg.mode, text: seg.text });
         }
         prev.text = `${prev.text} ${seg.text}`;
         prev.segmentIndices.push(idx);
@@ -505,11 +692,22 @@ export function buildMergedPlaybackGroups(
       }
     }
 
+    const firstEmbedded: EmbeddedGroupItem[] | undefined = smartSplice
+      ? [
+          sfxHit
+            ? { kind: 'sfx', speakerId: segEff, mode: seg.mode, text: seg.text, segmentIndex: idx, segmentId: seg.segmentId, sfxMatch: sfxHit }
+            : { kind: 'speech', speakerId: segEff, mode: seg.mode, text: seg.text, isBox: segIsBox, segmentIndex: idx, segmentId: seg.segmentId }
+        ]
+      : undefined;
+
+    grpOverflowChars = 0;
+    grpOverflowStreak = 0;
     groups.push({
       groupIndex: groups.length,
-      speakerId: seg.speakerId,
+      speakerId: segEff,
       mode: seg.mode,
-      text: seg.text,
+      text: sfxHit ? '' : seg.text,
+      embeddedItems: firstEmbedded,
       segmentIndices: [idx],
       subSegments: [],
       primarySegmentIndex: idx,
