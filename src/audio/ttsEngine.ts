@@ -421,12 +421,19 @@ export class FullCastAudioEngine {
     if (ctx === this.ctx && this.reverbBuffer && this.reverbBuffer.sampleRate === ctx.sampleRate) {
       return this.reverbBuffer;
     }
-    const dur = 0.65;
+    const dur = 0.85;
     const len = Math.floor(ctx.sampleRate * dur);
-    if (!this.reverbSamples || this.reverbSamples.sampleRate !== ctx.sampleRate) {
+    if (!this.reverbSamples || this.reverbSamples.sampleRate !== ctx.sampleRate || this.reverbSamples.data.length !== len) {
       const data = new Float32Array(len);
+      // Deterministic pseudo-random impulse tail for smooth, natural hall reverb across browsers
+      let seed = 0x13579bdf;
+      const nextRand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return (seed / 0xffffffff) * 2 - 1;
+      };
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.8) * 0.45;
+        const env = Math.pow(1 - i / len, 2.5);
+        data[i] = nextRand() * env * 0.52;
       }
       this.reverbSamples = { sampleRate: ctx.sampleRate, data };
     }
@@ -452,13 +459,13 @@ export class FullCastAudioEngine {
     fxScale: number
   ): AudioNode[] {
     if (kind === 'reverb') {
-      // Boxed ([...], SYS) dialogue & ancient / celestial / beast / spirit entities: hall reverb
+      // Boxed ([...], SYS) dialogue & ancient / celestial / beast / spirit entities: unmistakable hall reverb
       const dry = ctx.createGain();
-      dry.gain.value = Math.max(0.45, 1 - 0.14 * fxScale);
+      dry.gain.value = Math.max(0.42, 1 - 0.16 * fxScale);
       const conv = ctx.createConvolver();
       conv.buffer = this.getReverbBuffer(ctx);
       const wet = ctx.createGain();
-      wet.gain.value = Math.min(0.85, 0.24 * fxScale);
+      wet.gain.value = Math.min(0.9, 0.34 * fxScale);
       src.connect(dry);
       dry.connect(dest);
       src.connect(conv);
@@ -467,32 +474,39 @@ export class FullCastAudioEngine {
       return [dry, conv, wet];
     }
     if (kind === 'thought') {
-      // Internal thought / telepathy: subtle airy band-limit + intimate quiet slapback echo
+      // Internal thought / telepathy: airy band-limit + intimate slapback echo + soft head-space reverb tail
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = 190;
+      hp.frequency.value = 180;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 4600;
+      lp.frequency.value = 4200;
       const dry = ctx.createGain();
-      dry.gain.value = Math.max(0.55, 1 - 0.12 * fxScale);
+      dry.gain.value = Math.max(0.5, 1 - 0.16 * fxScale);
       const delay = ctx.createDelay(0.35);
       delay.delayTime.value = 0.125;
-      const wet = ctx.createGain();
-      wet.gain.value = Math.min(0.65, 0.14 * fxScale);
+      const echoWet = ctx.createGain();
+      echoWet.gain.value = Math.min(0.65, 0.22 * fxScale);
+      const conv = ctx.createConvolver();
+      conv.buffer = this.getReverbBuffer(ctx);
+      const revWet = ctx.createGain();
+      revWet.gain.value = Math.min(0.5, 0.18 * fxScale);
       src.connect(hp);
       hp.connect(lp);
       lp.connect(dry);
       dry.connect(dest);
       lp.connect(delay);
-      delay.connect(wet);
-      wet.connect(dest);
-      return [hp, lp, dry, delay, wet];
+      delay.connect(echoWet);
+      echoWet.connect(dest);
+      lp.connect(conv);
+      conv.connect(revWet);
+      revWet.connect(dest);
+      return [hp, lp, dry, delay, echoWet, conv, revWet];
     }
     if (kind === 'whisper') {
       // Whisper: slightly softer presence
       const wg = ctx.createGain();
-      wg.gain.value = Math.max(0.45, Math.min(1.0, 1 - 0.22 * fxScale));
+      wg.gain.value = Math.max(0.42, Math.min(1.0, 1 - 0.26 * fxScale));
       src.connect(wg);
       wg.connect(dest);
       return [wg];
@@ -522,7 +536,7 @@ export class FullCastAudioEngine {
     try {
       const sr = Math.max(8000, Math.round(sampleRate || 24000));
       const cleanPcm = sanitizeAndFadePcm(pcm, sr);
-      const tailSec = kind === 'reverb' ? 0.55 : kind === 'thought' ? 0.18 : 0;
+      const tailSec = kind === 'reverb' ? 0.72 : kind === 'thought' ? 0.45 : 0;
       const outLen = Math.max(1, cleanPcm.length + Math.round(tailSec * sr));
       const offCtx: OfflineAudioContext = new OAC(1, outLen, sr);
 
@@ -575,7 +589,7 @@ export class FullCastAudioEngine {
   }
 
   private isOtherworldlySpeaker(speakerId: string): boolean {
-    return /ghost_spirit|devil_fiend|heavenly_venerable|underworld|yeong_seung|black_dragon|great_mountain|nether_crossing_ship|future_king|blood_yin|vast_cold/i.test(speakerId || '');
+    return /ghost_spirit|devil_fiend|heavenly_venerable|underworld|yeong_seung|black_dragon|great_mountain|nether_crossing_ship|future_king|blood_yin|vast_cold|azure_tiger|golden_shaking|three_tailed|obsidian|salt_sea|radiance|silver_basket|golden_divine/i.test(speakerId || '');
   }
 
   // Exact persistent timeline cursor scheduler with optional per-mode acoustic FX
@@ -1923,7 +1937,8 @@ export class FullCastAudioEngine {
           chapterIndex: this.currentChapterIndex,
           engine: this.config.voiceSettings.engine,
           durationMs,
-          timestamps: this.stitchedTimestamps
+          timestamps: this.stitchedTimestamps,
+          fxVersion: 2
         },
         wavBlob
       ).catch(() => {});
@@ -2025,7 +2040,7 @@ export class FullCastAudioEngine {
             : 0;
         const isBox =
           group.speakerId === 'SYS' ||
-          /^\[[\s\S]+\]$/.test((group.text || '').trim());
+          /^[“"']?\[[\s\S]+\][”"']?$/.test((group.text || '').trim());
         const { node, startAt, endAt } = this.schedulePCM(ctx, synth.pcm, synth.sampleRate, gapSec, playbackRate, detuneCents, {
           mode: group.mode,
           speakerId: group.speakerId,
@@ -2167,7 +2182,7 @@ export class FullCastAudioEngine {
       maxChunkChars,
       allowMulti,
       isolateSfx,
-      { maxMultiTurns: 24 }
+      { maxMultiTurns: 24, isolateSpeakerFn: (id) => this.isOtherworldlySpeaker(id) }
     );
 
     const results: Array<SynthesizedAudio | null> = new Array(groups.length).fill(null);
@@ -2325,7 +2340,7 @@ export class FullCastAudioEngine {
       const g = groups[i];
       const synth = results[i]!;
       sampleRate = synth.sampleRate || 24000;
-      const isBox = g.speakerId === 'SYS' || /^\[[\s\S]+\]$/.test((g.text || '').trim());
+      const isBox = g.speakerId === 'SYS' || /^[“"']?\[[\s\S]+\][”"']?$/.test((g.text || '').trim());
       const fxPcm = await this.bakeAcousticFxOffline(synth.pcm, sampleRate, {
         mode: g.mode,
         speakerId: g.speakerId,
@@ -2380,7 +2395,8 @@ export class FullCastAudioEngine {
         engine,
         durationMs,
         timestamps,
-        pinned: opts?.pinned !== false
+        pinned: opts?.pinned !== false,
+        fxVersion: 2
       },
       wavBlob
     );
@@ -2418,7 +2434,10 @@ export class FullCastAudioEngine {
     const geminiSkipSfxSplit = isGemini && !!this.config.voiceSettings.geminiSkipSfxSplit;
     const isolateSfx = this.config.voiceSettings.sfxEnabled !== false && !geminiSkipSfxSplit;
     const allowMulti = isGemini && !this.config.voiceSettings.geminiHybridMode && this.config.voiceSettings.geminiMultiSpeakerMode !== 'per_speaker';
-    const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, allowMulti, isolateSfx, { maxMultiTurns: 24 });
+    const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, allowMulti, isolateSfx, {
+      maxMultiTurns: 24,
+      isolateSpeakerFn: (id) => this.isOtherworldlySpeaker(id)
+    });
 
     // If starting mid-chapter on a specific tapped line, rebuild the tail slice so playback begins on
     // the EXACT tapped sentence AND preserves secondarySpeakerId + turns for multi-speaker Gemini TTS!
@@ -2435,7 +2454,7 @@ export class FullCastAudioEngine {
           maxChunkChars,
           allowMulti,
           isolateSfx,
-          { maxMultiTurns: 24 }
+          { maxMultiTurns: 24, isolateSpeakerFn: (id) => this.isOtherworldlySpeaker(id) }
         ).map((g) => {
           const origIndices = g.segmentIndices.map((localIdx) => tailIndices[localIdx]);
           const origSubs = g.subSegments.map((s) => {
@@ -2490,7 +2509,10 @@ export class FullCastAudioEngine {
     loadChapterAudioFromOpfs(bookId, chapterIndex)
       .then((cached) => {
         if (token !== this.runToken || !this.playing) return;
-        if (cached && cached.blob.size > 44 && cached.meta.timestamps?.length) {
+        const fxEnabled = this.config.voiceSettings.modeFxEnabled !== false;
+        const isStaleUnpinnedDryCache =
+          cached && !cached.meta.pinned && fxEnabled && (cached.meta.fxVersion || 0) < 2;
+        if (cached && !isStaleUnpinnedDryCache && cached.blob.size > 44 && cached.meta.timestamps?.length) {
           this.stopKeepAlive(); // Cached <audio> element itself holds the OS media session
           this.playCachedChapterAudio(cached.blob, cached.meta.timestamps, cached.meta.engine, fromSegmentIndex, token);
           return;

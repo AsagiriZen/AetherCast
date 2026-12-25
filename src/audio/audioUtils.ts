@@ -380,6 +380,7 @@ export interface MergedPlaybackGroup {
 
 export interface MergedPlaybackOptions {
   maxMultiTurns?: number;
+  isolateSpeakerFn?: (speakerId: string) => boolean;
 }
 
 function computeSubSegments(indices: number[], segments: TextSegment[]): MergedSubSegment[] {
@@ -441,7 +442,9 @@ export function buildMergedPlaybackGroups(
   };
 
   const isBracketBox = (s: TextSegment) =>
-    s.speakerId === 'SYS' || /^\[[\s\S]+\]$/.test((s.text || '').trim());
+    s.speakerId === 'SYS' || /^[“"']?\[[\s\S]+\][”"']?$/.test((s.text || '').trim());
+  const isSpecialFxMode = (m: TextSegment['mode']) => m === 't' || m === 'w';
+  const isReverbSpeaker = (id: string) => !!options?.isolateSpeakerFn?.(id);
 
   const groups: MergedPlaybackGroup[] = [];
   for (let idx = 0; idx < segments.length; idx++) {
@@ -449,9 +452,11 @@ export function buildMergedPlaybackGroups(
     if (isIgnorableSeparator(seg.text)) continue;
     const segIsSfx = isStandaloneSfx(idx);
     const segIsBox = isBracketBox(seg);
+    const segNeedsFx = segIsBox || isSpecialFxMode(seg.mode) || isReverbSpeaker(seg.speakerId);
     const prev = groups[groups.length - 1];
     const prevIsSfx = prev && prev.segmentIndices.length === 1 && isStandaloneSfx(prev.primarySegmentIndex);
     const prevIsBox = prev && isBracketBox(segments[prev.primarySegmentIndex]);
+    const prevNeedsFx = prev && (prevIsBox || isSpecialFxMode(prev.mode) || isReverbSpeaker(prev.speakerId));
     const sameSpeakerMode = prev && prev.speakerId === seg.speakerId && prev.mode === seg.mode;
     const fits = prev && prev.text.length + seg.text.length + 1 <= maxChars;
 
@@ -471,7 +476,9 @@ export function buildMergedPlaybackGroups(
       continue;
     }
 
-    if (!segIsSfx && !prevIsSfx && !segIsBox && !prevIsBox && allowMultiSpeaker && prev && fits) {
+    // Never pack thoughts ('t'), whispers ('w'), boxed ([...]/SYS), or reverb/deity speakers into a
+    // dry Gemini multi-speaker group — otherwise Web Audio & offline FX baking lose their distinct FX!
+    if (!segIsSfx && !prevIsSfx && !segNeedsFx && !prevNeedsFx && allowMultiSpeaker && prev && fits) {
       const speakers = new Set<string>([prev.speakerId]);
       if (prev.secondarySpeakerId) speakers.add(prev.secondarySpeakerId);
       const existingTurns = prev.turns || [{ speakerId: prev.speakerId, mode: prev.mode, text: prev.text }];

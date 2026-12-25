@@ -209,6 +209,7 @@ export interface AudioCacheIndexRecord {
   durationMs: number;
   timestamps: AudioTimestamp[];
   pinned?: boolean; // Pinned offline downloads are never auto-evicted
+  fxVersion?: number; // 2 = acoustic FX baked via OfflineAudioContext with isolated thoughts/boxes/deities
   createdAt: number;
 }
 
