@@ -24,7 +24,7 @@ import type {
   VoiceSettings,
   WorkerModelStatus
 } from './types';
-import { applyAppThemeToDom, type AppThemeMeta } from './themes';
+import { applyAppThemeToDom, type AppSurfaceMeta, type AppThemeMeta } from './themes';
 import {
   compressStringToGzipBlob,
   db,
@@ -340,7 +340,7 @@ export default function App() {
   useEffect(() => { localStorage.setItem('aether_display_v3', JSON.stringify(displaySettings)); }, [displaySettings]);
   useEffect(() => {
     localStorage.setItem('aether_app_settings_v3', JSON.stringify(appSettings));
-    applyAppThemeToDom(appSettings.appTheme);
+    applyAppThemeToDom(appSettings.appTheme, appSettings.appSurfaceMode, appSettings.appAccentColor);
   }, [appSettings]);
   useEffect(() => { localStorage.setItem('aether_ai_v3', JSON.stringify(aiSettings)); }, [aiSettings]);
   useEffect(() => { localStorage.setItem('aether_voice_v3', JSON.stringify(voiceSettings)); }, [voiceSettings]);
@@ -1869,13 +1869,33 @@ export default function App() {
   }, []);
 
   const handleSelectAppTheme = useCallback((theme: AppThemeMeta) => {
-    setAppSettings((s) => ({ ...s, appTheme: theme.id }));
+    setAppSettings((s) => ({
+      ...s,
+      appTheme: theme.id,
+      appSurfaceMode: undefined,
+      appAccentColor: undefined
+    }));
     setDisplaySettings((d) => {
       if (theme.readerTheme === 'custom') {
         return { ...d, theme: 'custom', customBg: theme.bg, customText: theme.text, customAccent: theme.accent };
       }
       return { ...d, theme: theme.readerTheme, customAccent: theme.accent };
     });
+  }, []);
+
+  const handleSelectSurface = useCallback((surface: AppSurfaceMeta) => {
+    setAppSettings((s) => ({ ...s, appSurfaceMode: surface.id }));
+    setDisplaySettings((d) => {
+      if (surface.readerTheme === 'custom') {
+        return { ...d, theme: 'custom', customBg: surface.bg, customText: surface.text };
+      }
+      return { ...d, theme: surface.readerTheme };
+    });
+  }, []);
+
+  const handleSelectAccent = useCallback((hex: string) => {
+    setAppSettings((s) => ({ ...s, appAccentColor: hex }));
+    setDisplaySettings((d) => ({ ...d, customAccent: hex }));
   }, []);
 
   const activeMatchingPreset = activeBook ? findMatchingCastPreset(activeBook) : null;
@@ -1940,6 +1960,8 @@ export default function App() {
           shelves={shelves}
           appSettings={appSettings}
           onSelectAppTheme={handleSelectAppTheme}
+          onSelectSurface={handleSelectSurface}
+          onSelectAccent={handleSelectAccent}
           loading={!libraryReady}
           onOpenBook={openBook}
           onImportClick={() => fileInputRef.current?.click()}
@@ -2052,6 +2074,8 @@ export default function App() {
           appSettings={appSettings}
           setAppSettings={setAppSettings}
           onSelectAppTheme={handleSelectAppTheme}
+          onSelectSurface={handleSelectSurface}
+          onSelectAccent={handleSelectAccent}
           geminiTextPool={geminiTextPool}
           geminiTtsPool={geminiTtsPool}
           scanningModels={scanningModels}

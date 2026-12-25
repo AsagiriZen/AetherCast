@@ -30,7 +30,7 @@
   <img src="docs/images/themes.png" alt="AetherReads 8 Curated App Themes in Settings" width="49%" />
 </p>
 
-> **8 Built-in Studio & Literary Themes:** `Obsidian`, `Midnight`, `Catppuccin`, `Nord`, `Forest`, `Sepia`, `Paper`, and `OLED Black` — with automatic contrast-tuned accent ink and synced reader surface colors.
+> **Composable Theme System:** **5 Surface Modes** (`Light`, `Warm`, `Soft`, `Dark`, `OLED`) × **10 Accent Colors** (+ custom hex picker) **+ 8 Quick Presets** (`Obsidian`, `Midnight`, `Catppuccin`, `Nord`, `Forest`, `Sepia`, `Paper`, `OLED Black`), with automatic WCAG-contrast button ink and synced reader pages.
 
 ---
 

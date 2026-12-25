@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft, Cpu, Database, Download, HardDrive, Keyboard, Palette, RefreshCw, Trash2, Upload
 } from 'lucide-react';
-import type { AppThemeMeta } from '../themes';
+import type { AppSurfaceMeta, AppThemeMeta } from '../themes';
 import ThemePicker from './ThemePicker';
 import type {
   AiSettings,
@@ -43,6 +43,8 @@ interface SettingsViewProps {
   appSettings: AppSettings;
   setAppSettings: (updater: (s: AppSettings) => AppSettings) => void;
   onSelectAppTheme: (theme: AppThemeMeta) => void;
+  onSelectSurface: (surface: AppSurfaceMeta) => void;
+  onSelectAccent: (hex: string) => void;
   geminiTextPool: ModelEntry[];
   geminiTtsPool: ModelEntry[];
   scanningModels: boolean;
@@ -81,6 +83,8 @@ export default function SettingsView({
   appSettings,
   setAppSettings,
   onSelectAppTheme,
+  onSelectSurface,
+  onSelectAccent,
   geminiTextPool,
   geminiTtsPool,
   scanningModels,
@@ -154,11 +158,15 @@ export default function SettingsView({
           </h2>
           <div className="p-4 sm:p-5 rounded-2xl ar-surface space-y-3">
             <p className="text-xs text-[var(--text-muted)]">
-              Pick a studio theme for the Library, Reader, Cast Drawer, and Settings. Reader surface colors sync automatically.
+              Mix any <strong>Surface Mode</strong> (Light, Warm, Soft, Dark, OLED) with any <strong>Accent Color</strong> (or custom hex), or tap a quick preset.
             </p>
             <ThemePicker
               value={appSettings.appTheme || 'obsidian'}
+              surfaceMode={appSettings.appSurfaceMode}
+              accentColor={appSettings.appAccentColor}
               onChange={(t) => onSelectAppTheme(t)}
+              onSelectSurface={(s) => onSelectSurface(s)}
+              onSelectAccent={(hex) => onSelectAccent(hex)}
             />
           </div>
         </section>

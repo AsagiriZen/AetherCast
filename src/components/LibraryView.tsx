@@ -4,7 +4,7 @@ import {
   Layers, Library, List, Menu, MoreVertical, Palette, Play, Plus, Search, Settings, Trash2, Upload, X
 } from 'lucide-react';
 import type { AppSettings, BookRecord, SeriesRecord, ShelfRecord } from '../types';
-import type { AppThemeMeta } from '../themes';
+import type { AppSurfaceMeta, AppThemeMeta } from '../themes';
 import ThemePicker from './ThemePicker';
 
 interface LibraryViewProps {
@@ -13,6 +13,8 @@ interface LibraryViewProps {
   shelves: ShelfRecord[];
   appSettings: AppSettings;
   onSelectAppTheme: (theme: AppThemeMeta) => void;
+  onSelectSurface: (surface: AppSurfaceMeta) => void;
+  onSelectAccent: (hex: string) => void;
   loading?: boolean;
   onOpenBook: (book: BookRecord) => void;
   onImportClick: () => void;
@@ -35,6 +37,8 @@ export default function LibraryView({
   shelves,
   appSettings,
   onSelectAppTheme,
+  onSelectSurface,
+  onSelectAccent,
   loading = false,
   onOpenBook,
   onImportClick,
@@ -390,7 +394,11 @@ export default function LibraryView({
               <ThemePicker
                 compact
                 value={appSettings.appTheme || 'obsidian'}
+                surfaceMode={appSettings.appSurfaceMode}
+                accentColor={appSettings.appAccentColor}
                 onChange={(t) => onSelectAppTheme(t)}
+                onSelectSurface={(s) => onSelectSurface(s)}
+                onSelectAccent={(hex) => onSelectAccent(hex)}
               />
             </div>
           )}
