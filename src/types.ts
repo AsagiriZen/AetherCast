@@ -265,6 +265,7 @@ export interface PendingMerge {
 
 export type ReaderFlow = 'auto' | 'paged' | 'scrolled';
 export type ReaderTheme = 'white' | 'darkgrey' | 'black' | 'sepia' | 'custom';
+export type AppThemeId = 'obsidian' | 'midnight' | 'catppuccin' | 'nord' | 'forest' | 'sepia' | 'paper' | 'oled';
 
 export interface DisplaySettings {
   flow: ReaderFlow;
@@ -283,6 +284,7 @@ export interface DisplaySettings {
 }
 
 export interface AppSettings {
+  appTheme?: AppThemeId;
   tapToTurn: boolean;
   swipeToSwitchChapter: boolean;
   volumeKeysTurn: boolean;

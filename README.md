@@ -19,11 +19,18 @@
 
 ---
 
-## Preview
+## Screenshots
 
 <p align="center">
-  <img src="docs/images/reader-showcase.svg" alt="AetherReads Desktop Book Spread and Mobile Scrolled Reader Preview" width="100%" />
+  <img src="docs/images/library.png" alt="AetherReads Library View (Catppuccin Theme)" width="100%" />
 </p>
+
+<p align="center">
+  <img src="docs/images/reader.png" alt="AetherReads Two-Page Book Spread Reader (Sepia Theme)" width="49%" />
+  <img src="docs/images/themes.png" alt="AetherReads 8 Curated App Themes in Settings" width="49%" />
+</p>
+
+> **8 Built-in Studio & Literary Themes:** `Obsidian`, `Midnight`, `Catppuccin`, `Nord`, `Forest`, `Sepia`, `Paper`, and `OLED Black` — with automatic contrast-tuned accent ink and synced reader surface colors.
 
 ---
 

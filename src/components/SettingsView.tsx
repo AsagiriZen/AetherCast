@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowLeft, Cpu, Database, Download, HardDrive, Keyboard, RefreshCw, Trash2, Upload
+  ArrowLeft, Cpu, Database, Download, HardDrive, Keyboard, Palette, RefreshCw, Trash2, Upload
 } from 'lucide-react';
+import type { AppThemeMeta } from '../themes';
+import ThemePicker from './ThemePicker';
 import type {
   AiSettings,
   AmbientSoundscapeId,
@@ -40,6 +42,7 @@ interface SettingsViewProps {
   setDisplaySettings: (updater: (d: DisplaySettings) => DisplaySettings) => void;
   appSettings: AppSettings;
   setAppSettings: (updater: (s: AppSettings) => AppSettings) => void;
+  onSelectAppTheme: (theme: AppThemeMeta) => void;
   geminiTextPool: ModelEntry[];
   geminiTtsPool: ModelEntry[];
   scanningModels: boolean;
@@ -77,6 +80,7 @@ export default function SettingsView({
   setDisplaySettings,
   appSettings,
   setAppSettings,
+  onSelectAppTheme,
   geminiTextPool,
   geminiTtsPool,
   scanningModels,
@@ -117,15 +121,15 @@ export default function SettingsView({
   }, [onBack]);
 
   return (
-    <div className="min-h-[100dvh] bg-[#212121] text-[#ECECEC] overflow-x-hidden">
-      <header className="sticky top-0 z-30 min-h-[3.5rem] pt-[env(safe-area-inset-top)] px-3 sm:px-5 bg-[#212121] border-b border-white/10 flex items-center justify-between gap-3">
+    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--text)] overflow-x-hidden">
+      <header className="sticky top-0 z-30 min-h-[3.75rem] pt-[env(safe-area-inset-top)] px-3 sm:px-6 ar-header flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <button onClick={onBack} aria-label="Back" className="p-2 rounded-full hover:bg-white/10">
+          <button onClick={onBack} aria-label="Back" className="p-2 rounded-xl hover:bg-[var(--chip-hover)] transition">
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <h1 className="text-lg font-medium">Settings</h1>
+          <h1 className="text-base sm:text-lg font-semibold tracking-tight">Settings</h1>
           <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${
               isOnline
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                 : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
@@ -136,19 +140,35 @@ export default function SettingsView({
         </div>
         <button
           onClick={onOpenShortcuts}
-          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-xl ar-pill text-xs font-medium flex items-center gap-1.5"
         >
           <Keyboard className="w-3.5 h-3.5" /> Shortcuts (?)
         </button>
       </header>
 
-      <div className="max-w-2xl mx-auto px-4 py-5 space-y-6 pb-20 text-sm">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-24 text-sm">
+        {/* Appearance & App Themes Gallery */}
+        <section>
+          <h2 className="text-xs font-semibold uppercase tracking-wider mb-3 flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+            <Palette className="w-3.5 h-3.5" /> Appearance &amp; Themes
+          </h2>
+          <div className="p-4 sm:p-5 rounded-2xl ar-surface space-y-3">
+            <p className="text-xs text-[var(--text-muted)]">
+              Pick a studio theme for the Library, Reader, Cast Drawer, and Settings. Reader surface colors sync automatically.
+            </p>
+            <ThemePicker
+              value={appSettings.appTheme || 'obsidian'}
+              onChange={(t) => onSelectAppTheme(t)}
+            />
+          </div>
+        </section>
+
         {/* Reader Layout Mode */}
         <section>
-          <h2 className="text-xs font-semibold text-[#F07178] uppercase tracking-wider mb-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wider mb-3" style={{ color: 'var(--accent)' }}>
             Reader Layout Mode
           </h2>
-          <div className="p-4 rounded-xl bg-[#2B2B2B] space-y-2">
+          <div className="p-4 sm:p-5 rounded-2xl ar-surface space-y-3">
             <p className="text-xs text-white/60 mb-2">
               Choose the clean two-page laptop book spread or the continuous infinite scroll canvas. You can also press <kbd className="px-1 py-0.5 rounded bg-black/40 font-mono">L</kbd> while reading.
             </p>

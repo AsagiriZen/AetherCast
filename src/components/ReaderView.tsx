@@ -1260,7 +1260,7 @@ export default function ReaderView({
 
   const activeFontFamily =
     displaySettings.fontFamily === 'original'
-      ? 'Georgia, Cambria, "Times New Roman", serif'
+      ? '"Literata", "Newsreader", Georgia, Cambria, "Times New Roman", serif'
       : displaySettings.fontFamily;
 
   const chapterHighlights = useMemo(
@@ -1366,7 +1366,7 @@ export default function ReaderView({
     ? isLightTheme
       ? 'bg-inherit text-[#4B5563]'
       : 'bg-inherit text-[#D4D4D4]'
-    : 'bg-[#212121] text-[#ECECEC] shadow-md';
+    : 'ar-header text-[var(--text)] shadow-sm';
 
   const handleTextMouseUp = () => {
     const sel = window.getSelection();
@@ -1653,7 +1653,7 @@ export default function ReaderView({
         <div
           data-interactive="true"
           data-no-swipe="true"
-          className="fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-3 sm:left-24 z-40 w-[312px] max-w-[calc(100vw-24px)] rounded-xl bg-[#383838] text-[#ECECEC] shadow-2xl border border-white/10 overflow-hidden text-sm"
+          className="fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-3 sm:left-24 z-40 w-[316px] max-w-[calc(100vw-24px)] rounded-2xl ar-surface-elevated overflow-hidden text-sm"
         >
           {/* Flow Selector: Auto / Book Spread (Screenshot UI) / Infinite Scroll */}
           <div className="p-3.5 border-b border-white/10">
@@ -1853,10 +1853,12 @@ export default function ReaderView({
               onChange={(e) => setDisplaySettings((d) => ({ ...d, fontFamily: e.target.value }))}
               className="w-full px-3 py-2 rounded-lg bg-[#2B2B2B] border border-white/10 text-xs outline-none"
             >
-              <option value="original">Georgia / Book Serif</option>
+              <option value="original">Literata / Literary Serif</option>
+              <option value="'Newsreader', Georgia, serif">Newsreader Serif</option>
+              <option value="Georgia, serif">Georgia</option>
               <option value="'Times New Roman', serif">Times New Roman</option>
-              <option value="system-ui, sans-serif">System Sans</option>
-              <option value="monospace">Monospace</option>
+              <option value="'Inter', system-ui, sans-serif">Inter Sans</option>
+              <option value="'JetBrains Mono', monospace">JetBrains Mono</option>
               {customFonts.map((f) => (
                 <option key={f.id} value={f.family}>{f.family} (Imported)</option>
               ))}
@@ -2040,7 +2042,7 @@ export default function ReaderView({
       ) : (
         <footer
           data-no-swipe="true"
-          className={`fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[#212121] text-[#ECECEC] border-t border-white/10 transition-transform duration-200 will-change-transform ${
+          className={`fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] ar-header border-b-0 border-t border-[var(--border)] text-[var(--text)] transition-transform duration-200 will-change-transform ${
             chromeVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'
           }`}
         >
@@ -2081,7 +2083,7 @@ export default function ReaderView({
         <div
           data-interactive="true"
           data-no-swipe="true"
-          className={`fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 px-3.5 py-2 rounded-xl bg-[#1A1A1A]/95 backdrop-blur-md text-white shadow-2xl border border-white/15 flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
+          className={`fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[560px] z-40 px-3.5 py-2.5 rounded-2xl ar-mini-player flex items-center justify-between gap-2 transition-[bottom] duration-200 ${
             !chromeVisible
               ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
               : isSpreadMode
@@ -2276,7 +2278,7 @@ export default function ReaderView({
             <button
               onClick={() => (ttsPlaying ? onStopTts(false) : onStartTts(activeSegmentIdx))}
               aria-label={ttsPlaying ? 'Pause' : 'Play'}
-              className="p-2 rounded-full bg-[#F07178] text-white"
+              className="p-2 rounded-full ar-btn-accent"
             >
               {ttsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>

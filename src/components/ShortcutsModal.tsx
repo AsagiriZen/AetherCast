@@ -82,17 +82,22 @@ export default function ShortcutsModal({ open, onClose, context }: ShortcutsModa
       aria-modal="true"
       aria-label="Keyboard Shortcuts"
     >
-      <div className="fixed inset-0 bg-black/65 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-xl max-h-[85vh] overflow-y-auto rounded-2xl bg-[#2B2B2B] text-[#ECECEC] border border-white/10 shadow-2xl p-5">
-        <div className="flex items-center justify-between pb-3 mb-4 border-b border-white/10">
-          <div className="flex items-center gap-2 font-semibold text-base">
-            <Keyboard className="w-5 h-5 text-[#F07178]" />
+      <div className="fixed inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-xl max-h-[85vh] overflow-y-auto rounded-2xl ar-surface-elevated p-5 sm:p-6">
+        <div className="flex items-center justify-between pb-3.5 mb-4 border-b border-[var(--border)]">
+          <div className="flex items-center gap-2.5 font-semibold text-base">
+            <span
+              className="w-8 h-8 rounded-xl flex items-center justify-center"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <Keyboard className="w-4 h-4" />
+            </span>
             <span>Keyboard Shortcuts</span>
           </div>
           <button
             onClick={onClose}
             aria-label="Close keyboard shortcuts"
-            className="p-1.5 rounded-full hover:bg-white/10"
+            className="p-1.5 rounded-xl hover:bg-[var(--chip-hover)]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -101,14 +106,14 @@ export default function ShortcutsModal({ open, onClose, context }: ShortcutsModa
         <div className="space-y-5">
           {groups.map((grp) => (
             <div key={grp.title}>
-              <h3 className="text-[11px] uppercase tracking-wider font-semibold text-[#F07178] mb-2">
+              <h3 className="text-[11px] uppercase tracking-wider font-semibold mb-2" style={{ color: 'var(--accent)' }}>
                 {grp.title}
               </h3>
-              <div className="divide-y divide-white/5 rounded-xl bg-[#212121]/70">
+              <div className="divide-y divide-[var(--border)] rounded-xl bg-[var(--surface-2)] border border-[var(--border)] overflow-hidden">
                 {grp.items.map((it) => (
-                  <div key={it.keys} className="px-3.5 py-2 flex items-center justify-between gap-4 text-xs">
-                    <span className="text-white/80">{it.desc}</span>
-                    <kbd className="px-2 py-0.5 rounded bg-[#383838] border border-white/15 font-mono text-[11px] whitespace-nowrap text-white">
+                  <div key={it.keys} className="px-3.5 py-2.5 flex items-center justify-between gap-4 text-xs">
+                    <span className="text-[var(--text-muted)]">{it.desc}</span>
+                    <kbd className="px-2 py-0.5 rounded-md bg-[var(--kbd-bg)] border border-[var(--border-strong)] font-mono text-[10.5px] whitespace-nowrap text-[var(--text)]">
                       {it.keys}
                     </kbd>
                   </div>
@@ -118,8 +123,8 @@ export default function ShortcutsModal({ open, onClose, context }: ShortcutsModa
           ))}
         </div>
 
-        <p className="mt-4 text-[11px] text-white/45 text-center">
-          Press <kbd className="px-1.5 py-0.5 rounded bg-[#383838] font-mono">?</kbd> anytime to open or close this guide.
+        <p className="mt-4 text-[11px] text-[var(--text-dim)] text-center">
+          Press <kbd className="px-1.5 py-0.5 rounded bg-[var(--kbd-bg)] border border-[var(--border)] font-mono">?</kbd> anytime to open or close this guide.
         </p>
       </div>
     </div>

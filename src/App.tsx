@@ -24,6 +24,7 @@ import type {
   VoiceSettings,
   WorkerModelStatus
 } from './types';
+import { applyAppThemeToDom, type AppThemeMeta } from './themes';
 import {
   compressStringToGzipBlob,
   db,
@@ -95,6 +96,7 @@ const DEFAULT_DISPLAY: DisplaySettings = {
 };
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
+  appTheme: 'obsidian',
   tapToTurn: false,
   swipeToSwitchChapter: true,
   volumeKeysTurn: true,
@@ -336,7 +338,10 @@ export default function App() {
 
   // Persist Preferences & Discovered Model Pools
   useEffect(() => { localStorage.setItem('aether_display_v3', JSON.stringify(displaySettings)); }, [displaySettings]);
-  useEffect(() => { localStorage.setItem('aether_app_settings_v3', JSON.stringify(appSettings)); }, [appSettings]);
+  useEffect(() => {
+    localStorage.setItem('aether_app_settings_v3', JSON.stringify(appSettings));
+    applyAppThemeToDom(appSettings.appTheme);
+  }, [appSettings]);
   useEffect(() => { localStorage.setItem('aether_ai_v3', JSON.stringify(aiSettings)); }, [aiSettings]);
   useEffect(() => { localStorage.setItem('aether_voice_v3', JSON.stringify(voiceSettings)); }, [voiceSettings]);
   useEffect(() => { localStorage.setItem('aether_cached_models_v1', JSON.stringify(cachedLocalModels)); }, [cachedLocalModels]);
@@ -1863,11 +1868,21 @@ export default function App() {
     setPendingMerges((p) => p.filter((x) => !(x.fromId === m.fromId && x.toId === m.toId)));
   }, []);
 
+  const handleSelectAppTheme = useCallback((theme: AppThemeMeta) => {
+    setAppSettings((s) => ({ ...s, appTheme: theme.id }));
+    setDisplaySettings((d) => {
+      if (theme.readerTheme === 'custom') {
+        return { ...d, theme: 'custom', customBg: theme.bg, customText: theme.text, customAccent: theme.accent };
+      }
+      return { ...d, theme: theme.readerTheme, customAccent: theme.accent };
+    });
+  }, []);
+
   const activeMatchingPreset = activeBook ? findMatchingCastPreset(activeBook) : null;
 
   return (
     <div
-      className="min-h-[100dvh] w-full bg-[#212121] text-[#ECECEC] font-sans overflow-x-hidden"
+      className="min-h-[100dvh] w-full bg-[var(--bg)] text-[var(--text)] font-sans overflow-x-hidden transition-colors duration-200"
       onDragOver={(e) => {
         e.preventDefault();
         if (view === 'library') setIsDraggingFile(true);
@@ -1908,7 +1923,7 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] max-w-[calc(100vw-24px)] px-4 py-2 rounded-full bg-[#323232] text-white shadow-xl border border-white/10 text-xs font-medium flex items-center gap-2 pointer-events-none">
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-full ar-surface-elevated text-[var(--text)] text-xs font-medium flex items-center gap-2 pointer-events-none">
           {toast.type === 'error' ? (
             <AlertCircle className="w-4 h-4 text-[#F07178] flex-shrink-0" />
           ) : (
@@ -1924,6 +1939,7 @@ export default function App() {
           seriesList={seriesList}
           shelves={shelves}
           appSettings={appSettings}
+          onSelectAppTheme={handleSelectAppTheme}
           loading={!libraryReady}
           onOpenBook={openBook}
           onImportClick={() => fileInputRef.current?.click()}
@@ -2035,6 +2051,7 @@ export default function App() {
           setDisplaySettings={setDisplaySettings}
           appSettings={appSettings}
           setAppSettings={setAppSettings}
+          onSelectAppTheme={handleSelectAppTheme}
           geminiTextPool={geminiTextPool}
           geminiTtsPool={geminiTtsPool}
           scanningModels={scanningModels}
