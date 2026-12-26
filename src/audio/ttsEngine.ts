@@ -1130,6 +1130,7 @@ export class FullCastAudioEngine {
       return { pcm: onlySfx ? onlySfx.pcm : new Float32Array(0), baked: true };
     }
 
+    const isMultiSpkGroup = !!group.secondarySpeakerId;
     const fxScale = Math.max(0, Math.min(2.0, this.config.voiceSettings.modeFxIntensity ?? 1.0));
     const fxOn = this.config.voiceSettings.modeFxEnabled !== false && fxScale > 0;
     const fxForItem = (item: (typeof items)[number]) => {
@@ -1137,7 +1138,9 @@ export class FullCastAudioEngine {
       const kind = fxOn
         ? this.getFxKind({ mode: item.mode, speakerId: item.speakerId, isBox: item.isBox, isNarration: item.isNarration })
         : 'none';
-      return { kind, depth: spkInfo.depth || 0 };
+      // NEVER apply destructive DSP pitch/depth detuning onto approximate silence-split slices of a
+      // mixed 2-speaker Gemini WAV — Gemini 3.x already performs deep/gravelly voices natively per-turn!
+      return { kind, depth: isMultiSpkGroup ? 0 : (spkInfo.depth || 0) };
     };
 
     const resolvedSpeechFx = speechItems.map((it) => fxForItem(it));
@@ -3044,9 +3047,13 @@ export class FullCastAudioEngine {
             : (info.speed || 1.0) * (this.config.voiceSettings.globalRate || 1.0);
 
         // True voice depth shift (-8..+4 st) + automatic deep bass fallback for low-pitch beasts!
-        const depthSemitones = info.depth ?? 0;
-        const pitchDetune =
-          depthSemitones !== 0
+        // STRICTLY disabled on multi-speaker chunks so one character's depth/bass boost NEVER leaks
+        // onto another character sharing the same Gemini multi-speaker WAV!
+        const isMultiSpk = !!group.secondarySpeakerId;
+        const depthSemitones = isMultiSpk ? 0 : (info.depth ?? 0);
+        const pitchDetune = isMultiSpk
+          ? 0
+          : depthSemitones !== 0
             ? depthSemitones * 100
             : info.pitch && info.pitch <= 0.86
               ? Math.round(Math.max(-320, (info.pitch - 1.0) * 1050))
@@ -3121,12 +3128,14 @@ export class FullCastAudioEngine {
         // Record stitched PCM (with baked acoustic FX + depth!) + sub-segment timestamps for OPFS cache & highlights
         const fxPcm = synth.fxAlreadyBaked
           ? synth.pcm
-          : await this.bakeAcousticFxOffline(synth.pcm, synth.sampleRate, {
-              mode: group.mode,
-              speakerId: group.speakerId,
-              isBox,
-              depth: depthSemitones
-            });
+          : isMultiSpk
+            ? synth.pcm
+            : await this.bakeAcousticFxOffline(synth.pcm, synth.sampleRate, {
+                mode: group.mode,
+                speakerId: group.speakerId,
+                isBox,
+                depth: depthSemitones
+              });
         if (token === this.runToken && this.playing) {
           const startMs = Math.round((this.stitchedSamples / synth.sampleRate) * 1000);
           this.stitchedChunks.push(fxPcm);
