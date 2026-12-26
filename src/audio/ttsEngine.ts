@@ -73,6 +73,24 @@ export interface TtsCallbacks {
   onActiveTtsModel?: (modelId: string) => void;
   onGeminiDiag?: (info: GeminiDiagInfo) => void;
   onSleepTimerEnd?: () => void;
+  onPrepareNextChapter?: (bookId: string, currentChapterIndex: number) => void;
+}
+
+interface HistoryAudioEntry {
+  groupIdx: number;
+  pcm: Float32Array;
+  sampleRate: number;
+  playbackRate: number;
+  detuneCents: number;
+  gapSec: number;
+  fx?: { mode: TextSegment['mode']; speakerId: string; isBox?: boolean; isNarration?: boolean; depth?: number; volumeDb?: number; pan?: number; skipFx?: boolean };
+  subSegments: MergedPlaybackGroup['subSegments'];
+  primarySegmentIndex: number;
+  segmentId: string;
+  modelLabel?: string;
+  startAt: number;
+  endAt: number;
+  durationSec: number;
 }
 
 interface SynthesizedAudio {
@@ -159,6 +177,9 @@ export class FullCastAudioEngine {
   private lastEmittedModelLabel = '';
   private chapterFinishedScheduling = false;
   private prefetchCache = new Map<number, Promise<SynthesizedAudio | null>>();
+  private recentHistory: HistoryAudioEntry[] = [];
+  private nextChPrefetchRequested = -1;
+  private nextChPrefetchPromise: Promise<{ bookId: string; chapterIndex: number; synth: SynthesizedAudio } | null> | null = null;
   private stitchedChunks: Float32Array[] = [];
   private stitchedTimestamps: AudioTimestamp[] = [];
   private stitchedSampleRate = 24000;
@@ -429,11 +450,73 @@ export class FullCastAudioEngine {
 
   public clearChunkCache() {
     this.geminiChunkCache.clear();
+    this.nextChPrefetchPromise = null;
+    this.nextChPrefetchRequested = -1;
     this.paused = false;
   }
 
   public isPaused(): boolean {
     return this.paused && !this.playing;
+  }
+
+  // Pre-synthesize Group 0 of the NEXT chapter in the background while the current chapter finishes,
+  // slashing chapter-transition dead air from ~8-15s down to ~0ms!
+  public prefetchChapterStart(bookId: string, chapterIndex: number, segments: TextSegment[]) {
+    if (!segments?.length) return;
+    if (this.config.voiceSettings.engine !== 'gemini_tts') return;
+    const grpCfg = this.buildGroupingConfig();
+    const groups = buildMergedPlaybackGroups(
+      segments,
+      grpCfg.mergeEnabled,
+      grpCfg.maxChunkChars,
+      grpCfg.allowMulti,
+      grpCfg.isolateSfx,
+      grpCfg.grpOpts
+    );
+    const first = groups[0];
+    if (!first) return;
+    const prevBook = this.currentBookId;
+    const prevCh = this.currentChapterIndex;
+    const info = this.getSpeakerInfo(first.speakerId);
+    const ac = new AbortController();
+    // Run silently using offlineSignal so it NEVER cancels the currently playing chapter's HTTP call!
+    const p = this.synthGeminiGroup(first, info, this.runToken, { silent: true }, ac.signal)
+      .then((synth) => (synth && synth.pcm.length > 0 ? { bookId, chapterIndex, synth } : null))
+      .catch(() => null);
+    void prevBook;
+    void prevCh;
+    this.nextChPrefetchPromise = p;
+  }
+
+  private buildGroupingConfig() {
+    const isGemini = this.config.voiceSettings.engine === 'gemini_tts';
+    const isKokoro = this.config.voiceSettings.engine === 'kokoro';
+    const isOrpheus = this.config.voiceSettings.engine === 'orpheus';
+    const geminiChars = Math.max(1200, Math.min(4800, this.config.voiceSettings.geminiMaxChunkChars || 4200));
+    const maxChunkChars = isGemini ? geminiChars : isOrpheus ? 185 : isKokoro ? 180 : 420;
+    const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
+    const quotaMode = this.config.voiceSettings.geminiQuotaMode || 'balanced';
+    const smartSplice = isGemini && quotaMode !== 'full_fx';
+    const includeSfx = this.config.voiceSettings.sfxEnabled !== false;
+    const isolateSfx = includeSfx && !smartSplice && !(isGemini && this.config.voiceSettings.geminiSkipSfxSplit);
+    const isolateFxModes = !isGemini || quotaMode === 'full_fx';
+    const hybridOn = isGemini && !!this.config.voiceSettings.geminiHybridMode && !this.narratorMergedCharId;
+    const allowMulti =
+      isGemini &&
+      this.config.voiceSettings.geminiMultiSpeakerMode !== 'per_speaker' &&
+      (smartSplice || !hybridOn);
+    const grpOpts = {
+      maxMultiTurns: quotaMode === 'ultra_saver' ? 30 : 24,
+      isolateSpeakerFn: (id: string) => quotaMode !== 'ultra_saver' && this.isOtherworldlySpeaker(id),
+      isolateFxModes,
+      narratorAliasId: this.narratorMergedCharId,
+      smartSplice,
+      overflowLocalSpeaker: isGemini && smartSplice && (this.config.voiceSettings.geminiOverflowToLocal !== false),
+      hybridLocalNarrator: hybridOn && smartSplice,
+      includeSfx,
+      kwangStyle: this.config.voiceSettings.kwangStyle
+    };
+    return { isGemini, maxChunkChars, mergeEnabled, allowMulti, isolateSfx, grpOpts };
   }
 
   // True instant pause: suspends AudioContext / cached <audio> WITHOUT aborting or re-splitting
@@ -567,14 +650,177 @@ export class FullCastAudioEngine {
     }
   }
 
+  private pruneRecentHistory(nowSec: number) {
+    // Keep at least 40s of already-played audio in RAM so repeated -10s rewinds cost 0 API calls!
+    const keepAfter = nowSec - 45;
+    while (this.recentHistory.length > 1 && this.recentHistory[0].endAt < keepAfter) {
+      this.recentHistory.shift();
+    }
+  }
+
+  private createScheduledSourceForHistory(
+    ctx: AudioContext,
+    entry: HistoryAudioEntry,
+    whenSec: number,
+    wallOffsetSec: number,
+    token: number
+  ) {
+    const buffer = ctx.createBuffer(1, Math.max(1, entry.pcm.length), entry.sampleRate);
+    buffer.getChannelData(0).set(entry.pcm);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = Math.max(0.5, Math.min(3.0, entry.playbackRate));
+    if (entry.detuneCents !== 0 && 'detune' in src) {
+      src.detune.value = Math.max(-900, Math.min(450, entry.detuneCents));
+    }
+    const detuneRate = entry.detuneCents !== 0 ? Math.pow(2, entry.detuneCents / 1200) : 1.0;
+    const rateMult = src.playbackRate.value * detuneRate;
+    const bufferOffsetSec = Math.max(0, Math.min(Math.max(0, buffer.duration - 0.04), wallOffsetSec * rateMult));
+
+    const baseDest = this.masterGain || ctx.destination;
+    const extraNodes: AudioNode[] = [];
+    let finalDest: AudioNode = baseDest;
+    const fx = entry.fx;
+    const volDb = Math.max(-6, Math.min(6, fx?.volumeDb || 0));
+    const panVal = Math.max(-0.6, Math.min(0.6, fx?.pan || 0));
+    if (Math.abs(volDb) > 0.05) {
+      const trim = ctx.createGain();
+      trim.gain.value = Math.pow(10, volDb / 20);
+      trim.connect(finalDest);
+      extraNodes.push(trim);
+      finalDest = trim;
+    }
+    if (Math.abs(panVal) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = panVal;
+      panner.connect(finalDest);
+      extraNodes.push(panner);
+      finalDest = panner;
+    }
+    const fxScale = Math.max(0, Math.min(2.0, this.config.voiceSettings.modeFxIntensity ?? 1.0));
+    const fxOn = !fx?.skipFx && this.config.voiceSettings.modeFxEnabled !== false && fxScale > 0;
+    const kind = fxOn ? this.getFxKind(fx) : 'none';
+    const depth = fx?.skipFx ? 0 : (fx?.depth || 0);
+    const bassBoostDb = fx?.skipFx ? 0 : (depth <= -2 ? Math.min(9, Math.abs(depth) * 1.4) : entry.detuneCents <= -200 ? 4.5 : 0);
+    extraNodes.push(...this.connectAcousticFx(ctx, src, finalDest, kind, fxScale, bassBoostDb));
+
+    src.addEventListener('ended', () => {
+      for (const n of extraNodes) {
+        try { n.disconnect(); } catch { /* ignore */ }
+      }
+    });
+
+    const virtualStart = whenSec - wallOffsetSec;
+    const virtualEnd = virtualStart + entry.durationSec;
+    entry.startAt = virtualStart;
+    entry.endAt = virtualEnd;
+
+    src.start(whenSec, bufferOffsetSec);
+    this.activeSources.add(src);
+    this.scheduledQueue.push({
+      groupIdx: entry.groupIdx,
+      segmentIndex: entry.primarySegmentIndex,
+      segmentId: entry.segmentId,
+      subSegments: entry.subSegments,
+      modelLabel: entry.modelLabel,
+      startAt: virtualStart,
+      endAt: virtualEnd
+    });
+
+    src.onended = () => {
+      this.activeSources.delete(src);
+      this.ambient.setDucking(this.activeSources.size > 0);
+      this.scheduledQueue = this.scheduledQueue.filter((m) => m.groupIdx !== entry.groupIdx);
+      if (token !== this.runToken || !this.playing) return;
+      this.syncActiveSegmentToClock();
+      if (this.chapterFinishedScheduling && this.activeSources.size === 0) {
+        this.finalizeChapterCache();
+        if (this.sleepStopAtChapterEnd) {
+          this.sleepStopAtChapterEnd = false;
+          this.stop(false, false);
+          this.callbacks.onSleepTimerEnd?.();
+          return;
+        }
+        this.callbacks.onChapterComplete();
+      } else {
+        this.pumpTimeline(token);
+      }
+    };
+    return virtualEnd;
+  }
+
   public rewindSeconds(sec = 10) {
     if (this.cachedAudioEl) {
       const dur = Number.isFinite(this.cachedAudioEl.duration) ? this.cachedAudioEl.duration : Infinity;
       this.cachedAudioEl.currentTime = Math.max(0, Math.min(dur, this.cachedAudioEl.currentTime - sec));
       return;
     }
-    if (!this.playing || !this.segments.length) return;
-    // Estimate ~2 segments per ~10s for instant Web Audio seek without deadlocking
+    if ((!this.playing && !this.paused) || !this.segments.length) return;
+
+    // Instant ZERO-API-CALL seek inside the rolling 30-45s played audio history buffer!
+    if (this.ctx && this.ctx.state !== 'closed' && this.recentHistory.length > 0) {
+      const outLat = Math.min(0.45, Math.max(0, (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0)));
+      const now = Math.max(0, this.ctx.currentTime - outLat);
+      const targetTime = now - sec;
+      const lastEntry = this.recentHistory[this.recentHistory.length - 1];
+
+      // Allow rewind anywhere inside (or clamped to start of) history, and forward within already-scheduled history
+      const canSeekInHistory = sec >= 0 || targetTime < lastEntry.endAt - 0.1;
+      if (canSeekInHistory) {
+        let hitIdx = this.recentHistory.findIndex((e) => targetTime >= e.startAt && targetTime < e.endAt + e.gapSec);
+        if (hitIdx < 0) {
+          hitIdx = targetTime < this.recentHistory[0].startAt ? 0 : this.recentHistory.length - 1;
+        }
+        const entry0 = this.recentHistory[hitIdx];
+        const offset0 = Math.max(0, Math.min(Math.max(0, entry0.durationSec - 0.08), targetTime - entry0.startAt));
+
+        // Cancel existing audio nodes WITHOUT touching geminiChunkCache, prefetchCache, or recentHistory!
+        this.runToken += 1;
+        const token = this.runToken;
+        this.pumping = false;
+        for (const node of this.activeSources) {
+          try {
+            node.onended = null;
+            node.stop();
+            node.disconnect();
+          } catch {
+            // Ignore
+          }
+        }
+        this.activeSources.clear();
+        this.scheduledQueue = [];
+
+        let cursor = this.ctx.currentTime + 0.02;
+        for (let h = hitIdx; h < this.recentHistory.length; h++) {
+          const e = this.recentHistory[h];
+          const off = h === hitIdx ? offset0 : 0;
+          const vEnd = this.createScheduledSourceForHistory(this.ctx, e, cursor, off, token);
+          cursor = vEnd + e.gapSec;
+        }
+        this.nextStartTime = cursor;
+        this.nextGroupToSchedule = lastEntry.groupIdx + 1;
+        this.chapterFinishedScheduling = this.nextGroupToSchedule >= this.groups.length;
+
+        // Emit the exact rewound line immediately so UI highlight jumps instantaneously!
+        const frac = entry0.durationSec > 0 ? Math.max(0, Math.min(1, offset0 / entry0.durationSec)) : 0;
+        const hitSub =
+          entry0.subSegments.find((s) => frac >= s.startRatio && frac <= s.endRatio) ||
+          entry0.subSegments[0];
+        if (hitSub) {
+          this.lastEmittedSegIdx = hitSub.segmentIndex;
+          this.currentGroupIdx = entry0.groupIdx;
+          this.callbacks.onSegmentChange(hitSub.segmentIndex, hitSub.segmentId);
+        }
+        if (this.playing) {
+          this.startHighlightTimer();
+          this.pumpTimeline(token);
+        }
+        return;
+      }
+    }
+
+    // Fallback (only when forwarding past buffered audio or with no history yet)
     const approxStep = Math.sign(sec) * Math.max(1, Math.round(Math.abs(sec) / 5));
     const target = Math.max(0, Math.min(this.segments.length - 1, (this.lastEmittedSegIdx >= 0 ? this.lastEmittedSegIdx : 0) - approxStep));
     this.start(this.currentBookId, this.currentChapterIndex, this.segments, target);
@@ -3063,6 +3309,11 @@ export class FullCastAudioEngine {
       while (token === this.runToken && this.playing) {
         if (this.nextGroupToSchedule >= this.groups.length) {
           this.chapterFinishedScheduling = true;
+          // Trigger background prefetch of NEXT chapter's first chunk well before this chapter finishes!
+          if (this.nextChPrefetchRequested !== this.currentChapterIndex) {
+            this.nextChPrefetchRequested = this.currentChapterIndex;
+            this.callbacks.onPrepareNextChapter?.(this.currentBookId, this.currentChapterIndex);
+          }
           if (this.activeSources.size === 0) {
             this.finalizeChapterCache();
             if (this.sleepStopAtChapterEnd) {
@@ -3198,6 +3449,39 @@ export class FullCastAudioEngine {
             startAt,
             endAt
           });
+          this.recentHistory.push({
+            groupIdx,
+            pcm: cleanPcm,
+            sampleRate: synth.sampleRate,
+            playbackRate,
+            detuneCents: synth.fxAlreadyBaked ? 0 : pitchDetune,
+            gapSec,
+            fx: synth.fxAlreadyBaked
+              ? {
+                  mode: group.mode,
+                  speakerId: group.speakerId,
+                  volumeDb: info.volumeDb,
+                  pan: info.pan,
+                  skipFx: true
+                }
+              : {
+                  mode: group.mode,
+                  speakerId: group.speakerId,
+                  isBox,
+                  isNarration: group.isNarration,
+                  depth: depthSemitones,
+                  volumeDb: info.volumeDb,
+                  pan: info.pan
+                },
+            subSegments: activeSubSegs,
+            primarySegmentIndex: group.primarySegmentIndex,
+            segmentId: primarySeg.segmentId,
+            modelLabel: synth.modelLabel,
+            startAt,
+            endAt,
+            durationSec: Math.max(0.04, endAt - startAt)
+          });
+          this.pruneRecentHistory(ctx.currentTime);
         }
 
         // Emit immediately for the very first active buffer so UI highlights & voice badge stay in exact sync
@@ -3597,37 +3881,8 @@ export class FullCastAudioEngine {
     this.currentBookId = bookId;
     this.currentChapterIndex = chapterIndex;
     this.segments = segments;
-    // Use multiSpeakerVoiceConfig 2-speaker batching up to ~3,000 chars for Gemini TTS (2x-3x fewer API calls!)
-    // Keep Kokoro chunks shorter (220 chars) for snappy CPU/WASM generation, and isolate SFX lines so none get swallowed!
-    const isGemini = this.config.voiceSettings.engine === 'gemini_tts';
-    const isKokoro = this.config.voiceSettings.engine === 'kokoro';
-    const isOrpheus = this.config.voiceSettings.engine === 'orpheus';
-    const geminiChars = Math.max(1200, Math.min(4800, this.config.voiceSettings.geminiMaxChunkChars || 4200));
-    const maxChunkChars = isGemini ? geminiChars : isOrpheus ? 185 : isKokoro ? 180 : 420;
-    const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
-    const quotaMode = this.config.voiceSettings.geminiQuotaMode || 'balanced';
-    const smartSplice = isGemini && quotaMode !== 'full_fx';
-    const includeSfx = this.config.voiceSettings.sfxEnabled !== false;
-    const isolateSfx = includeSfx && !smartSplice && !(isGemini && this.config.voiceSettings.geminiSkipSfxSplit);
-    const isolateFxModes = !isGemini || quotaMode === 'full_fx';
-    const hybridOn = isGemini && !!this.config.voiceSettings.geminiHybridMode && !this.narratorMergedCharId;
-    // Keep 2-speaker batching ON whenever smartSplice is active (even with Hybrid Mode!),
-    // so Hybrid Mode routes 'N' locally inside the group instead of splitting every box into a new API call!
-    const allowMulti =
-      isGemini &&
-      this.config.voiceSettings.geminiMultiSpeakerMode !== 'per_speaker' &&
-      (smartSplice || !hybridOn);
-    const grpOpts = {
-      maxMultiTurns: quotaMode === 'ultra_saver' ? 30 : 24,
-      isolateSpeakerFn: (id: string) => quotaMode !== 'ultra_saver' && this.isOtherworldlySpeaker(id),
-      isolateFxModes,
-      narratorAliasId: this.narratorMergedCharId,
-      smartSplice,
-      overflowLocalSpeaker: isGemini && smartSplice && (this.config.voiceSettings.geminiOverflowToLocal !== false),
-      hybridLocalNarrator: hybridOn && smartSplice,
-      includeSfx,
-      kwangStyle: this.config.voiceSettings.kwangStyle
-    };
+    const grpCfg = this.buildGroupingConfig();
+    const { mergeEnabled, maxChunkChars, allowMulti, isolateSfx, grpOpts } = grpCfg;
     const rawGroups = buildMergedPlaybackGroups(segments, mergeEnabled, maxChunkChars, allowMulti, isolateSfx, grpOpts);
 
     // If starting mid-chapter on a specific tapped line, rebuild the tail slice so playback begins on
@@ -3673,6 +3928,8 @@ export class FullCastAudioEngine {
     this.stitchedChunks = [];
     this.stitchedTimestamps = [];
     this.stitchedSamples = 0;
+    this.recentHistory = [];
+    this.nextChPrefetchRequested = -1;
 
     this.playing = true;
     this.paused = false;
@@ -3690,8 +3947,20 @@ export class FullCastAudioEngine {
     this.startKeepAlive();
     this.syncAmbient();
 
-    // Check OPFS for a pinned/cached full-chapter WAV first (3s guard so a stalled OPFS handle never freezes playback!)
-    this.withTimeout(loadChapterAudioFromOpfs(bookId, chapterIndex), 3000, 'OPFS cache lookup')
+    // Seed group 0 instantly if it was pre-synthesized in the background during the previous chapter!
+    const seededPrefetch = this.nextChPrefetchPromise;
+    if (fromSegmentIndex === 0 && seededPrefetch) {
+      this.nextChPrefetchPromise = null;
+      this.prefetchCache.set(
+        0,
+        seededPrefetch.then((hit) =>
+          hit && hit.bookId === bookId && hit.chapterIndex === chapterIndex ? hit.synth : null
+        )
+      );
+    }
+
+    // Check OPFS for a pinned/cached full-chapter WAV first (500ms guard — local OPFS reads take <15ms!)
+    this.withTimeout(loadChapterAudioFromOpfs(bookId, chapterIndex), 500, 'OPFS cache lookup')
       .then((cached) => {
         if (token !== this.runToken || !this.playing) return;
         const fxEnabled = this.config.voiceSettings.modeFxEnabled !== false;

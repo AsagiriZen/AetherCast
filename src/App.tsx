@@ -374,6 +374,13 @@ export default function App() {
   const batchAbortRef = useRef(false);
   const batchRunningRef = useRef(false);
   const pendingAutoPlayOnChapterRef = useRef(false);
+  const prefetchedChapterRef = useRef<{
+    bookId: string;
+    chapterIndex: number;
+    segments: TextSegment[];
+    environment: ResolvedAmbient;
+    emotions?: Record<string, string>;
+  } | null>(null);
 
   const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -579,18 +586,71 @@ export default function App() {
           const b = activeBookRef.current;
           const ch = narrationChapterIndexRef.current;
           if (b && ch < b.totalChapters - 1) {
-            engine.playChapterStinger();
-            pendingAutoPlayOnChapterRef.current = true;
-            setNarrationChapterIndex(ch + 1);
+            const nextCh = ch + 1;
+            const pref = prefetchedChapterRef.current;
+            setNarrationChapterIndex(nextCh);
             if (chapterIndexRef.current === ch) {
-              setChapterIndex(ch + 1);
+              setChapterIndex(nextCh);
             }
             setActiveSegmentIdx(0);
+            if (pref && pref.bookId === b.bookId && pref.chapterIndex === nextCh && pref.segments.length > 0) {
+              // Instant handoff: start pre-synthesized next chapter immediately without waiting for React/EPUB!
+              pendingAutoPlayOnChapterRef.current = false;
+              setNarrationSegments(pref.segments);
+              setTtsActive(true);
+              engine.setChapterEnvironment(pref.environment);
+              engine.setChapterEmotions(pref.emotions);
+              engine.start(b.bookId, nextCh, pref.segments, 0);
+            } else {
+              engine.playChapterStinger();
+              pendingAutoPlayOnChapterRef.current = true;
+            }
           } else {
             setTtsPlaying(false);
             setTtsActive(false);
             showToast('Finished reading book aloud.', 'success');
           }
+        },
+        onPrepareNextChapter: (bookId, curCh) => {
+          const b = activeBookRef.current;
+          if (!b || b.bookId !== bookId || curCh >= b.totalChapters - 1) return;
+          const nextCh = curCh + 1;
+          if (prefetchedChapterRef.current?.bookId === bookId && prefetchedChapterRef.current.chapterIndex === nextCh) {
+            return;
+          }
+          (async () => {
+            try {
+              const saved = await db.chapterScripts.get(`${bookId}::${nextCh}`);
+              let segs: TextSegment[] = saved?.segments || [];
+              let env: ResolvedAmbient = (saved?.environment as ResolvedAmbient) || 'none';
+              let emotions: Record<string, string> | undefined;
+              if (!segs.length) {
+                const parsed = await loadAndParseChapter(b, nextCh, blobUrlCacheRef.current, true);
+                segs = parsed.segments;
+                const preset = findMatchingCastPreset(b);
+                if (preset) {
+                  const payload = await loadPresetCompactScripts(preset, false);
+                  if (payload?.chapters?.[String(nextCh)] || payload?.narration?.[String(nextCh)]) {
+                    segs = applyCompactScriptToSegments(
+                      segs,
+                      payload.chapters?.[String(nextCh)],
+                      payload.keys,
+                      preset.presetId,
+                      payload.narration?.[String(nextCh)]
+                    );
+                    env = (payload.environments?.[String(nextCh)] as ResolvedAmbient) || env;
+                    emotions = payload.emotions?.[String(nextCh)];
+                  }
+                }
+              }
+              if (segs.length > 0 && activeBookRef.current?.bookId === bookId) {
+                prefetchedChapterRef.current = { bookId, chapterIndex: nextCh, segments: segs, environment: env, emotions };
+                engine.prefetchChapterStart(bookId, nextCh, segs);
+              }
+            } catch {
+              // Silent background prefetch fallback
+            }
+          })();
         },
         onPlayingChange: (p) => setTtsPlaying(p),
         onBufferingChange: (buf) => setTtsBuffering(buf),

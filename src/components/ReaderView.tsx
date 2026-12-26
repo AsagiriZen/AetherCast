@@ -791,6 +791,8 @@ export default function ReaderView({
   const speedPillRef = useRef<HTMLButtonElement>(null);
   const speedPopoverRef = useRef<HTMLDivElement>(null);
   const programmaticScrollRef = useRef(false);
+  const programmaticScrollTimerRef = useRef<number | null>(null);
+  const pendingRefocusRef = useRef(false);
   const [rawSearchProgress, setRawSearchProgress] = useState<{ running: boolean; done: number; total: number }>({ running: false, done: 0, total: 0 });
   const rawSearchAbortRef = useRef<AbortController | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -994,6 +996,7 @@ export default function ReaderView({
   useEffect(() => {
     if (jumpNarrationSignal > 0) {
       setFollowNarration(true);
+      pendingRefocusRef.current = true;
     }
   }, [jumpNarrationSignal]);
 
@@ -1018,13 +1021,16 @@ export default function ReaderView({
     };
   }, [ttsActive, speedOpen, onLiveSpeedChange, setVoiceSettings]);
 
-  // AUTO PAGE TURN / FOLLOW-ALONG (ONLY when followNarration is ON and viewing narrationChapterIndex!)
+  // AUTO PAGE TURN / CENTERED REFOCUS (explicit Jump ALWAYS scrolls & centers, even if autoPageTurn is off!)
   useEffect(() => {
-    if (!ttsActive || !voiceSettings.autoPageTurn || !followNarration || chapterIndex !== narrationChapterIndex) return;
+    const forceRefocus = pendingRefocusRef.current;
+    if (!ttsActive || chapterIndex !== narrationChapterIndex || chapterLoading) return;
+    if (!forceRefocus && (!voiceSettings.autoPageTurn || !followNarration)) return;
     const seg = chapterSegments[activeSegmentIdx];
     if (!seg) return;
     const el = document.getElementById(`seg_${seg.segmentId}`);
     if (!el) return;
+    pendingRefocusRef.current = false;
 
     if (isSpreadMode && spreadArticleRef.current && spreadFrameRef.current) {
       const frameRect = spreadFrameRef.current.getBoundingClientRect();
@@ -1046,12 +1052,23 @@ export default function ReaderView({
       if (targetSpread !== currentSpreadRef.current) {
         setCurrentSpread(targetSpread);
       }
-    } else if (!isSpreadMode) {
+    } else if (!isSpreadMode && readerScrollRef.current) {
+      const container = readerScrollRef.current;
+      const cRect = container.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const targetTop = Math.max(
+        0,
+        container.scrollTop + (eRect.top + eRect.height * 0.5) - (cRect.top + cRect.height * 0.5)
+      );
       programmaticScrollRef.current = true;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      window.setTimeout(() => { programmaticScrollRef.current = false; }, 600);
+      if (programmaticScrollTimerRef.current !== null) clearTimeout(programmaticScrollTimerRef.current);
+      container.scrollTo({ top: targetTop, behavior: 'smooth' });
+      programmaticScrollTimerRef.current = window.setTimeout(() => {
+        programmaticScrollRef.current = false;
+        programmaticScrollTimerRef.current = null;
+      }, 1100);
     }
-  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, followNarration, chapterIndex, narrationChapterIndex, jumpNarrationSignal, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads]);
+  }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, followNarration, chapterIndex, narrationChapterIndex, chapterLoading, jumpNarrationSignal, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads]);
 
   // Turn page / chapter helpers — any manual page turn automatically disables Follow Mode
   const goNextPageOrChapter = useCallback(() => {
@@ -1185,9 +1202,10 @@ export default function ReaderView({
     idleTimerRef.current = window.setTimeout(() => setAutoScrollPaused(false), 2000);
   };
 
-  // Restore scroll position on Infinite Scroll chapter open
+  // Restore scroll position on Infinite Scroll chapter open (yield to active narration refocus!)
   useEffect(() => {
     if (isSpreadMode || chapterLoading) return;
+    if (ttsActive && (followNarration || pendingRefocusRef.current) && chapterIndex === narrationChapterIndex) return;
     requestAnimationFrame(() => {
       const el = readerScrollRef.current;
       if (!el) return;
@@ -1197,7 +1215,7 @@ export default function ReaderView({
         el.scrollTop = 0;
       }
     });
-  }, [chapterIndex, chapterLoading, isSpreadMode, activeBook.currentChapterIndex, activeBook.scrollRatio]);
+  }, [chapterIndex, chapterLoading, isSpreadMode, activeBook.currentChapterIndex, activeBook.scrollRatio, ttsActive, followNarration, narrationChapterIndex]);
 
   // Track live per-chapter progress (0-100%) for the default chapter progress bar
   useEffect(() => {
