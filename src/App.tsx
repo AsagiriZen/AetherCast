@@ -2842,23 +2842,50 @@ export default function App() {
     scope: BackupScope = 'all',
     gzip = false,
     scopedBookId?: string,
-    keyPassphrase?: string
+    keyPassphrase?: string,
+    includeEpubs = false
   ) => {
-    let json = await exportJsonBackupData(scope, scopedBookId);
+    let encryptedApiKeys: EncryptedPayload | undefined;
     if (keyPassphrase && keyPassphrase.trim()) {
       try {
-        const parsed = JSON.parse(json);
         const secretKeys: Record<string, string> = {};
         if (aiSettings.apiKey) secretKeys.apiKey = aiSettings.apiKey;
         if (aiSettings.backupApiKeys) secretKeys.backupApiKeys = aiSettings.backupApiKeys;
         if (voiceSettings.groqTtsApiKey) secretKeys.groqTtsApiKey = voiceSettings.groqTtsApiKey;
         if (Object.keys(secretKeys).length > 0) {
-          parsed.encryptedApiKeys = await encryptApiKeysJson(secretKeys, keyPassphrase.trim());
-          json = JSON.stringify(parsed, null, 2);
+          encryptedApiKeys = await encryptApiKeysJson(secretKeys, keyPassphrase.trim());
         }
       } catch {
         showToast('Could not encrypt API keys — exported backup without keys.', 'error');
       }
+    }
+
+    if (scope === 'all' && includeEpubs) {
+      showToast('Packing organized library ZIP backup (EPUBs + Series + Shelves)...', 'info');
+      const { exportFullLibraryZipBackup } = await import('./utils/backupZip');
+      const { blob, epubCount, scriptCount } = await exportFullLibraryZipBackup({
+        scope,
+        scopedBookId,
+        encryptedApiKeys
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aethercast-full-backup-${Date.now()}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(
+        `Exported ZIP backup (${epubCount} EPUB(s)${scriptCount ? ` · ${scriptCount} script bundle(s)` : ''}${encryptedApiKeys ? ' · encrypted keys' : ''}).`,
+        'success'
+      );
+      return;
+    }
+
+    let json = await exportJsonBackupData(scope, scopedBookId);
+    if (encryptedApiKeys) {
+      const parsed = JSON.parse(json);
+      parsed.encryptedApiKeys = encryptedApiKeys;
+      json = JSON.stringify(parsed, null, 2);
     }
     const blob = gzip ? await compressStringToGzipBlob(json) : new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -2870,7 +2897,7 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     showToast(
-      `Exported ${scope} backup (${ext.toUpperCase()}${keyPassphrase?.trim() ? ' + encrypted keys' : ''}).`,
+      `Exported ${scope} backup (${ext.toUpperCase()}${encryptedApiKeys ? ' + encrypted keys' : ''}).`,
       'success'
     );
   };
@@ -3048,6 +3075,54 @@ export default function App() {
   const handleImportBackup = async (file: File) => {
     try {
       if (file.name.toLowerCase().endsWith('.zip')) {
+        // First check if this is a full AetherCast library backup ZIP (contains backup.json + epubs/)
+        const { importFullLibraryZipBackup } = await import('./utils/backupZip');
+        const fullRestore = await importFullLibraryZipBackup(file, activeBookRef.current?.bookId);
+        if (fullRestore) {
+          let keysRestored = false;
+          try {
+            const rawObj = JSON.parse(fullRestore.rawJson);
+            if (rawObj?.encryptedApiKeys?.ct) {
+              const pass = await new Promise<string | null>((resolve) => {
+                setPassphrasePrompt({
+                  resolve: (val) => {
+                    setPassphrasePrompt(null);
+                    resolve(val);
+                  }
+                });
+              });
+              if (pass) {
+                const decrypted = await decryptApiKeysJson(rawObj.encryptedApiKeys as EncryptedPayload, pass);
+                setAiSettings((s) => ({
+                  ...s,
+                  apiKey: decrypted.apiKey || s.apiKey,
+                  backupApiKeys: decrypted.backupApiKeys || s.backupApiKeys
+                }));
+                if (decrypted.groqTtsApiKey) {
+                  setVoiceSettings((v) => ({ ...v, groqTtsApiKey: decrypted.groqTtsApiKey }));
+                }
+                keysRestored = true;
+              }
+            }
+          } catch {
+            showToast('Incorrect passphrase — restored library without API keys.', 'error');
+          }
+          setSeriesList(await db.series.toArray());
+          setShelves(await db.shelves.orderBy('order').toArray());
+          const nextBooks = await db.books.toArray();
+          setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
+          if (activeBookRef.current) {
+            setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
+            setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
+          }
+          showToast(
+            `Library restored (${fullRestore.epubsRestored} EPUB(s) · ${fullRestore.restored} records${fullRestore.scriptsRestored ? ` · ${fullRestore.scriptsRestored} script(s)` : ''}${keysRestored ? ' · keys restored' : ''}).`,
+            'success'
+          );
+          return;
+        }
+
+        // Otherwise fall back to AI-generated multi-part script bundle ZIP merge!
         showToast(`Scanning & merging parts in "${file.name}"...`, 'info');
         const { bundle, partCount, skippedFiles } = await extractAndMergeBundlesFromZip(file);
         const charCount = bundle.characters?.length || 0;

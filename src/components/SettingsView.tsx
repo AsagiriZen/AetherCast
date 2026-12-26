@@ -100,7 +100,7 @@ interface SettingsViewProps {
   onAuditionFx?: (
     fxKind: 'none' | 'thought' | 'telepathy' | 'ethereal' | 'crystalline' | 'radio' | 'hall' | 'narration_intimate' | 'dialogue_projected'
   ) => void;
-  onExportBackup: (scope?: BackupScope, gzip?: boolean, scopedBookId?: string, keyPassphrase?: string) => void;
+  onExportBackup: (scope?: BackupScope, gzip?: boolean, scopedBookId?: string, keyPassphrase?: string, includeEpubs?: boolean) => void;
   onImportBackup: (file: File) => void;
   onImportBundleText?: (rawText: string) => void;
   activeBook?: BookRecord | null;
@@ -211,6 +211,7 @@ export default function SettingsView({
   const [ttsUsage, setTtsUsage] = useState<GeminiTtsDailyUsage>(() => getGeminiTtsUsage());
   const [backupScope, setBackupScope] = useState<BackupScope>('all');
   const [backupGzip, setBackupGzip] = useState(true);
+  const [backupIncludeEpubs, setBackupIncludeEpubs] = useState(true);
   const [pasteJsonOpen, setPasteJsonOpen] = useState(false);
   const [pasteJsonDraft, setPasteJsonDraft] = useState('');
   const [promptCopied, setPromptCopied] = useState(false);
@@ -2198,15 +2199,27 @@ export default function SettingsView({
                       <option value="glossary">Pronunciation Glossary only</option>
                       <option value="notes">Highlights &amp; Bookmarks only</option>
                     </select>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={backupGzip}
-                        onChange={(e) => setBackupGzip(e.target.checked)}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>Compress (.json.gz)</span>
-                    </label>
+                    {backupScope === 'all' ? (
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={backupIncludeEpubs}
+                          onChange={(e) => setBackupIncludeEpubs(e.target.checked)}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>Include EPUBs (.zip · Shelf/Series folders)</span>
+                      </label>
+                    ) : (
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={backupGzip}
+                          onChange={(e) => setBackupGzip(e.target.checked)}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>Compress (.json.gz)</span>
+                      </label>
+                    )}
                   </div>
                   <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border)] p-3 space-y-2">
                     <label className="flex items-center justify-between gap-2 cursor-pointer">
@@ -2242,7 +2255,8 @@ export default function SettingsView({
                           backupScope,
                           backupGzip,
                           undefined,
-                          includeEncKeys ? keyPassphrase.trim() : undefined
+                          includeEncKeys ? keyPassphrase.trim() : undefined,
+                          backupScope === 'all' ? backupIncludeEpubs : false
                         );
                       }}
                       className="p-3.5 rounded-xl bg-[var(--surface-2)]/70 hover:bg-[var(--chip-hover)] border border-[var(--border)] flex items-center justify-between text-left transition"
@@ -2250,22 +2264,26 @@ export default function SettingsView({
                       <div>
                         <p className="font-medium">Export {backupScope === 'all' ? 'Full' : backupScope} Backup</p>
                         <p className="text-[10px] text-[var(--text-dim)] mt-0.5">
-                          {backupGzip ? 'Gzip-compressed via CompressionStream' : 'Plain JSON format'}
+                          {backupScope === 'all' && backupIncludeEpubs
+                            ? `Organized .zip with EPUBs${stats?.epubBytes ? ` (~${(stats.epubBytes / 1048576).toFixed(1)} MB)` : ''}`
+                            : backupGzip
+                              ? 'Gzip-compressed via CompressionStream'
+                              : 'Plain JSON format'}
                         </p>
                       </div>
                       <Download className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
                     </button>
                     <label className="p-3.5 rounded-xl bg-[var(--surface-2)]/70 hover:bg-[var(--chip-hover)] border border-[var(--border)] flex items-center justify-between cursor-pointer transition">
                       <div>
-                        <p className="font-medium">Import Backup (.json / .json.gz)</p>
+                        <p className="font-medium">Import Backup (.zip / .json / .json.gz)</p>
                         <p className="text-[10px] text-[var(--text-dim)] mt-0.5">
-                          Validates integrity &amp; restores selected records
+                          Restores EPUBs into their Series &amp; Shelves + all metadata
                         </p>
                       </div>
                       <Upload className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
                       <input
                         type="file"
-                        accept=".json,.gz"
+                        accept=".zip,.json,.gz"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
                           if (f) onImportBackup(f);

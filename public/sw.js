@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'aethercast-shell-v15';
-const ASSET_CACHE = 'aethercast-assets-v15';
+const SHELL_CACHE = 'aethercast-shell-v16';
+const ASSET_CACHE = 'aethercast-assets-v16';
 const SHELL_URLS = [
   '/',
   '/index.html',
