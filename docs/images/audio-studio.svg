@@ -1,79 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="AetherCast Audio Pipeline — EPUB to Cast Attribution, TTS Engines, Foley SFX, Ambient Soundscapes, and Offline WAV">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="AetherCast Audio Pipeline — EPUB to Cast Attribution, TTS Engines, Foley SFX, Ambient Soundscapes, and Playback">
   <rect width="1200" height="320" rx="16" fill="#141416" />
   <rect x="1" y="1" width="1198" height="318" rx="15" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" />
 
-  <text x="48" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="600" letter-spacing="1.2" fill="#71717A">CLIENT-SIDE AUDIO PIPELINE</text>
+  <text x="36" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="600" letter-spacing="1.2" fill="#71717A">CLIENT-SIDE AUDIO PIPELINE</text>
 
   <!-- Step 1 -->
-  <g transform="translate(48, 80)">
-    <rect width="186" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
+  <g transform="translate(36, 80)">
+    <rect width="176" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
     <text x="20" y="34" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#F4E6C8">01 · PARSE</text>
     <text x="20" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#F4F4F5">Lazy EPUB</text>
-    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">foliate-js + zip.js</text>
-    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">1,000+ chapters</text>
-    <rect x="20" y="136" width="94" height="22" rx="6" fill="#27272A" />
-    <text x="67" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#E4E4E7">OPFS + Dexie</text>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">foliate-js + zip.js</text>
+    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">1,000+ chapters</text>
+    <rect x="20" y="136" width="104" height="22" rx="6" fill="#27272A" />
+    <text x="72" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#E4E4E7">OPFS + Dexie</text>
   </g>
 
-  <!-- Arrow -->
-  <path d="M242 168h26m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Arrow 1 -->
+  <path d="M219 168h24m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Step 2 -->
-  <g transform="translate(278, 80)">
-    <rect width="206" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
+  <g transform="translate(250, 80)">
+    <rect width="192" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
     <text x="20" y="34" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#5C9CE6">02 · ATTRIBUTE</text>
     <text x="20" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#F4F4F5">Speaker Cast</text>
-    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">BYOK LLM / Heuristic</text>
-    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Scene memory + env</text>
-    <rect x="20" y="136" width="124" height="22" rx="6" fill="#5C9CE6" fill-opacity="0.16" />
-    <text x="82" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#93C5FD">ACTIVE_PAIR JSON</text>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">BYOK LLM / Heuristic</text>
+    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">Scene memory + env</text>
+    <rect x="20" y="136" width="128" height="22" rx="6" fill="#5C9CE6" fill-opacity="0.16" />
+    <text x="84" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#93C5FD">ACTIVE_PAIR JSON</text>
   </g>
 
-  <!-- Arrow -->
-  <path d="M492 168h26m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Arrow 2 -->
+  <path d="M449 168h24m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 
-  <!-- Step 3: Stacked layers -->
-  <g transform="translate(528, 66)">
-    <rect width="234" height="62" rx="12" fill="#1E1E22" stroke="#F07178" stroke-opacity="0.45" />
+  <!-- Step 3: Stacked layers (widened to 274px so every label has generous right padding) -->
+  <g transform="translate(480, 66)">
+    <rect width="274" height="62" rx="12" fill="#1E1E22" stroke="#F07178" stroke-opacity="0.45" />
     <circle cx="22" cy="31" r="5" fill="#F07178" />
     <text x="38" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#F4F4F5">Multi-Voice TTS</text>
-    <text x="38" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Phonon · Kokoro · Gemini · Smart Splice</text>
+    <text x="38" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Phonon · Kokoro · Gemini · Splice</text>
 
-    <rect y="72" width="234" height="62" rx="12" fill="#1E1E22" stroke="#5C9CE6" stroke-opacity="0.4" />
+    <rect y="72" width="274" height="62" rx="12" fill="#1E1E22" stroke="#5C9CE6" stroke-opacity="0.4" />
     <circle cx="22" cy="103" r="5" fill="#5C9CE6" />
     <text x="38" y="99" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#F4F4F5">CC0 Foley SFX</text>
     <text x="38" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Flick · Sizzle · Clash · Creak · Rumble</text>
 
-    <rect y="144" width="234" height="62" rx="12" fill="#1E1E22" stroke="#34D399" stroke-opacity="0.4" />
+    <rect y="144" width="274" height="62" rx="12" fill="#1E1E22" stroke="#34D399" stroke-opacity="0.4" />
     <circle cx="22" cy="175" r="5" fill="#34D399" />
     <text x="38" y="171" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#F4F4F5">Ambient Soundscapes</text>
-    <text x="38" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">18 scenes · Dual-bed auto-mix + ducking</text>
+    <text x="38" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">18 scenes · Auto-mix + ducking</text>
   </g>
 
-  <!-- Arrow -->
-  <path d="M770 168h26m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Arrow 3 -->
+  <path d="M761 168h24m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Step 4 -->
-  <g transform="translate(806, 80)">
-    <rect width="166" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
+  <g transform="translate(792, 80)">
+    <rect width="178" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
     <text x="20" y="34" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#F07178">03 · MIX &amp; FX</text>
     <text x="20" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#F4F4F5">Acoustic FX</text>
-    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Master EQ &amp; Pan</text>
-    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">DP Silence Sync</text>
-    <rect x="20" y="136" width="118" height="22" rx="6" fill="#F07178" fill-opacity="0.16" />
-    <text x="79" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#FCA5A5">45s Rewind Buf</text>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">Master EQ &amp; Pan</text>
+    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">DP Silence Sync</text>
+    <rect x="20" y="136" width="126" height="22" rx="6" fill="#F07178" fill-opacity="0.16" />
+    <text x="83" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#FCA5A5">45s Rewind Buf</text>
   </g>
 
-  <!-- Arrow -->
-  <path d="M980 168h26m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Arrow 4 -->
+  <path d="M977 168h24m-6-6l6 6-6 6" fill="none" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Step 5 -->
-  <g transform="translate(1016, 80)">
-    <rect width="136" height="176" rx="14" fill="#1E1E22" stroke="#34D399" stroke-opacity="0.35" />
+  <g transform="translate(1008, 80)">
+    <rect width="156" height="176" rx="14" fill="#1E1E22" stroke="#34D399" stroke-opacity="0.35" />
     <text x="20" y="34" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#34D399">04 · PLAY</text>
     <text x="20" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#F4F4F5">Output</text>
-    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Instant Pause</text>
-    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Next-Ch Prefetch</text>
-    <text x="20" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">OPFS + Media</text>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">Instant Pause</text>
+    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">Next-Ch Prefetch</text>
+    <text x="20" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#A1A1AA">OPFS + Media</text>
   </g>
 </svg>
