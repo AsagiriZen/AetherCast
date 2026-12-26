@@ -617,6 +617,48 @@ export default function SettingsView({
                         </div>
                       </div>
 
+                      {/* Shared Gemini API Key Pool (synced directly with AI Casting tab!) */}
+                      <div className={`${SUBCARD_CLS} space-y-2.5 text-xs`}>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="font-semibold text-[var(--text)]">
+                            Shared Gemini API Keys
+                          </span>
+                          <span className="font-mono text-[10px] text-emerald-400">
+                            {parseGeminiKeyList(aiSettings.apiKey, aiSettings.backupApiKeys).length} stored · synced with AI Casting
+                          </span>
+                        </div>
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[var(--text-muted)]">Primary API Key</span>
+                          <input
+                            type="password"
+                            value={aiSettings.apiKey}
+                            onChange={(e) => setAiSettings((s) => ({ ...s, apiKey: e.target.value }))}
+                            placeholder="Paste Google AI Studio key (AIza...)..."
+                            className={`${INPUT_CLS} font-mono bg-[var(--surface)]`}
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[var(--text-muted)]">Backup Keys (one per line — auto-rotates on 429 &amp; timeout)</span>
+                          <textarea
+                            rows={2}
+                            value={aiSettings.backupApiKeys || ''}
+                            onChange={(e) => setAiSettings((s) => ({ ...s, backupApiKeys: e.target.value }))}
+                            placeholder={'AIza... (Key #2)\nAIza... (Key #3)'}
+                            autoComplete="off"
+                            spellCheck={false}
+                            className={`${INPUT_CLS} font-mono bg-[var(--surface)] resize-y`}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={onScanGeminiModels}
+                          disabled={scanningModels}
+                          className="px-3 py-1.5 rounded-lg bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--border)] text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {scanningModels ? 'Scanning Models…' : 'Scan Available Gemini Models'}
+                        </button>
+                      </div>
+
                       {/* Daily Gemini TTS Usage Meter */}
                       {(() => {
                         const activeId = voiceSettings.geminiTtsModel || 'gemini-3.8-flash-lite-tts';

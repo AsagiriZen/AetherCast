@@ -516,14 +516,19 @@ export class FullCastAudioEngine {
 
   public rewindSeconds(sec = 10) {
     if (this.cachedAudioEl) {
-      this.cachedAudioEl.currentTime = Math.max(0, this.cachedAudioEl.currentTime - sec);
+      const dur = Number.isFinite(this.cachedAudioEl.duration) ? this.cachedAudioEl.duration : Infinity;
+      this.cachedAudioEl.currentTime = Math.max(0, Math.min(dur, this.cachedAudioEl.currentTime - sec));
       return;
     }
     if (!this.playing || !this.segments.length) return;
-    // Estimate ~2 segments per ~10s for instant Web Audio rewind without deadlocking
-    const approxStep = Math.max(1, Math.round(sec / 5));
-    const target = Math.max(0, (this.lastEmittedSegIdx >= 0 ? this.lastEmittedSegIdx : 0) - approxStep);
+    // Estimate ~2 segments per ~10s for instant Web Audio seek without deadlocking
+    const approxStep = Math.sign(sec) * Math.max(1, Math.round(Math.abs(sec) / 5));
+    const target = Math.max(0, Math.min(this.segments.length - 1, (this.lastEmittedSegIdx >= 0 ? this.lastEmittedSegIdx : 0) - approxStep));
     this.start(this.currentBookId, this.currentChapterIndex, this.segments, target);
+  }
+
+  public forwardSeconds(sec = 10) {
+    this.rewindSeconds(-Math.abs(sec));
   }
 
   public previewAmbient(env: ResolvedAmbient, volume: number) {
@@ -1990,7 +1995,9 @@ export class FullCastAudioEngine {
         ? this.prefetchLocalOverflowSlices(group, 24000, offlineSignal)
         : null;
       let lastError = '';
-      const fetchTimeoutMs = isOffline && group.text.length > 1500 ? 60000 : 22000;
+      // Scale timeout realistically with chunk length: 4,181 chars generates ~4.5m audio and needs 60-95s!
+      const fetchTimeoutMs = Math.max(45000, Math.min(115000, 28000 + group.text.length * 16));
+      let timeoutRetries = 0;
 
       const sanitizeAlias = (raw: string, fallback: string) => {
         const clean = (raw || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 18);
@@ -2105,7 +2112,7 @@ export class FullCastAudioEngine {
         let sampleRate = 24000;
         const turnGapSec = Math.max(0.05, (this.config.voiceSettings.gapMs ?? 80) / 1000);
         let firstCall = true;
-        const perTurnTimeoutMs = isOffline ? 45000 : 30000;
+        const perTurnTimeoutMs = Math.max(45000, Math.min(75000, 30000 + group.text.length * 8));
 
         for (let ti = 0; ti < mergedSpeakerTurns.length; ti++) {
           if (isCancelled()) return null;
@@ -2446,7 +2453,14 @@ export class FullCastAudioEngine {
           } catch (err: any) {
             if (controller.signal.aborted) {
               if (isCancelled()) return null;
-              lastError = `${modelId}: timed out (${Math.round(fetchTimeoutMs / 1000)}s)`;
+              lastError = `${modelId} (Key #${keySlot + 1}): timed out (${Math.round(fetchTimeoutMs / 1000)}s)`;
+              const nextSlot = readyIndices[ki + 1];
+              if (nextSlot !== undefined && timeoutRetries < 2) {
+                timeoutRetries++;
+                this.geminiKeyIdx = nextSlot;
+                this.callbacks.onToast(`Key #${keySlot + 1} timed out — trying Key #${nextSlot + 1}...`, 'info');
+                continue;
+              }
               break;
             }
             lastError = `${modelId}: ${err?.message || 'network error'}`;

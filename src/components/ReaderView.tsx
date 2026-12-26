@@ -3,7 +3,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, ArrowLeft, Bookmark, Check,
   ChevronLeft, ChevronRight, CloudRain, Columns, Copy, Download, Folder,
   Headphones, Highlighter, Keyboard, List, LocateFixed, Maximize2, MessageSquarePlus,
-  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, Repeat, RotateCcw, ScrollText, Search, Settings,
+  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, Repeat, RotateCcw, RotateCw, ScrollText, Search, Settings,
   SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, UserPen, Volume2,
   X, ZoomIn, ZoomOut
 } from 'lucide-react';
@@ -174,6 +174,7 @@ interface ReaderViewProps {
   sleepTimer?: number | 'chapter' | null;
   onSetSleepTimer?: (mode: number | 'chapter' | null) => void;
   onRewind10?: () => void;
+  onForward10?: () => void;
   loopA?: number | null;
   loopB?: number | null;
   onToggleLoop?: () => void;
@@ -756,6 +757,7 @@ export default function ReaderView({
   sleepTimer = null,
   onSetSleepTimer,
   onRewind10,
+  onForward10,
   loopA = null,
   loopB = null,
   onToggleLoop,
@@ -785,6 +787,7 @@ export default function ReaderView({
   const [fixSpeakerOpen, setFixSpeakerOpen] = useState(false);
   const [fixSpeakerFilter, setFixSpeakerFilter] = useState('');
   const [focusOverlayOpen, setFocusOverlayOpen] = useState(false);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [followNarration, setFollowNarration] = useState(true);
   const [termTooltip, setTermTooltip] = useState<{
     info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry };
@@ -1780,14 +1783,6 @@ export default function ReaderView({
             <List className="w-[18px] h-[18px]" />
           </button>
           <button
-            onClick={() => setInBookSearchOpen(true)}
-            aria-label="Search in book"
-            title="Search (/)"
-            className="p-2 rounded-full hover:bg-current/10"
-          >
-            <Search className="w-[17px] h-[17px]" />
-          </button>
-          <button
             onClick={() => setAaOpen((v) => !v)}
             aria-label="Display and layout settings"
             title="Display Settings (D)"
@@ -1799,7 +1794,7 @@ export default function ReaderView({
           </button>
         </div>
 
-        {/* Center: Subtle Book Title (exact screenshot look!) */}
+        {/* Center: Subtle Book Title */}
         <div className="flex-1 min-w-0 text-center px-2 pointer-events-none hidden sm:block">
           <span
             className={`text-[12px] sm:text-[13px] truncate inline-block max-w-full ${
@@ -1814,38 +1809,17 @@ export default function ReaderView({
           </span>
         </div>
 
-        {/* Right Group (matches screenshot: Folder/Library, Bookmark, Highlights/Notes, Read Aloud, AI Cast, Fullscreen, More) */}
+        {/* Right Group (decluttered: Audio, Cast, More — Search/Bookmark/Highlights/Fullscreen live inside More) */}
         <div className="flex items-center gap-0.5 sm:gap-1 relative">
           {isSpreadMode && (
-            <>
-              <button
-                onClick={onBackToLibrary}
-                aria-label="Return to library"
-                title="Library (G)"
-                className="p-2 rounded-full hover:bg-current/10"
-              >
-                <Folder className="w-[17px] h-[17px]" />
-              </button>
-              <button
-                onClick={() => onAddBookmark(currentSpread)}
-                aria-label="Add bookmark"
-                title="Bookmark (B)"
-                className="p-2 rounded-full hover:bg-current/10 hidden md:inline-flex"
-              >
-                <Bookmark className="w-[17px] h-[17px]" />
-              </button>
-              <button
-                onClick={() => {
-                  setNavTab('highlights');
-                  setNavDrawerOpen(true);
-                }}
-                aria-label="Highlights and notes"
-                title="Highlights & Notes"
-                className="p-2 rounded-full hover:bg-current/10 hidden md:inline-flex"
-              >
-                <PenLine className="w-[17px] h-[17px]" />
-              </button>
-            </>
+            <button
+              onClick={onBackToLibrary}
+              aria-label="Return to library"
+              title="Library (G)"
+              className="p-2 rounded-full hover:bg-current/10"
+            >
+              <Folder className="w-[17px] h-[17px]" />
+            </button>
           )}
           <button
             onClick={() => {
@@ -1865,14 +1839,6 @@ export default function ReaderView({
             className="p-2 rounded-full hover:bg-current/10"
           >
             <Sparkles className="w-[17px] h-[17px]" />
-          </button>
-          <button
-            onClick={toggleFullscreen}
-            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            title="Fullscreen (F)"
-            className="p-2 rounded-full hover:bg-current/10 hidden sm:inline-flex"
-          >
-            {isFullscreen ? <Minimize2 className="w-[16px] h-[16px]" /> : <Maximize2 className="w-[16px] h-[16px]" />}
           </button>
           <button
             onClick={() => setOverflowMenuOpen((v) => !v)}
@@ -1899,12 +1865,41 @@ export default function ReaderView({
               </button>
               <button
                 onClick={() => {
+                  setInBookSearchOpen(true);
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5"
+              >
+                <Search className="w-4 h-4" /> Search in book (/)
+              </button>
+              <button
+                onClick={() => {
                   onAddBookmark(isSpreadMode ? currentSpread : undefined);
                   setOverflowMenuOpen(false);
                 }}
-                className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
+                className="w-full px-4 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5"
               >
                 <Bookmark className="w-4 h-4" /> Add bookmark (B)
+              </button>
+              <button
+                onClick={() => {
+                  setNavTab('highlights');
+                  setNavDrawerOpen(true);
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5"
+              >
+                <PenLine className="w-4 h-4" /> Highlights &amp; Notes
+              </button>
+              <button
+                onClick={() => {
+                  toggleFullscreen();
+                  setOverflowMenuOpen(false);
+                }}
+                className="w-full px-4 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5"
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                {isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
               </button>
               <button
                 onClick={() => {
@@ -2565,6 +2560,7 @@ export default function ReaderView({
               ref={speedPillRef}
               onClick={() => {
                 setSpeedOpen((o) => !o);
+                setAudioMenuOpen(false);
                 setAmbientOpen(false);
                 setSleepOpen(false);
                 setDiagOpen(false);
@@ -2577,57 +2573,6 @@ export default function ReaderView({
               }`}
             >
               {formatSpeed(voiceSettings.globalRate || 1.0)}x
-            </button>
-
-            {/* One-Tap Fix Speaker (#10, hotkey E) */}
-            {isViewingNarration && (
-              <button
-                onClick={() => {
-                  setFixSpeakerFilter('');
-                  setFixSpeakerOpen((o) => !o);
-                  setSpeedOpen(false);
-                  setAmbientOpen(false);
-                  setSleepOpen(false);
-                  setDiagOpen(false);
-                }}
-                aria-label="Fix current speaker"
-                title="Fix speaker (E)"
-                className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] ${
-                  fixSpeakerOpen ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                <UserPen className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {/* Ambient Soundscape Quick Popover */}
-            <button
-              onClick={() => { setAmbientOpen((o) => !o); setSleepOpen(false); setDiagOpen(false); setSpeedOpen(false); setFixSpeakerOpen(false); }}
-              aria-label="Ambient soundscape"
-              title={`Ambient (M): ${voiceSettings.ambientEnabled ? (voiceSettings.ambientMode === 'auto' ? `Auto (${chapterEnvironment})` : voiceSettings.ambientMode) : 'Off'}`}
-              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${voiceSettings.ambientEnabled ? 'text-sky-400' : 'text-[var(--text-muted)]'}`}
-            >
-              <CloudRain className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Sleep Timer Quick Popover */}
-            <button
-              onClick={() => { setSleepOpen((o) => !o); setAmbientOpen(false); setDiagOpen(false); setSpeedOpen(false); setFixSpeakerOpen(false); }}
-              aria-label="Sleep timer"
-              title="Sleep timer (Q)"
-              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${sleepTimer !== null ? 'text-amber-400' : 'text-[var(--text-muted)]'}`}
-            >
-              <Moon className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Full-Screen Listen & Follow Focus Mode (#16, hotkey W) */}
-            <button
-              onClick={() => setFocusOverlayOpen(true)}
-              aria-label="Open Listen and Follow focus mode"
-              title="Listen & Follow Focus Mode (W)"
-              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text-muted)] hidden sm:inline-flex"
-            >
-              <Headphones className="w-3.5 h-3.5" />
             </button>
 
             {/* Popover: Speed Slider (0.5x – 3.0x in 0.25x steps + 0.85x, mouse wheel enabled) */}
@@ -2835,7 +2780,7 @@ export default function ReaderView({
               </div>
             )}
 
-            {/* Jump to Narration Button (#7) right beside Pause/Skip! */}
+            {/* Clean 6-Control Mini-Player Bar (100% mobile & desktop parity!) */}
             <button
               onClick={() => {
                 setFollowNarration(true);
@@ -2851,36 +2796,17 @@ export default function ReaderView({
             >
               <LocateFixed className="w-3.5 h-3.5" />
             </button>
-            {onRewind10 && (
-              <button
-                onClick={onRewind10}
-                aria-label="Rewind 10 seconds"
-                title="Rewind 10s"
-                className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text-muted)] hidden sm:inline-flex"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {onToggleLoop && (
-              <button
-                onClick={onToggleLoop}
-                aria-label="Toggle A-B loop"
-                title={loopA !== null && loopB !== null ? `Looping #${loopA + 1}–#${loopB + 1} (click to clear)` : loopA !== null ? `Loop A=#${loopA + 1} (click to set B)` : 'Set A-B loop'}
-                className={`p-1.5 rounded-full hidden sm:inline-flex transition ${
-                  loopA !== null
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'hover:bg-[var(--chip-hover)] text-[var(--text-muted)]'
-                }`}
-              >
-                <Repeat className="w-3.5 h-3.5" />
-              </button>
-            )}
             <button
-              onClick={() => onStartTts(isViewingNarration ? Math.max(0, activeSegmentIdx - 1) : -1)}
-              aria-label="Previous line"
-              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)]"
+              onClick={() => {
+                if (onRewind10) onRewind10();
+                else onStartTts(isViewingNarration ? Math.max(0, activeSegmentIdx - 2) : -1);
+              }}
+              aria-label="Rewind 10 seconds"
+              title="Back 10s"
+              className="px-1.5 py-1 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)] inline-flex items-center gap-0.5 text-[10px] font-mono"
             >
-              <SkipBack className="w-4 h-4" />
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">10</span>
             </button>
             <button
               onClick={() => {
@@ -2896,19 +2822,143 @@ export default function ReaderView({
               {ttsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
             <button
-              onClick={() => onStartTts(isViewingNarration ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 1) : -1)}
-              aria-label="Next line"
-              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)]"
+              onClick={() => {
+                if (onForward10) onForward10();
+                else onStartTts(isViewingNarration ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 2) : -1);
+              }}
+              aria-label="Forward 10 seconds"
+              title="Forward 10s"
+              className="px-1.5 py-1 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)] inline-flex items-center gap-0.5 text-[10px] font-mono"
             >
-              <SkipForward className="w-4 h-4" />
+              <span className="hidden sm:inline">10</span>
+              <RotateCw className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={() => onStopTts(true)}
-              aria-label="Stop audio"
-              className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]"
+              onClick={() => {
+                setAudioMenuOpen((o) => !o);
+                setSpeedOpen(false);
+                setAmbientOpen(false);
+                setSleepOpen(false);
+                setDiagOpen(false);
+                setFixSpeakerOpen(false);
+              }}
+              aria-label="More audio controls"
+              title="Audio tools (Ambient, Sleep, Focus, Loop, Fix Speaker)"
+              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] transition ${
+                audioMenuOpen ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-muted)]'
+              }`}
             >
-              <Square className="w-3.5 h-3.5" />
+              <MoreHorizontal className="w-4 h-4" />
             </button>
+
+            {/* Unified Audio Tools Popover (works identically on phone & desktop!) */}
+            {audioMenuOpen && (
+              <div className="absolute right-0 bottom-12 w-56 py-1.5 rounded-xl ar-surface-elevated text-[var(--text)] text-xs z-50 space-y-0.5">
+                {isViewingNarration && (
+                  <button
+                    onClick={() => {
+                      setAudioMenuOpen(false);
+                      setFixSpeakerFilter('');
+                      setFixSpeakerOpen(true);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5"
+                  >
+                    <UserPen className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Fix Speaker (E)
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setAudioMenuOpen(false);
+                    setAmbientOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <CloudRain className={`w-3.5 h-3.5 ${voiceSettings.ambientEnabled ? 'text-sky-400' : 'text-[var(--text-muted)]'}`} />
+                    Ambient Soundscape
+                  </span>
+                  <span className="text-[10px] font-mono text-[var(--text-dim)]">{voiceSettings.ambientEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setAudioMenuOpen(false);
+                    setSleepOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Moon className={`w-3.5 h-3.5 ${sleepTimer !== null ? 'text-amber-400' : 'text-[var(--text-muted)]'}`} />
+                    Sleep Timer
+                  </span>
+                  <span className="text-[10px] font-mono text-[var(--text-dim)]">{sleepTimer === 'chapter' ? 'Ch' : sleepTimer ? `${sleepTimer}m` : 'Off'}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setAudioMenuOpen(false);
+                    setFocusOverlayOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5"
+                >
+                  <Headphones className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Focus Mode (W)
+                </button>
+                {onToggleLoop && (
+                  <button
+                    onClick={() => {
+                      setAudioMenuOpen(false);
+                      onToggleLoop();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Repeat className={`w-3.5 h-3.5 ${loopA !== null ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`} />
+                      A-B Loop
+                    </span>
+                    <span className="text-[10px] font-mono text-[var(--text-dim)]">
+                      {loopA !== null && loopB !== null ? `${loopA + 1}–${loopB + 1}` : loopA !== null ? `A:${loopA + 1}` : 'Off'}
+                    </span>
+                  </button>
+                )}
+                <div className="my-1 border-t border-[var(--border)]" />
+                <div className="px-2 py-1 grid grid-cols-2 gap-1">
+                  <button
+                    onClick={() => {
+                      onStartTts(isViewingNarration ? Math.max(0, activeSegmentIdx - 1) : -1);
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--chip-hover)] inline-flex items-center justify-center gap-1 text-[10px]"
+                  >
+                    <SkipBack className="w-3 h-3" /> Prev line
+                  </button>
+                  <button
+                    onClick={() => {
+                      onStartTts(isViewingNarration ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 1) : -1);
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--chip-hover)] inline-flex items-center justify-center gap-1 text-[10px]"
+                  >
+                    Next line <SkipForward className="w-3 h-3" />
+                  </button>
+                </div>
+                {voiceSettings.engine === 'gemini_tts' && geminiDiag && (
+                  <button
+                    onClick={() => {
+                      setAudioMenuOpen(false);
+                      setDiagOpen(true);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2.5 text-sky-400"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Gemini Diagnostics
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setAudioMenuOpen(false);
+                    onStopTts(true);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2.5"
+                >
+                  <Square className="w-3.5 h-3.5" /> Stop Audio
+                </button>
+              </div>
+            )}
           </div>
         </div>
         );

@@ -3378,6 +3378,7 @@ export default function App() {
           onUpdateBookPov={handleUpdateBookPov}
           onUpdateNarratorMerge={handleUpdateNarratorMerge}
           onRewind10={() => ttsEngineRef.current?.rewindSeconds(10)}
+          onForward10={() => ttsEngineRef.current?.forwardSeconds(10)}
           loopA={loopA}
           loopB={loopB}
           onToggleLoop={handleToggleLoop}
