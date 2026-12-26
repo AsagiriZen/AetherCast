@@ -1059,8 +1059,9 @@ export default function ReaderView({
     }
   }, [activeSegmentIdx, ttsActive, voiceSettings.autoPageTurn, followNarration, chapterIndex, narrationChapterIndex, jumpNarrationSignal, chapterSegments, isSpreadMode, spreadMetrics.stepWidth, totalSpreads]);
 
-  // Turn page / chapter helpers
+  // Turn page / chapter helpers — any manual page turn automatically disables Follow Mode
   const goNextPageOrChapter = useCallback(() => {
+    if (ttsActive) setFollowNarration(false);
     if (isSpreadMode) {
       if (currentSpread < totalSpreads - 1) {
         setCurrentSpread((s) => s + 1);
@@ -1075,9 +1076,10 @@ export default function ReaderView({
         setChapterIndex((c) => c + 1);
       }
     }
-  }, [isSpreadMode, currentSpread, totalSpreads, chapterIndex, activeBook.totalChapters, setChapterIndex, onShowToast]);
+  }, [ttsActive, isSpreadMode, currentSpread, totalSpreads, chapterIndex, activeBook.totalChapters, setChapterIndex, onShowToast]);
 
   const goPrevPageOrChapter = useCallback(() => {
+    if (ttsActive) setFollowNarration(false);
     if (isSpreadMode) {
       if (currentSpread > 0) {
         setCurrentSpread((s) => s - 1);
@@ -1092,7 +1094,7 @@ export default function ReaderView({
         setChapterIndex((c) => c - 1);
       }
     }
-  }, [isSpreadMode, currentSpread, chapterIndex, setChapterIndex, onShowToast]);
+  }, [ttsActive, isSpreadMode, currentSpread, chapterIndex, setChapterIndex, onShowToast]);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -1215,11 +1217,14 @@ export default function ReaderView({
     const onScroll = () => {
       const max = Math.max(0, el.scrollHeight - el.clientHeight);
       setChapterPct(max <= 0 ? 100 : Math.max(0, Math.min(100, Math.round((el.scrollTop / max) * 100))));
+      if (ttsActive && !programmaticScrollRef.current) {
+        setFollowNarration(false);
+      }
     };
     onScroll();
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [isSpreadMode, currentSpread, totalSpreads, chapterIndex, chapterLoading]);
+  }, [isSpreadMode, currentSpread, totalSpreads, chapterIndex, chapterLoading, ttsActive]);
 
   // Full Reader Keyboard Navigation
   useEffect(() => {
@@ -2422,7 +2427,10 @@ export default function ReaderView({
                   min={0}
                   max={Math.max(0, totalSpreads - 1)}
                   value={currentSpread}
-                  onChange={(e) => setCurrentSpread(Number(e.target.value))}
+                  onChange={(e) => {
+                    if (ttsActive) setFollowNarration(false);
+                    setCurrentSpread(Number(e.target.value));
+                  }}
                   className="w-full h-1.5 accent-current cursor-pointer opacity-75"
                 />
               )}
@@ -2528,11 +2536,14 @@ export default function ReaderView({
                 max={100}
                 value={chapterPct}
                 onChange={(e) => {
+                  if (ttsActive) setFollowNarration(false);
                   const pct = Number(e.target.value);
                   setChapterPct(pct);
                   const el = readerScrollRef.current;
                   if (el) {
+                    programmaticScrollRef.current = true;
                     el.scrollTop = Math.round((pct / 100) * Math.max(0, el.scrollHeight - el.clientHeight));
+                    window.setTimeout(() => { programmaticScrollRef.current = false; }, 120);
                   }
                 }}
                 className="w-full accent-[var(--accent)] h-1.5 cursor-pointer block"
@@ -3285,6 +3296,7 @@ export default function ReaderView({
         >
           <button
             onClick={() => {
+              setFollowNarration(true);
               onStartTts(editingSegment.segment.flatIdx);
               setEditingSegment(null);
             }}

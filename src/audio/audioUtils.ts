@@ -458,9 +458,46 @@ export function findSilenceSplitPoints(
   return points;
 }
 
+export function estimateSpeechWeight(text: string): number {
+  const s = (text || '').trim();
+  if (!s) return 4;
+  // Base spoken character count (words/syllables correlate well with length)
+  let w = Math.max(8, s.length);
+  // Add realistic pause equivalents for punctuation & dramatic pacing
+  const majorPauses = (s.match(/[.!?…]+/g) || []).length;
+  const minorPauses = (s.match(/[,;:—–-]+/g) || []).length;
+  w += majorPauses * 10 + minorPauses * 4;
+  // Short standalone shouts/ellipses carry extra silence/breath in Gemini TTS
+  if (s.length <= 18) w += 6;
+  return w;
+}
+
+export function alignSubSegmentsToPcmSilence(
+  pcm: Float32Array,
+  sampleRate: number,
+  subSegments: MergedSubSegment[]
+): MergedSubSegment[] {
+  if (!subSegments || subSegments.length <= 1 || pcm.length < sampleRate * 0.4) {
+    return subSegments;
+  }
+  const targetRatios = subSegments.slice(0, -1).map((s) => s.endRatio);
+  const splits = findSilenceSplitPoints(pcm, sampleRate, targetRatios);
+  if (splits.length !== subSegments.length - 1) return subSegments;
+  const total = pcm.length || 1;
+  return subSegments.map((s, idx) => {
+    const startSample = idx === 0 ? 0 : splits[idx - 1];
+    const endSample = idx === splits.length ? total : splits[idx];
+    return {
+      ...s,
+      startRatio: startSample / total,
+      endRatio: endSample / total
+    };
+  });
+}
+
 function computeSubSegments(indices: number[], segments: TextSegment[]): MergedSubSegment[] {
   if (indices.length === 0) return [];
-  const weights = indices.map((i) => Math.max(8, (segments[i]?.text || '').trim().length));
+  const weights = indices.map((i) => estimateSpeechWeight(segments[i]?.text || ''));
   const total = weights.reduce((a, b) => a + b, 0) || 1;
   let cursor = 0;
   return indices.map((segIdx, k) => {

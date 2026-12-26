@@ -17,9 +17,11 @@ import {
   supportsSpeechMetadata
 } from '../ai/geminiModels';
 import {
+  alignSubSegmentsToPcmSilence,
   buildMergedPlaybackGroups,
   decodeGeminiAudioBase64,
   encodeFloat32ToWavBlob,
+  estimateSpeechWeight,
   findSilenceSplitPoints,
   modeToGeminiStyle,
   sanitizeAndFadePcm,
@@ -1273,8 +1275,8 @@ export class FullCastAudioEngine {
       outChunks.push(chunk);
       cursorSample += chunk.length;
 
-      // Subdivide run duration proportionally among its own items; single items get exact sample span!
-      const weights = spanItems.map((it) => Math.max(4, it.text.trim().length));
+      // Subdivide run duration proportionally using speech-duration-aware weights (not raw char count!)
+      const weights = spanItems.map((it) => estimateSpeechWeight(it.text));
       const wSum = weights.reduce((a, b) => a + b, 0) || 1;
       let subCursor = chunkStart;
       for (let k = 0; k < spanItems.length; k++) {
@@ -1383,7 +1385,7 @@ export class FullCastAudioEngine {
     playbackRate = 1.0,
     detuneCents = 0,
     fx?: { mode: TextSegment['mode']; speakerId: string; isBox?: boolean; isNarration?: boolean; depth?: number; volumeDb?: number; pan?: number; skipFx?: boolean }
-  ): { node: AudioBufferSourceNode; startAt: number; endAt: number } {
+  ): { node: AudioBufferSourceNode; startAt: number; endAt: number; cleanPcm: Float32Array } {
     const cleanPcm = sanitizeAndFadePcm(this.trimEdgeSilence(float32Pcm, sampleRate), sampleRate);
     const buffer = ctx.createBuffer(1, Math.max(1, cleanPcm.length), sampleRate);
     buffer.getChannelData(0).set(cleanPcm);
@@ -1443,7 +1445,7 @@ export class FullCastAudioEngine {
     const detuneRate = detuneCents !== 0 ? Math.pow(2, detuneCents / 1200) : 1.0;
     const effectiveDuration = buffer.duration / (src.playbackRate.value * detuneRate);
     this.nextStartTime = startAt + effectiveDuration + gapSec;
-    return { node: src, startAt, endAt: startAt + effectiveDuration };
+    return { node: src, startAt, endAt: startAt + effectiveDuration, cleanPcm };
   }
 
   public getSpeakerInfo(speakerId: string): SpeakerVoiceInfo {
@@ -3052,7 +3054,7 @@ export class FullCastAudioEngine {
         const isBox =
           group.speakerId === 'SYS' ||
           /^[“"']?\[[\s\S]+\][”"']?$/.test((group.text || '').trim());
-        const { node, startAt, endAt } = this.schedulePCM(
+        const { node, startAt, endAt, cleanPcm } = this.schedulePCM(
           ctx,
           synth.pcm,
           synth.sampleRate,
@@ -3087,7 +3089,12 @@ export class FullCastAudioEngine {
         }
 
         const primarySeg = this.segments[group.primarySegmentIndex];
-        const activeSubSegs = synth.exactSubSegments?.length ? synth.exactSubSegments : group.subSegments;
+        // Snap un-baked multi-segment Gemini TTS chunks to real silence valleys in the decoded PCM!
+        const activeSubSegs = synth.exactSubSegments?.length
+          ? synth.exactSubSegments
+          : group.subSegments.length > 1
+            ? alignSubSegmentsToPcmSilence(cleanPcm, synth.sampleRate, group.subSegments)
+            : group.subSegments;
         if (primarySeg) {
           this.scheduledQueue.push({
             groupIdx,
@@ -3573,11 +3580,17 @@ export class FullCastAudioEngine {
     );
     this.nextGroupToSchedule = targetGroupIdx >= 0 ? targetGroupIdx : 0;
     this.currentGroupIdx = this.nextGroupToSchedule;
-    this.lastEmittedSegIdx = -1;
+    this.lastEmittedSegIdx = fromSegmentIndex;
     this.lastMidAmbientCheckSeg = -999;
     this.lastEmittedModelLabel = '';
     this.chapterFinishedScheduling = false;
     this.scheduledQueue = [];
+
+    // Immediately emit the exact starting line so Focus Mode & highlights never lag on line 0 while buffering!
+    const startSeg = segments[fromSegmentIndex];
+    if (startSeg) {
+      this.callbacks.onSegmentChange(fromSegmentIndex, startSeg.segmentId);
+    }
 
     this.stitchedChunks = [];
     this.stitchedTimestamps = [];
