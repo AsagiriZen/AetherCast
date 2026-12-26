@@ -1698,14 +1698,16 @@ export default function ReaderView({
   const handleTextMouseUp = () => {
     const sel = window.getSelection();
     const txt = sel?.toString().trim();
-    if (txt && txt.length > 2) {
-      const rect = sel!.getRangeAt(0).getBoundingClientRect();
-      setSelectionPopover({
-        text: txt,
-        x: Math.min(window.innerWidth - 230, Math.max(12, rect.left)),
-        y: Math.max(60, rect.top - 52)
-      });
-    }
+    if (!txt || txt.length <= 2) return;
+    // Ignore accidental selections inside header, footer, mini-player, or swipe controls!
+    const anchorEl = (sel?.anchorNode?.nodeType === 1 ? sel.anchorNode : sel?.anchorNode?.parentElement) as HTMLElement | null;
+    if (anchorEl?.closest('header, footer, [data-no-swipe], [data-interactive], button')) return;
+    const rect = sel!.getRangeAt(0).getBoundingClientRect();
+    setSelectionPopover({
+      text: txt,
+      x: Math.min(window.innerWidth - 230, Math.max(12, rect.left)),
+      y: Math.max(60, rect.top - 52)
+    });
   };
 
   const handleSurfaceClick = (e: React.MouseEvent) => {
@@ -1778,7 +1780,7 @@ export default function ReaderView({
 
       {/* Top Bar — Minimal single row in Spread mode, Material bar in Infinite Scroll */}
       <header
-        className={`fixed top-0 inset-x-0 z-30 pt-[env(safe-area-inset-top)] min-h-[3rem] sm:min-h-[3.25rem] px-2.5 sm:px-4 flex items-center justify-between gap-2 transition-transform duration-200 will-change-transform ${headerClass} ${
+        className={`select-none fixed top-0 inset-x-0 z-30 pt-[env(safe-area-inset-top)] min-h-[3rem] sm:min-h-[3.25rem] px-2.5 sm:px-4 flex items-center justify-between gap-2 transition-transform duration-200 will-change-transform ${headerClass} ${
           chromeVisible ? 'translate-y-0' : '-translate-y-full pointer-events-none'
         }`}
         style={isSpreadMode ? { backgroundColor: readerSurfaceStyle.backgroundColor } : undefined}
@@ -2363,7 +2365,7 @@ export default function ReaderView({
       {isSpreadMode ? (
         <footer
           data-no-swipe="true"
-          className={`fixed bottom-0 inset-x-0 z-20 pb-[env(safe-area-inset-bottom)] min-h-[2.5rem] px-4 sm:px-6 flex flex-col justify-center opacity-70 hover:opacity-100 transition-opacity ${
+          className={`select-none fixed bottom-0 inset-x-0 z-20 pb-[env(safe-area-inset-bottom)] min-h-[2.5rem] px-4 sm:px-6 flex flex-col justify-center opacity-70 hover:opacity-100 transition-opacity ${
             chromeVisible ? '' : 'opacity-0 pointer-events-none'
           }`}
           style={{ backgroundColor: readerSurfaceStyle.backgroundColor }}
@@ -2461,7 +2463,7 @@ export default function ReaderView({
       ) : (
         <footer
           data-no-swipe="true"
-          className={`fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[var(--bg)] border-t border-[var(--border)] text-[var(--text)] transition-transform duration-200 will-change-transform ${
+          className={`select-none fixed bottom-0 inset-x-0 z-30 px-4 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[var(--bg)] border-t border-[var(--border)] text-[var(--text)] transition-transform duration-200 will-change-transform ${
             chromeVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'
           }`}
         >

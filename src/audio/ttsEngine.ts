@@ -1131,6 +1131,7 @@ export class FullCastAudioEngine {
     }
 
     const isMultiSpkGroup = !!group.secondarySpeakerId;
+    const isGeminiEngine = this.config.voiceSettings.engine === 'gemini_tts';
     const fxScale = Math.max(0, Math.min(2.0, this.config.voiceSettings.modeFxIntensity ?? 1.0));
     const fxOn = this.config.voiceSettings.modeFxEnabled !== false && fxScale > 0;
     const fxForItem = (item: (typeof items)[number]) => {
@@ -1138,9 +1139,9 @@ export class FullCastAudioEngine {
       const kind = fxOn
         ? this.getFxKind({ mode: item.mode, speakerId: item.speakerId, isBox: item.isBox, isNarration: item.isNarration })
         : 'none';
-      // NEVER apply destructive DSP pitch/depth detuning onto approximate silence-split slices of a
-      // mixed 2-speaker Gemini WAV — Gemini 3.x already performs deep/gravelly voices natively per-turn!
-      return { kind, depth: isMultiSpkGroup ? 0 : (spkInfo.depth || 0) };
+      // Gemini Native TTS performs deep/harsh voices natively via speechMetadata.style (no robotic
+      // resampling detune, and zero chance of a monster depth shift spilling onto another character!).
+      return { kind, depth: isMultiSpkGroup || isGeminiEngine ? 0 : (spkInfo.depth || 0) };
     };
 
     const resolvedSpeechFx = speechItems.map((it) => fxForItem(it));
@@ -3050,8 +3051,9 @@ export class FullCastAudioEngine {
         // STRICTLY disabled on multi-speaker chunks so one character's depth/bass boost NEVER leaks
         // onto another character sharing the same Gemini multi-speaker WAV!
         const isMultiSpk = !!group.secondarySpeakerId;
-        const depthSemitones = isMultiSpk ? 0 : (info.depth ?? 0);
-        const pitchDetune = isMultiSpk
+        const skipDspDepth = isMultiSpk || engine === 'gemini_tts';
+        const depthSemitones = skipDspDepth ? 0 : (info.depth ?? 0);
+        const pitchDetune = skipDspDepth
           ? 0
           : depthSemitones !== 0
             ? depthSemitones * 100
