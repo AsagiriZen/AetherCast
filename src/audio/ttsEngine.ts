@@ -475,16 +475,12 @@ export class FullCastAudioEngine {
     );
     const first = groups[0];
     if (!first) return;
-    const prevBook = this.currentBookId;
-    const prevCh = this.currentChapterIndex;
     const info = this.getSpeakerInfo(first.speakerId);
     const ac = new AbortController();
     // Run silently using offlineSignal so it NEVER cancels the currently playing chapter's HTTP call!
-    const p = this.synthGeminiGroup(first, info, this.runToken, { silent: true }, ac.signal)
+    const p = this.synthGeminiGroup(first, info, this.runToken, ac.signal, { silent: true })
       .then((synth) => (synth && synth.pcm.length > 0 ? { bookId, chapterIndex, synth } : null))
       .catch(() => null);
-    void prevBook;
-    void prevCh;
     this.nextChPrefetchPromise = p;
   }
 
@@ -4183,6 +4179,11 @@ export class FullCastAudioEngine {
       this.workerPending.clear();
     }
 
+    if (closeContext) {
+      this.recentHistory = [];
+      this.nextChPrefetchPromise = null;
+      this.nextChPrefetchRequested = -1;
+    }
     if (closeContext && this.ctx && this.ctx.state !== 'closed') {
       this.ctx.close().catch(() => {});
       this.ctx = null;
