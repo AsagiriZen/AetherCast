@@ -54,6 +54,8 @@ export type SfxKind =
   | 'cloth'
   | 'glass'
   | 'snap'
+  | 'flick'
+  | 'sizzle'
   | 'clap'
   | 'rip'
   | 'page'
@@ -115,6 +117,8 @@ const SAMPLE_POOLS: Record<SfxKind, string[]> = {
   cloth: ['cloth_1.ogg', 'cloth_2.ogg'],
   glass: ['glass_2.ogg'],
   snap: ['snap_1.wav'],
+  flick: ['snap_1.wav'],
+  sizzle: ['fire_2.ogg', 'fire_1.ogg'],
   clap: ['clap_1.wav'],
   rip: ['rip_1.wav'],
   page: ['page_1.ogg'],
@@ -151,6 +155,7 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
   const inner = cleaned.replace(/^[“"]+|[”"]+$/g, '').trim();
   const words = inner
     .toLowerCase()
+    .replace(/[-–—]/g, '')
     .replace(/[^a-z\s]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
@@ -170,7 +175,7 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
 
   // Reject single ordinary words lacking SFX punctuation ("Step.", "Flash") — allow unambiguous KR/EN onomatopoeia!
   const hasSfxPunct = /[!…~]|\.{2,}/.test(inner);
-  const unambiguousSfxWord = /^(?:ku(?:gu)+g?u*n?g?|kwa?(?:ru)+r?u*n?g?|ku(?:ru)+r?u*n?g?|kwa(?:gwa)+g?wa*n?g?|ku+w?a+n?g|kwa+n?g|kwa-?(?:ji)+j?i*k|kwachi(?:ji)*j?i*k|kwa(?:du)+d?u*k|kwaching|pa{2,}t+|chwa+(?:r[au])+r?[au]*k?|chwa+k?|cha(?:la|ra)+(?:la|ra)*k?|j+a(?:ra)+r?a*k?|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a?(?:ru)+r?u*k|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki(?:ri)+r?i*k|zz+t|bzz+|squirm|wriggle|squish|squelch|slither)$/i;
+  const unambiguousSfxWord = /^(?:k?u+(?:g+u+)+g*u*n*g*|kwa+(?:r+u+)+r*u*n*g*|ku+(?:r+u+)+r*u*n*g*|kwa+(?:g+w?a+)+g*w*a*n*g*|ku+w?a+n*g|kwa+n+g|kwa+j+(?:i+j*)+i*k*|kwach+(?:i+j*)+i*k*|k+u+d+(?:u+d*)+k*|kwa+d+(?:u+d*)+k*|kwaching|pa{2,}t+|chwa+(?:r+[au])+r*[au]*k*|chwa+k*|cha+(?:[lr]+a+)+(?:[lr]+a*)*k*|j+a+(?:r+a+)+r*a*k*|tsua+t+|shukwa?k|pukwak|puhwak|h[uw]a+(?:r+u+)+r*u*k*|f+w+o+s+h|wh+o{2,}s+h|wo{2,}s+h|s+w+o{2,}s+h|wo{2,}ng|k+i{3,}n?g|ki+(?:r+i+)+r*i*k*|zz+t+|bzz+|f+s{2,}h+|t+s{3,}h*|cr+e+a+k+(?:s|ed|ing)?|sq+u+e+a+k+(?:s|ed|ing)?|s+i+z+l+e*(?:s|d|ing)?|f+l+i+c+k+(?:s|ed|ing)?|squirm|wriggle|squish|squelch|slither)$/i;
   if (words.length === 1 && !hasSfxPunct && !unambiguousSfxWord.test(words[0])) return null;
 
   const repeats = Math.min(4, Math.max(1, words.length));
@@ -185,10 +190,23 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
   if (allMatch(/^(?:huff|pant|wheeze|inhale|exhale)$/i)) return { kind: 'breath', repeats: Math.min(2, repeats) };
   if (allMatch(/^(?:badump|ba-dump|dugeun|throb)$/i)) return { kind: 'heartbeat', repeats: Math.min(3, Math.max(2, repeats)) };
 
-  // Korean "kugugugu" / "kururung" — SKIP if evil laugh context so TTS performs the laugh!
-  if (allMatch(/^(?:ku(?:gu)+g?u*n?g?|ku(?:ru)+r?u*n?g?|kug+u+n?g?|rumble|grumble)$/i)) {
+  // Korean "kugugu" / "kugugugu" / "kugugung" / "gugugu" / "kururung" — flexible repeat count!
+  // SKIP if evil laugh context so TTS performs the laugh!
+  if (allMatch(/^(?:k?u+(?:g+u+)+g*u*n*g*|k?u+(?:r+u+)+r*u*n*g*|kug+u+n*g*|rumble|grumble)$/i)) {
     if (LAUGH_CTX_RE.test(ctx)) return null;
     return { kind: 'rumble', repeats: 1 };
+  }
+
+  // Kuduk / kudukuduk / kudududuk / kudkud / kududk / gududuk (flexible crunch/grinding/rumble!)
+  if (allMatch(/^(?:[kg]+u+d+(?:[uk]*d+)*u*k*|[kg]udkud)$/i)) {
+    if (ICE_CTX_RE.test(ctx)) return { kind: 'ice', repeats: 1 };
+    if (EARTH_CTX_RE.test(ctx)) return { kind: 'rumble', repeats: 1 };
+    return { kind: 'crack', repeats: Math.min(3, repeats) };
+  }
+
+  // Sizzle / sizzling / fsssh / tsss / chiiiik (acid, fire, heat, steam, burning!)
+  if (allMatch(/^(?:s+i+z+l+(?:e|es|ed|ing)?|f+s{2,}h*|t+s{2,}z*h*|ch+i{3,}k*)$/i)) {
+    return { kind: 'sizzle', repeats: Math.min(2, repeats) };
   }
 
   // Thunder / explosion / kwang / kuwa kwang kwang / kwaang / kwagwagwang / tukwang
@@ -269,9 +287,10 @@ export function detectContextualSfx(rawText: string, surroundingContext = '', op
   }
   if (allMatch(/^(?:thwack|twang|fletch)$/i)) return { kind: 'arrow', repeats: Math.min(2, repeats) };
 
-  // Door / wood knock / creak
+  // Door / wood knock / creak (flexible repeated vowels: creak, creeak, creaaaak, creeeeak!)
   if (allMatch(/^(?:knock|rap)$/i)) return { kind: 'knock', repeats: Math.min(3, repeats) };
-  if (allMatch(/^(?:creak|squeak)$/i)) return { kind: 'creak', repeats: 1 };
+  if (allMatch(/^(?:cr+e+a+k+(?:s|ed|ing)?|sq+u+e+a+k+(?:s|ed|ing)?)$/i)) return { kind: 'creak', repeats: Math.min(2, repeats) };
+  if (allMatch(/^(?:flick(?:s|ed|ing)?|fl+i+c+k+)$/i)) return { kind: 'flick', repeats: Math.min(3, repeats) };
   if (allMatch(/^(?:slam)$/i)) return { kind: 'door_close', repeats: 1 };
   if (allMatch(/^(?:latch|unlatch)$/i)) return { kind: 'door_open', repeats: 1 };
 
@@ -589,16 +608,17 @@ export const SFX_CATALOG: SfxCatalogEntry[] = [
   { kind: 'hit_heavy', category: 'combat', label: 'Heavy Hit', triggers: 'thud, thump, bam, wham, pow, pukwak (punch/fist/kick)', contextNote: 'Used near combat blow keywords', files: SAMPLE_POOLS.hit_heavy },
   { kind: 'whoosh', category: 'combat', label: 'Whoosh', triggers: 'fwoosh, fwwoosh, whoosh, swoosh, swish, whiz, sururuk, hwirik, paat, flash', contextNote: 'Default air movement cue', files: SAMPLE_POOLS.whoosh },
   { kind: 'boom', category: 'combat', label: 'Boom (Layered)', triggers: 'boom, bang, kaboom, kugwagwang, kwagwagwang, kwak, kung, tukwang, crash, smash, blast, kwang (boom)', contextNote: 'Layers boom + debris + rumble', files: SAMPLE_POOLS.boom },
-  { kind: 'crack', category: 'combat', label: 'Crack / Crunch', triggers: 'crunch, chomp, crack, kwaduduk, clack/rattle (bone/teeth/wood)', files: SAMPLE_POOLS.crack },
+  { kind: 'crack', category: 'combat', label: 'Crack / Crunch / Kuduk', triggers: 'crunch, chomp, crack, kuduk, kudukuduk, kudududuk, kudkud, kwaduduk, clack/rattle (bone/teeth/wood)', files: SAMPLE_POOLS.crack },
   { kind: 'debris', category: 'combat', label: 'Debris', triggers: 'crumble, tumble, clatter', files: SAMPLE_POOLS.debris },
   { kind: 'thud', category: 'combat', label: 'Thud', triggers: 'thud, thump, stomp, bam, wham, pow, whomp', contextNote: 'Default when not heart/punch', files: SAMPLE_POOLS.thud },
 
   // Environment, Magic & Elements
-  { kind: 'rumble', category: 'elements', label: 'Rumble (Muffled Sub Drop)', triggers: 'kugugugu, kugugung, kururung, kugung, rumble, grumble', contextNote: 'Skipped near laugh/chuckle/cackle so TTS performs laughs', files: SAMPLE_POOLS.rumble },
+  { kind: 'rumble', category: 'elements', label: 'Rumble (Muffled Sub Drop)', triggers: 'kugugu, kugugugu, kugugung, gugugu, kururung, kugung, rumble, grumble, kuduk (earth)', contextNote: 'Flexible repeat matching; skipped near laugh/chuckle/cackle so TTS performs laughs', files: SAMPLE_POOLS.rumble },
   { kind: 'thunder', category: 'elements', label: 'Thunder (Layered)', triggers: 'kwarurung, kururung, thunder', contextNote: 'Layers lightning crack + thunder roll', files: SAMPLE_POOLS.thunder },
   { kind: 'lightning', category: 'elements', label: 'Lightning / Spark', triggers: 'crackle, kwajijik, kwachijik, chiii, zzt, bzz, zap, kiririk, whirr, buzz, paat/flash (bolt)', files: SAMPLE_POOLS.lightning },
   { kind: 'magic', category: 'elements', label: 'Magic / Summon', triggers: 'summon!, conjure!, enchant!, shimmer!, hum! (standalone cue)', files: SAMPLE_POOLS.magic },
   { kind: 'fire', category: 'elements', label: 'Fire / Flame', triggers: 'hwaruruk, hururuk, blaze, fwoosh/paat/flash (fire/flame)', files: SAMPLE_POOLS.fire },
+  { kind: 'sizzle', category: 'elements', label: 'Sizzle / Burn / Steam', triggers: 'sizzle, sizzling, fsssh, tsss, chiiiik', contextNote: 'Uses recorded fire/steam clips', files: SAMPLE_POOLS.sizzle },
   { kind: 'ice', category: 'elements', label: 'Ice Crack', triggers: 'freeze, frost, crackle/kwajijik/kwaduduk (ice/frost)', files: SAMPLE_POOLS.ice },
   { kind: 'rain', category: 'elements', label: 'Rain', triggers: 'pitter, patter, drizzle, rain', files: SAMPLE_POOLS.rain },
   { kind: 'wind', category: 'elements', label: 'Wind', triggers: 'howl, gust, breeze, shhh', files: SAMPLE_POOLS.wind },
@@ -616,13 +636,14 @@ export const SFX_CATALOG: SfxCatalogEntry[] = [
   { kind: 'knock', category: 'objects', label: 'Knock', triggers: 'knock, rap, clack/rattle (door/gate/wood)', contextNote: 'Also triggers inline "knock knock"', files: SAMPLE_POOLS.knock, previewRepeats: 2 },
   { kind: 'door_open', category: 'objects', label: 'Door Open', triggers: 'latch, unlatch', files: SAMPLE_POOLS.door_open },
   { kind: 'door_close', category: 'objects', label: 'Door Slam', triggers: 'slam', files: SAMPLE_POOLS.door_close },
-  { kind: 'creak', category: 'objects', label: 'Creak', triggers: 'creak, squeak', files: SAMPLE_POOLS.creak },
+  { kind: 'creak', category: 'objects', label: 'Creak', triggers: 'creak, creeak, creaaaak, creaking, squeak, squeeeak', files: SAMPLE_POOLS.creak },
   { kind: 'step', category: 'objects', label: 'Footstep (Wood)', triggers: 'step, steps, tap', files: SAMPLE_POOLS.step, previewRepeats: 2 },
   { kind: 'step_wet', category: 'objects', label: 'Footstep (Wet)', triggers: 'step, steps, tap (water/rain/mud/blood)', files: SAMPLE_POOLS.step_wet, previewRepeats: 2 },
   { kind: 'cloth', category: 'objects', label: 'Cloth / Robe', triggers: 'rustle, flutter, fwoosh/swish (robe/cloak/sleeve)', files: SAMPLE_POOLS.cloth },
   { kind: 'page', category: 'objects', label: 'Page Turn', triggers: 'flip, turn, rustle, flutter (page/book/scroll)', files: SAMPLE_POOLS.page },
   { kind: 'flap', category: 'objects', label: 'Wing Flap', triggers: 'flap, flaps', files: SAMPLE_POOLS.flap, previewRepeats: 2 },
   { kind: 'snap', category: 'objects', label: 'Snap / Click', triggers: 'snap, click, pop, clack/rattle (fallback)', files: SAMPLE_POOLS.snap },
+  { kind: 'flick', category: 'objects', label: 'Flick', triggers: 'flick, flick flick, flicks', contextNote: 'Crisp finger/talisman flick (snap_1.wav)', files: SAMPLE_POOLS.flick, previewRepeats: 2 },
   { kind: 'clap', category: 'objects', label: 'Clap / Slap', triggers: 'clap, slap, smack', contextNote: 'Also triggers inline "clap clap"', files: SAMPLE_POOLS.clap },
   { kind: 'rip', category: 'objects', label: 'Rip / Tear', triggers: 'rip, tear, shred, chwararak (fallback)', files: SAMPLE_POOLS.rip },
 
