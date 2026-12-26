@@ -6,12 +6,15 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Clock,
   Download,
+  Flame,
   Folder,
   FolderMinus,
   FolderPlus,
   GitMerge,
   Grid,
+  Headphones,
   Keyboard,
   Layers,
   Library,
@@ -29,7 +32,8 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import type { AppSettings, BookRecord, SeriesRecord, ShelfRecord } from '../types';
+import type { AppSettings, BookRecord, ReadingStatsRecord, SeriesRecord, ShelfRecord } from '../types';
+import { formatMinutesCompact, type DailyUsageState } from '../utils/dailyLimits';
 import type { AppSurfaceMeta, AppThemeMeta } from '../themes';
 import ThemePicker from './ThemePicker';
 import ConfirmModal from './ConfirmModal';
@@ -78,6 +82,10 @@ interface LibraryViewProps {
   onToggleQueue: (book: BookRecord, queued: boolean) => void;
   canInstallApp?: boolean;
   onInstallApp?: () => void;
+  allReadingStats?: ReadingStatsRecord[];
+  dailyUsage?: DailyUsageState;
+  readLimitReached?: boolean;
+  onReadLimitBlocked?: () => void;
 }
 
 type DisplayItem =
@@ -123,14 +131,19 @@ export default function LibraryView({
   onUpdateBookMeta,
   onToggleQueue,
   canInstallApp = false,
-  onInstallApp
+  onInstallApp,
+  allReadingStats = [],
+  dailyUsage,
+  readLimitReached = false,
+  onReadLimitBlocked
 }: LibraryViewProps) {
   const [libFilter, setLibFilter] = useState<'all' | 'reading' | 'unread' | 'finished'>('all');
   const [groupBySeries, setGroupBySeries] = useState(true);
   const [libViewMode, setLibViewMode] = useState<'grid' | 'list'>('grid');
   const [libSearchOpen, setLibSearchOpen] = useState(false);
   const [libSearchQuery, setLibSearchQuery] = useState('');
-  const [libSort, setLibSort] = useState<'recent' | 'title' | 'author'>('recent');
+  const [libSort, setLibSort] = useState<'recent' | 'title' | 'author' | 'added' | 'volumes' | 'chapters'>('recent');
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
   const [libDrawerOpen, setLibDrawerOpen] = useState(false);
   const [libMenuOpen, setLibMenuOpen] = useState(false);
   const [themePopoverOpen, setThemePopoverOpen] = useState(false);
@@ -283,9 +296,23 @@ export default function LibraryView({
         if (activeSeriesId) return (a.volumeNumber || 999) - (b.volumeNumber || 999);
         if (libSort === 'title') return a.title.localeCompare(b.title);
         if (libSort === 'author') return a.author.localeCompare(b.author);
+        if (libSort === 'added') return (b.addedAt || b.lastReadAt || 0) - (a.addedAt || a.lastReadAt || 0);
+        if (libSort === 'chapters') return (b.totalChapters || 0) - (a.totalChapters || 0);
         return (b.lastReadAt || 0) - (a.lastReadAt || 0);
       });
   }, [books, activeSeriesId, activeShelfId, shelves, libFilter, libSearchQuery, libSort]);
+
+  const homeStats = useMemo(() => {
+    let totalMs = 0;
+    let totalWords = 0;
+    let maxStreak = 0;
+    for (const st of allReadingStats) {
+      totalMs += st.totalReadingMs || 0;
+      totalWords += st.totalWordsRead || 0;
+      if ((st.streakDays || 0) > maxStreak) maxStreak = st.streakDays || 0;
+    }
+    return { totalMs, totalWords, maxStreak };
+  }, [allReadingStats]);
 
   const queuedBooks = useMemo(
     () => books.filter((b) => !!b.queuedAt).sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0)),
@@ -316,8 +343,25 @@ export default function LibraryView({
         items.push({ kind: 'book', book: b });
       }
     }
+    const itemChapters = (it: DisplayItem) =>
+      it.kind === 'series'
+        ? it.books.reduce((sum, bk) => sum + (bk.totalChapters || 0), 0)
+        : it.book.totalChapters || 0;
+    const itemVolumes = (it: DisplayItem) => (it.kind === 'series' ? it.books.length : 1);
+    const itemAdded = (it: DisplayItem) =>
+      it.kind === 'series'
+        ? Math.max(...it.books.map((bk) => bk.addedAt || bk.lastReadAt || 0))
+        : it.book.addedAt || it.book.lastReadAt || 0;
+    const itemTitle = (it: DisplayItem) => (it.kind === 'series' ? it.series.name : it.book.title);
+    const itemAuthor = (it: DisplayItem) => (it.kind === 'series' ? it.books[0]?.author || '' : it.book.author);
+
+    if (libSort === 'volumes') items.sort((a, b) => itemVolumes(b) - itemVolumes(a) || itemChapters(b) - itemChapters(a));
+    else if (libSort === 'chapters') items.sort((a, b) => itemChapters(b) - itemChapters(a));
+    else if (libSort === 'added') items.sort((a, b) => itemAdded(b) - itemAdded(a));
+    else if (libSort === 'title') items.sort((a, b) => itemTitle(a).localeCompare(itemTitle(b)));
+    else if (libSort === 'author') items.sort((a, b) => itemAuthor(a).localeCompare(itemAuthor(b)));
     return items;
-  }, [filteredBooks, groupBySeries, activeSeriesId, libViewMode, seriesList]);
+  }, [filteredBooks, groupBySeries, activeSeriesId, libViewMode, seriesList, libSort]);
 
   const safeFocusedIdx = Math.max(0, Math.min(focusedIdx, Math.max(0, libraryDisplayItems.length - 1)));
 
@@ -562,14 +606,24 @@ export default function LibraryView({
             </button>
           )}
           {!libSearchOpen && (
-            <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSeriesId(null);
+                setActiveShelfId(null);
+                setLibFilter('all');
+                setLibSearchQuery('');
+              }}
+              title="Go to Library Home"
+              className="flex items-center gap-2 min-w-0 rounded-lg px-1 py-0.5 hover:bg-[var(--chip-hover)] transition text-left"
+            >
               <img src="/icons/icon.svg" alt="" className="w-5 h-5 rounded-md shrink-0" />
               <div className="min-w-0">
                 <h1 className="text-[15px] font-semibold tracking-tight truncate leading-tight">
                   {activeHeaderTitle}
                 </h1>
               </div>
-            </div>
+            </button>
           )}
         </div>
 
@@ -648,14 +702,16 @@ export default function LibraryView({
               onClick={() => setGroupBySeries((g) => !g)}
               aria-label="Toggle group by series"
               aria-pressed={groupBySeries}
-              className={`p-2 rounded-xl transition hidden sm:inline-flex ${
-                groupBySeries
-                  ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'hover:bg-[var(--chip-hover)]'
-              }`}
-              title="Group by Series (G)"
+              className="relative p-2 rounded-xl hover:bg-[var(--chip-hover)] text-[var(--text)] transition hidden sm:inline-flex items-center justify-center"
+              title={`Group by Series (G) — currently ${groupBySeries ? 'ON' : 'OFF'}`}
             >
-              <Library className="w-[18px] h-[18px]" />
+              <Library className={`w-[18px] h-[18px] ${groupBySeries ? 'opacity-100' : 'opacity-45'}`} />
+              {groupBySeries && (
+                <span
+                  className="absolute bottom-1 w-1 h-1 rounded-full"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                />
+              )}
             </button>
           )}
           <button
@@ -914,23 +970,56 @@ export default function LibraryView({
                   >
                     <Play className="w-3.5 h-3.5 fill-current" /> Resume
                   </button>
-                  <button
-                    onClick={onImportClick}
-                    className="px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 transition"
-                  >
-                    <Upload className="w-3.5 h-3.5" /> Import EPUB
-                  </button>
-                  {onImportFolderClick && (
-                    <button
-                      onClick={onImportFolderClick}
-                      className="px-3 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--chip-bg)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 transition"
-                      title="Import all .epub files inside a folder"
-                    >
-                      <FolderPlus className="w-3.5 h-3.5" /> Folder
-                    </button>
-                  )}
                 </div>
               </div>
+            </div>
+          </section>
+        )}
+
+        {/* Sleek Home Screen Reading Stats Strip */}
+        {!activeSeriesId && !activeShelfId && books.length > 0 && (
+          <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] font-medium">Streak</p>
+                <p className="text-sm font-semibold font-mono mt-0.5">{homeStats.maxStreak}d</p>
+              </div>
+              <Flame className="w-4 h-4 text-[var(--text-dim)] shrink-0" />
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] font-medium">Read Today</p>
+                <p className="text-sm font-semibold font-mono mt-0.5">
+                  {formatMinutesCompact(dailyUsage?.readMs || 0)}
+                  {(appSettings.dailyReadLimitMin || 0) > 0 && (
+                    <span className="text-[10px] font-normal text-[var(--text-dim)]"> / {appSettings.dailyReadLimitMin}m</span>
+                  )}
+                </p>
+              </div>
+              <Clock className="w-4 h-4 text-[var(--text-dim)] shrink-0" />
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] font-medium">Audio Today</p>
+                <p className="text-sm font-semibold font-mono mt-0.5">
+                  {formatMinutesCompact(dailyUsage?.audioMs || 0)}
+                  {(appSettings.dailyAudioLimitMin || 0) > 0 && (
+                    <span className="text-[10px] font-normal text-[var(--text-dim)]"> / {appSettings.dailyAudioLimitMin}m</span>
+                  )}
+                </p>
+              </div>
+              <Headphones className="w-4 h-4 text-[var(--text-dim)] shrink-0" />
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] font-medium">Total Read</p>
+                <p className="text-sm font-semibold font-mono mt-0.5">
+                  {homeStats.totalWords >= 1000
+                    ? `${(homeStats.totalWords / 1000).toFixed(1)}k w`
+                    : `${homeStats.totalWords} w`}
+                </p>
+              </div>
+              <BookOpen className="w-4 h-4 text-[var(--text-dim)] shrink-0" />
             </div>
           </section>
         )}
@@ -1086,16 +1175,72 @@ export default function LibraryView({
               </div>
             ) : null}
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                onClick={() =>
-                  setLibSort((s) => (s === 'recent' ? 'title' : s === 'title' ? 'author' : 'recent'))
-                }
-                className="px-3 py-1.5 rounded-xl ar-pill text-xs font-medium capitalize hidden sm:inline-flex items-center gap-1.5"
-                title="Change sort order"
-              >
-                <Layers className="w-3.5 h-3.5" /> {libSort}
-              </button>
+            <div className="flex items-center gap-1.5 shrink-0 relative">
+              <div className="relative hidden sm:inline-flex">
+                <Layers className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-dim)] pointer-events-none" />
+                <select
+                  aria-label="Sort library"
+                  value={libSort}
+                  onChange={(e) => setLibSort(e.target.value as typeof libSort)}
+                  className="pl-8 pr-3 py-1.5 rounded-xl ar-pill text-xs font-medium outline-none cursor-pointer bg-[var(--surface)]"
+                >
+                  <option value="recent">Recent</option>
+                  <option value="title">A–Z</option>
+                  <option value="author">Author</option>
+                  <option value="added">Date Added</option>
+                  <option value="volumes">Most Volumes</option>
+                  <option value="chapters">Most Chapters</option>
+                </select>
+              </div>
+              <div className="relative hidden sm:inline-flex">
+                <button
+                  type="button"
+                  onClick={() => setImportMenuOpen((v) => !v)}
+                  className="px-3 py-1.5 rounded-xl ar-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5" /> Import <ChevronDown className="w-3 h-3 opacity-80" />
+                </button>
+                {importMenuOpen && (
+                  <div
+                    className="fixed sm:absolute right-0 top-10 w-64 p-2 rounded-2xl ar-surface-elevated z-50 text-xs space-y-1"
+                    onMouseLeave={() => setImportMenuOpen(false)}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportMenuOpen(false);
+                        onImportClick();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-[var(--chip-hover)] text-left flex items-center gap-2.5"
+                    >
+                      <Upload className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <div>
+                        <p className="font-medium">Select EPUB Files</p>
+                        <p className="text-[10px] text-[var(--text-dim)]">Pick one or multiple .epub files</p>
+                      </div>
+                    </button>
+                    {onImportFolderClick && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImportMenuOpen(false);
+                          onImportFolderClick();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-[var(--chip-hover)] text-left flex items-center gap-2.5"
+                      >
+                        <FolderPlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <div>
+                          <p className="font-medium">Select Folder</p>
+                          <p className="text-[10px] text-[var(--text-dim)]">Auto-groups subfolders into series &amp; seasons</p>
+                        </div>
+                      </button>
+                    )}
+                    <p className="px-3 pt-1.5 pb-1 text-[10px] leading-snug text-[var(--text-dim)] border-t border-[var(--border)]">
+                      Tip: Drag &amp; drop <strong>multiple folders + EPUB files together</strong> anywhere on this page to import everything at once.
+                    </p>
+                  </div>
+                )}
+              </div>
               <div className="flex items-center p-0.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--border)]">
                 <button
                   onClick={() => setLibViewMode('grid')}
@@ -1120,14 +1265,6 @@ export default function LibraryView({
                   <List className="w-3.5 h-3.5" />
                 </button>
               </div>
-              {!heroBook && (
-                <button
-                  onClick={onImportClick}
-                  className="px-3.5 py-1.5 rounded-xl ar-btn-accent text-xs font-semibold hidden sm:inline-flex items-center gap-1.5"
-                >
-                  <Upload className="w-3.5 h-3.5" /> Import EPUB
-                </button>
-              )}
             </div>
           </div>
 
@@ -1624,7 +1761,13 @@ export default function LibraryView({
                     }}
                     draggable={!multiSelect}
                     onFocus={() => setFocusedIdx(idx)}
-                    onClick={() => setActiveSeriesId(item.series.id)}
+                    onClick={() => {
+                      if (readLimitReached && onReadLimitBlocked) {
+                        onReadLimitBlocked();
+                        return;
+                      }
+                      setActiveSeriesId(item.series.id);
+                    }}
                     onContextMenu={(e) => openContextMenu(e, { kind: 'series', series: item.series })}
                     onTouchStart={(e) => startLongPress(e, { kind: 'series', series: item.series })}
                     onTouchMove={cancelLongPress}

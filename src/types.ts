@@ -29,6 +29,7 @@ export interface BookRecord {
   status: 'unread' | 'reading' | 'finished';
   shelfIds: string[];
   lastReadAt: number;
+  addedAt?: number;
   sizeBytes: number;
   storageBackend?: 'opfs' | 'idb' | 'demo';
   povMode?: 'auto' | 'first' | 'third';
@@ -331,6 +332,8 @@ export interface AppSettings {
   autoPageTurnWithTts: boolean;
   dailyGoalMinutes?: number;
   dailyGoalChapters?: number;
+  dailyReadLimitMin?: number;
+  dailyAudioLimitMin?: number;
   autoAdvanceVolume?: boolean;
 }
 

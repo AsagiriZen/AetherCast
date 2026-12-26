@@ -66,6 +66,12 @@ import {
   resetGeminiTtsUsage,
   type GeminiTtsDailyUsage
 } from '../audio/geminiUsage';
+import {
+  formatMinutesCompact,
+  getLocalDateKey,
+  getTimeUntilLocalMidnight,
+  loadDailyUsage
+} from '../utils/dailyLimits';
 
 interface SettingsViewProps {
   onBack: () => void;
@@ -1930,9 +1936,9 @@ export default function SettingsView({
                         </div>
                       ) : null}
 
-                      {/* Daily Reading Goal (Minutes + Chapters + Session Timer) */}
+                      {/* Daily Reading Goal & Time Limits (local timezone midnight reset!) */}
                       {(() => {
-                        const todayKey = new Date().toISOString().slice(0, 10);
+                        const todayKey = getLocalDateKey();
                         const todayWords = readingStats?.dailyWords?.[todayKey] || 0;
                         const todayMin = Math.round(todayWords / 220);
                         const goalMin = appSettings.dailyGoalMinutes ?? 30;
@@ -1941,6 +1947,9 @@ export default function SettingsView({
                         const goalCh = appSettings.dailyGoalChapters ?? 0;
                         const chPct = goalCh > 0 ? Math.min(100, Math.round((todayCh / goalCh) * 100)) : 0;
                         const sessionMin = Math.round((typeof performance !== 'undefined' ? performance.now() : 0) / 60000);
+                        const dailyUsage = loadDailyUsage();
+                        const readLimit = appSettings.dailyReadLimitMin ?? 0;
+                        const audioLimit = appSettings.dailyAudioLimitMin ?? 0;
                         return (
                           <div className="pt-2.5 border-t border-[var(--border)] space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2009,6 +2018,67 @@ export default function SettingsView({
                                 </div>
                               </div>
                             )}
+
+                            {/* Hard Daily Time Limits (Reading + Audiobook — resets local midnight) */}
+                            <div className="pt-2.5 border-t border-[var(--border)] space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-medium text-xs">Daily Time Limits (Hard Lock)</span>
+                                <span className="text-[10px] font-mono text-[var(--text-dim)]">
+                                  Resets in {getTimeUntilLocalMidnight()} (local)
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-[var(--text-dim)] leading-relaxed">
+                                Set <code className="font-mono">0</code> for unlimited. When reached, reading locks books/series until local midnight; audiobook limit pauses TTS playback separately.
+                              </p>
+                              <div className="grid sm:grid-cols-2 gap-2.5">
+                                <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/60 px-2.5 py-1.5">
+                                  <span className="text-[11px] text-[var(--text-muted)]">Reading limit (min)</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={720}
+                                    step={5}
+                                    aria-label="Daily reading time limit in minutes"
+                                    value={readLimit}
+                                    onChange={(e) =>
+                                      setAppSettings((s) => ({
+                                        ...s,
+                                        dailyReadLimitMin: Math.max(0, Math.min(720, Number(e.target.value) || 0))
+                                      }))
+                                    }
+                                    className="w-16 rounded-md bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[11px] font-mono outline-none text-right"
+                                  />
+                                </label>
+                                <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/60 px-2.5 py-1.5">
+                                  <span className="text-[11px] text-[var(--text-muted)]">Audiobook limit (min)</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={720}
+                                    step={5}
+                                    aria-label="Daily audiobook listening limit in minutes"
+                                    value={audioLimit}
+                                    onChange={(e) =>
+                                      setAppSettings((s) => ({
+                                        ...s,
+                                        dailyAudioLimitMin: Math.max(0, Math.min(720, Number(e.target.value) || 0))
+                                      }))
+                                    }
+                                    className="w-16 rounded-md bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[11px] font-mono outline-none text-right"
+                                  />
+                                </label>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-[var(--text-dim)]">
+                                <span>
+                                  Read today: <strong className="text-[var(--text)]">{formatMinutesCompact(dailyUsage.readMs)}</strong>
+                                  {readLimit > 0 ? ` / ${readLimit}m` : ''}
+                                </span>
+                                <span>
+                                  Audio today: <strong className="text-[var(--text)]">{formatMinutesCompact(dailyUsage.audioMs)}</strong>
+                                  {audioLimit > 0 ? ` / ${audioLimit}m` : ''}
+                                </span>
+                              </div>
+                            </div>
                           </div>
                         );
                       })()}

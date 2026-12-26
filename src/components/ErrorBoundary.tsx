@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { isChunkLoadError, triggerOneShotReload } from '../utils/lazyRetry';
 
 interface Props {
   children: ReactNode;
@@ -19,6 +20,9 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('AetherCast ErrorBoundary caught:', error, info);
+    if (isChunkLoadError(error)) {
+      triggerOneShotReload();
+    }
   }
 
   render() {
@@ -31,9 +35,13 @@ export default class ErrorBoundary extends Component<Props, State> {
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div className="space-y-1.5">
-            <h1 className="text-base font-semibold">Something went wrong</h1>
+            <h1 className="text-base font-semibold">
+              {isChunkLoadError(this.state.message) ? 'Update Available' : 'Something went wrong'}
+            </h1>
             <p className="text-xs text-[var(--text-muted,#a1a1aa)] leading-relaxed break-words">
-              {this.state.message}
+              {isChunkLoadError(this.state.message)
+                ? 'A newer version of AetherCast was deployed. Reload once to load the latest files.'
+                : this.state.message}
             </p>
             <p className="text-[11px] text-[var(--text-dim,#71717a)]">
               Your books, casts, and cached audio remain safely stored in your browser.

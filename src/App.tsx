@@ -67,14 +67,22 @@ import {
 } from './utils/aiBundle';
 import { getBookProfile, saveBookProfile } from './utils/bookProfiles';
 import { decryptApiKeysJson, encryptApiKeysJson, type EncryptedPayload } from './utils/cryptoBackup';
+import { lazyWithRetry } from './utils/lazyRetry';
+import {
+  getLocalDateKey,
+  loadDailyUsage,
+  saveDailyUsage,
+  type DailyUsageState
+} from './utils/dailyLimits';
 const ONBOARDING_STORAGE_KEY = 'aether_onboarding_seen_v1';
-const ReaderView = lazy(() => import('./components/ReaderView'));
-const SettingsView = lazy(() => import('./components/SettingsView'));
-const ShortcutsModal = lazy(() => import('./components/ShortcutsModal'));
-const OnboardingModal = lazy(() => import('./components/OnboardingModal'));
-const BundleDiffModal = lazy(() => import('./components/BundleDiffModal'));
-const DuplicateEpubModal = lazy(() => import('./components/DuplicateEpubModal'));
-const PassphraseModal = lazy(() => import('./components/PassphraseModal'));
+const ReaderView = lazyWithRetry(() => import('./components/ReaderView'));
+const SettingsView = lazyWithRetry(() => import('./components/SettingsView'));
+const ShortcutsModal = lazyWithRetry(() => import('./components/ShortcutsModal'));
+const OnboardingModal = lazyWithRetry(() => import('./components/OnboardingModal'));
+const BundleDiffModal = lazyWithRetry(() => import('./components/BundleDiffModal'));
+const DuplicateEpubModal = lazyWithRetry(() => import('./components/DuplicateEpubModal'));
+const PassphraseModal = lazyWithRetry(() => import('./components/PassphraseModal'));
+const DailyLimitModal = lazyWithRetry(() => import('./components/DailyLimitModal'));
 import {
   disposeFoliateHandle,
   getCachedParsedChapter,
@@ -239,6 +247,9 @@ export default function App() {
   const [passphrasePrompt, setPassphrasePrompt] = useState<{
     resolve: (pass: string | null) => void;
   } | null>(null);
+  const [dailyUsage, setDailyUsage] = useState<DailyUsageState>(() => loadDailyUsage());
+  const [limitModalKind, setLimitModalKind] = useState<'read' | 'audio' | null>(null);
+  const [allReadingStats, setAllReadingStats] = useState<ReadingStatsRecord[]>([]);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -683,7 +694,7 @@ export default function App() {
       (sum, s) => sum + (s.text ? s.text.split(/\s+/).filter(Boolean).length : 0),
       0
     );
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalDateKey();
     const iv = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       setReadingStats((prev) => {
@@ -717,11 +728,56 @@ export default function App() {
           }
         };
         db.readingStats.put(next).catch(() => {});
+        setAllReadingStats((list) => {
+          const idx = list.findIndex((x) => x.bookId === bookId);
+          if (idx < 0) return [...list, next];
+          const copy = [...list];
+          copy[idx] = next;
+          return copy;
+        });
         return next;
       });
     }, 20000);
     return () => clearInterval(iv);
   }, [view, activeBook?.bookId, chapterSegments]);
+
+  // Separate Daily Reading & Audiobook Time Limit Enforcement (resets local midnight!)
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      const today = getLocalDateKey();
+      const readingTick = view === 'reader' && !ttsPlaying && document.visibilityState === 'visible';
+      const audioTick = ttsPlaying;
+
+      setDailyUsage((prev) => {
+        const base: DailyUsageState = prev.dateKey === today ? prev : { dateKey: today, readMs: 0, audioMs: 0 };
+        if (!readingTick && !audioTick && prev.dateKey === today) return prev;
+        const next: DailyUsageState = {
+          dateKey: today,
+          readMs: base.readMs + (readingTick ? 5000 : 0),
+          audioMs: base.audioMs + (audioTick ? 5000 : 0)
+        };
+        saveDailyUsage(next);
+
+        const readLimitMs = (appSettings.dailyReadLimitMin || 0) * 60000;
+        const audioLimitMs = (appSettings.dailyAudioLimitMin || 0) * 60000;
+
+        if (audioLimitMs > 0 && audioTick && next.audioMs >= audioLimitMs) {
+          ttsEngineRef.current?.stop(false);
+          setLimitModalKind('audio');
+        } else if (readLimitMs > 0 && readingTick && next.readMs >= readLimitMs) {
+          ttsEngineRef.current?.stop(true);
+          setTtsActive(false);
+          setTtsPlaying(false);
+          setActiveSeriesId(null);
+          setActiveShelfId(null);
+          setView('library');
+          setLimitModalKind('read');
+        }
+        return next;
+      });
+    }, 5000);
+    return () => clearInterval(iv);
+  }, [view, ttsPlaying, appSettings.dailyReadLimitMin, appSettings.dailyAudioLimitMin]);
 
   const clearBlobUrls = useCallback(() => {
     for (const url of blobUrlCacheRef.current.values()) {
@@ -762,6 +818,7 @@ export default function App() {
         setSeriesList(loadedSeries);
         const sorted = loadedBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0));
         setBooks(sorted);
+        db.readingStats.toArray().then(setAllReadingStats).catch(() => {});
 
         const initRoute = initialRouteRef.current;
         if (initRoute.view === 'reader' && initRoute.bookId) {
@@ -965,6 +1022,7 @@ export default function App() {
           status: existingOld?.status || 'unread',
           shelfIds: existingOld?.shelfIds || [],
           lastReadAt: Date.now() + i,
+          addedAt: existingOld?.addedAt || Date.now() + i,
           sizeBytes: file.size,
           storageBackend: saved.storage
         };
@@ -1404,6 +1462,13 @@ export default function App() {
 
   // Open Book (auto-applies matching curated cast preset if cast is empty)
   const openBook = async (book: BookRecord) => {
+    const readLimitMs = (appSettings.dailyReadLimitMin || 0) * 60000;
+    const curDaily = loadDailyUsage();
+    if (readLimitMs > 0 && curDaily.readMs >= readLimitMs) {
+      setDailyUsage(curDaily);
+      setLimitModalKind('read');
+      return;
+    }
     await flushPendingPositionSave();
     ttsEngineRef.current?.stop(true);
     setTtsActive(false);
@@ -1823,6 +1888,13 @@ export default function App() {
   const handleStartTts = useCallback(
     (fromIdx = 0) => {
       if (!activeBook) return;
+      const audioLimitMs = (appSettings.dailyAudioLimitMin || 0) * 60000;
+      const curDaily = loadDailyUsage();
+      if (audioLimitMs > 0 && curDaily.audioMs >= audioLimitMs) {
+        setDailyUsage(curDaily);
+        setLimitModalKind('audio');
+        return;
+      }
       // Resume narration chapter when paused on another browsed chapter with explicit -1 sentinel
       const useActive = fromIdx >= 0;
       const targetSegs = useActive ? chapterSegments : narrationSegments;
@@ -1835,7 +1907,7 @@ export default function App() {
       setNarrationSegments(targetSegs);
       ttsEngineRef.current?.start(activeBook.bookId, targetCh, targetSegs, startAt);
     },
-    [activeBook, chapterIndex, chapterSegments, narrationChapterIndex, narrationSegments, activeSegmentIdx]
+    [activeBook, appSettings.dailyAudioLimitMin, chapterIndex, chapterSegments, narrationChapterIndex, narrationSegments, activeSegmentIdx]
   );
 
   const handleStopTts = useCallback((closePanel = false) => {
@@ -3196,6 +3268,14 @@ export default function App() {
           onRemoveSeriesFromShelf={handleRemoveSeriesFromShelf}
           onUpdateBookMeta={handleUpdateBookMeta}
           onToggleQueue={handleToggleQueue}
+          allReadingStats={allReadingStats}
+          dailyUsage={dailyUsage}
+          readLimitReached={
+            (appSettings.dailyReadLimitMin || 0) > 0 &&
+            dailyUsage.dateKey === getLocalDateKey() &&
+            dailyUsage.readMs >= (appSettings.dailyReadLimitMin || 0) * 60000
+          }
+          onReadLimitBlocked={() => setLimitModalKind('read')}
           canInstallApp={canInstallPwa}
           onInstallApp={async () => {
             const outcome = await promptPwaInstall();
@@ -3415,6 +3495,21 @@ export default function App() {
           <PassphraseModal
             open={!!passphrasePrompt}
             onSubmit={(val) => passphrasePrompt.resolve(val)}
+          />
+        </Suspense>
+      )}
+      {limitModalKind && (
+        <Suspense fallback={null}>
+          <DailyLimitModal
+            kind={limitModalKind}
+            limitMin={limitModalKind === 'audio' ? (appSettings.dailyAudioLimitMin || 0) : (appSettings.dailyReadLimitMin || 0)}
+            onClose={() => setLimitModalKind(null)}
+            onOpenSettings={() => {
+              setLimitModalKind(null);
+              setSettingsTab('storage');
+              setPreviousView('library');
+              setView('settings');
+            }}
           />
         </Suspense>
       )}

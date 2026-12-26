@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'aethercast-shell-v14';
-const ASSET_CACHE = 'aethercast-assets-v14';
+const SHELL_CACHE = 'aethercast-shell-v15';
+const ASSET_CACHE = 'aethercast-assets-v15';
 const SHELL_URLS = [
   '/',
   '/index.html',
@@ -34,10 +34,10 @@ self.addEventListener('fetch', (event) => {
   // Only handle same-origin requests (never cache cloud LLM/TTS API calls)
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first so updates arrive online, offline fallback to cached shell
+  // Navigation requests: network-first with no-cache so updated deployments never reference stale chunk hashes
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
