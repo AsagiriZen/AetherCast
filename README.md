@@ -88,9 +88,9 @@
 - **BYOK free LLM providers** (Google AI Studio Gemini, Groq, OpenRouter) stored strictly in `localStorage`, plus a deterministic local JS heuristic fallback for offline use.
 - **Smart Dialogue & Quote Parsing**:
   - **Multi-paragraph quote tracking** (`“…”`, `"…"`, `「…」`, `『…』`) so unclosed opening quotes stay tagged as dialogue across paragraph breaks.
-  - **Voice-cue & action-beat attribution** (`with a seductive voice…`, `Jinlu Yeon-cheon strokes Cheongmun Jung-jin’s body…`), present-tense object filtering, and unlisted speaker discovery.
+  - **Voice-cue & action-beat attribution** (`with a soft voice…`, character action beats before unattributed quotes), present-tense object filtering, and unlisted speaker discovery.
   - **Narrator-merge isolation**: merging the Narrator with the 1st-person MC only maps prose narration (`!isDialogue`) and internal thoughts (`mode === 't'`) — never hijacking unattributed spoken dialogue.
-  - **RToC curated preset auto-upgrade** (`preset-rtoc-v8`) appends newly curated characters (including `Jinlu Yeon-cheon` & `Makli Hwang-cheon`) into existing books without overwriting user edits.
+  - **Automatic cast preset updates**: appends newly added preset characters into existing books and refreshes outdated script tags without overwriting user edits.
 - **Built for 1,000+ chapter web novels**: Rolling 10-chapter batches, 1 chapter per API call, polite pacing + exponential backoff on HTTP 429, index-only JSON Schema tagging, sliding cast window, `sceneCast` + `activePartner` memory, and `ACTIVE_PAIR` cross-chapter tracking.
 - **External AI Full-Book Script Builder (`.zip` / `.json` / `.json.gz`)**:
   - One-click **Copy Full-EPUB Prompt** pre-filled with title, author, chapter list, live 30 Gemini / 28 Kokoro / 26 Phonon voice catalogs, 18 ambient scenes, SFX kinds, POV/narrator merge rules, **per-character `actingProfile`**, **per-chapter `chapterEmotions`**, and chunking instructions asking the chatbot to output **numbered parts in a single downloadable `.zip`**.
