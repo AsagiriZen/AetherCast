@@ -24,6 +24,7 @@ import {
   estimateSpeechWeight,
   findSilenceSplitPoints,
   modeToGeminiStyle,
+  remapRebuiltTailGroup,
   sanitizeAndFadePcm,
   type MergedPlaybackGroup,
   type MergedSubSegment
@@ -3562,34 +3563,17 @@ export class FullCastAudioEngine {
           allowMulti,
           isolateSfx,
           grpOpts
-        ).map((g) => {
-          const origIndices = g.segmentIndices.map((localIdx) => tailIndices[localIdx]);
-          const origSubs = g.subSegments.map((s) => {
-            const origIdx = tailIndices[s.segmentIndex];
-            return {
-              ...s,
-              segmentIndex: origIdx,
-              segmentId: segments[origIdx]?.segmentId || s.segmentId
-            };
-          });
-          return {
-            ...g,
-            segmentIndices: origIndices,
-            subSegments: origSubs,
-            primarySegmentIndex: tailIndices[g.primarySegmentIndex] ?? origIndices[0]
-          };
-        });
+        ).map((g) => remapRebuiltTailGroup(g, tailIndices, segments));
         rawGroups.splice(hitIdx, 1, ...rebuiltTail);
         rawGroups.forEach((g, idx) => { g.groupIndex = idx; });
       }
     }
     this.groups = rawGroups;
 
-    const targetGroupIdx = Math.max(
-      0,
-      this.groups.findIndex((g) => g.segmentIndices.includes(fromSegmentIndex))
-    );
-    this.nextGroupToSchedule = targetGroupIdx >= 0 ? targetGroupIdx : 0;
+    const exactGroupIdx = this.groups.findIndex((g) => g.segmentIndices.includes(fromSegmentIndex));
+    const nextGroupIdx = this.groups.findIndex((g) => g.segmentIndices.some((idx) => idx >= fromSegmentIndex));
+    const targetGroupIdx = exactGroupIdx >= 0 ? exactGroupIdx : nextGroupIdx >= 0 ? nextGroupIdx : 0;
+    this.nextGroupToSchedule = targetGroupIdx;
     this.currentGroupIdx = this.nextGroupToSchedule;
     this.lastEmittedSegIdx = fromSegmentIndex;
     this.lastMidAmbientCheckSeg = -999;
@@ -3665,15 +3649,49 @@ export class FullCastAudioEngine {
       // Fallback gracefully to direct HTMLAudioElement output
     }
 
-    // Seek to matching segment timestamp if resuming mid-chapter
-    const startTs = timestamps.find((t) => t.segmentIndex >= fromSegmentIndex) || timestamps[0];
-    if (startTs && startTs.startMs > 0) {
-      audio.currentTime = startTs.startMs / 1000;
+    // Seek to matching segment timestamp if resuming mid-chapter.
+    // If cached audio doesn't cover fromSegmentIndex, fall back to live synthesis instead of jumping to segment 0!
+    const startTs = timestamps.find((t) => t.segmentIndex >= fromSegmentIndex);
+    if (fromSegmentIndex > 0 && !startTs) {
+      this.cleanupCachedAudio();
+      this.startKeepAlive();
+      this.pumpTimeline(token);
+      return;
+    }
+    const targetSec = startTs && startTs.startMs > 0 ? startTs.startMs / 1000 : 0;
+    let seekPending = targetSec > 0;
+    const applyStartSeek = () => {
+      if (token !== this.runToken || !this.cachedAudioEl || targetSec <= 0) return;
+      try {
+        this.cachedAudioEl.currentTime = targetSec;
+      } catch {
+        // Retry once metadata loads
+      }
+    };
+    if (targetSec > 0) {
+      audio.addEventListener('seeked', () => {
+        if (token !== this.runToken) return;
+        seekPending = false;
+        syncCachedTime();
+      }, { once: true });
+      if (audio.readyState >= 1) {
+        applyStartSeek();
+      } else {
+        audio.addEventListener('loadedmetadata', applyStartSeek, { once: true });
+      }
     }
 
     let lastEmitted = -1;
     const syncCachedTime = () => {
       if (token !== this.runToken || !this.playing || !this.cachedAudioEl) return;
+      if (audio.readyState < 1 || audio.seeking) return;
+      if (seekPending) {
+        if (Math.abs(audio.currentTime - targetSec) < 0.35) {
+          seekPending = false;
+        } else {
+          return;
+        }
+      }
       const ms = this.cachedAudioEl.currentTime * 1000;
       let match = timestamps[0];
       for (const ts of timestamps) {

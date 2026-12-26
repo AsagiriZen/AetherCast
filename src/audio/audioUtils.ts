@@ -1,11 +1,11 @@
 import type { CharacterRecord, TextSegment } from '../types';
-import { detectContextualSfx, type SfxMatch, type SfxOptions } from './sfxEngine';
+import { detectContextualSfx, type SfxMatch, type SfxOptions } from './sfxEngine.ts';
 import {
   GEMINI_VOICE_CATALOG,
   KOKORO_VOICE_CATALOG,
   PHONON_VOICE_CATALOG,
   type VoiceProfile
-} from './voiceCatalog';
+} from './voiceCatalog.ts';
 
 export interface VoiceOption {
   id: string;
@@ -801,6 +801,40 @@ export function buildMergedPlaybackGroups(
     g.subSegments = computeSubSegments(g.segmentIndices, segments);
   }
   return groups;
+}
+
+// Remap a group rebuilt from a mid-chapter tail slice back to original chapter segment indices.
+// Ensures Smart Splice embeddedItems, subSegments, segmentIndices, and primarySegmentIndex all
+// preserve global indices so playback never jumps back to segment 0!
+export function remapRebuiltTailGroup(
+  group: MergedPlaybackGroup,
+  tailIndices: number[],
+  segments: Pick<TextSegment, 'segmentId'>[]
+): MergedPlaybackGroup {
+  const origIndices = group.segmentIndices.map((localIdx) => tailIndices[localIdx] ?? localIdx);
+  const origSubs = group.subSegments.map((s) => {
+    const origIdx = tailIndices[s.segmentIndex] ?? s.segmentIndex;
+    return {
+      ...s,
+      segmentIndex: origIdx,
+      segmentId: segments[origIdx]?.segmentId || s.segmentId
+    };
+  });
+  const origEmbedded = group.embeddedItems?.map((it) => {
+    const origIdx = tailIndices[it.segmentIndex] ?? it.segmentIndex;
+    return {
+      ...it,
+      segmentIndex: origIdx,
+      segmentId: segments[origIdx]?.segmentId || it.segmentId
+    };
+  });
+  return {
+    ...group,
+    segmentIndices: origIndices,
+    subSegments: origSubs,
+    embeddedItems: origEmbedded,
+    primarySegmentIndex: tailIndices[group.primarySegmentIndex] ?? origIndices[0] ?? 0
+  };
 }
 
 // Context-aware expressive acting direction for Gemini Native AI TTS (zero extra API calls!)

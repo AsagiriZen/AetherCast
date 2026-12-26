@@ -1226,6 +1226,36 @@ export default function ReaderView({
     return () => el.removeEventListener('scroll', onScroll);
   }, [isSpreadMode, currentSpread, totalSpreads, chapterIndex, chapterLoading, ttsActive]);
 
+  const getFirstVisibleSegmentIndex = useCallback((): number => {
+    if (!chapterSegments.length) return 0;
+    if (isSpreadMode && spreadFrameRef.current) {
+      const frameRect = spreadFrameRef.current.getBoundingClientRect();
+      for (let i = 0; i < chapterSegments.length; i++) {
+        const el = document.getElementById(`seg_${chapterSegments[i].segmentId}`);
+        if (!el) continue;
+        const r = el.getClientRects()[0] || el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (r.right > frameRect.left + 8 && r.left < frameRect.right - 8) {
+          return i;
+        }
+      }
+      return 0;
+    }
+    if (readerScrollRef.current) {
+      const cRect = readerScrollRef.current.getBoundingClientRect();
+      for (let i = 0; i < chapterSegments.length; i++) {
+        const el = document.getElementById(`seg_${chapterSegments[i].segmentId}`);
+        if (!el) continue;
+        const r = el.getClientRects()[0] || el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (r.bottom > cRect.top + 8 && r.top < cRect.bottom) {
+          return i;
+        }
+      }
+    }
+    return 0;
+  }, [chapterSegments, isSpreadMode]);
+
   // Full Reader Keyboard Navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1357,7 +1387,7 @@ export default function ReaderView({
         if (ttsPlaying) onStopTts(false);
         else {
           setFollowNarration(true);
-          onStartTts(ttsActive ? (chapterIndex === narrationChapterIndex ? activeSegmentIdx : -1) : 0);
+          onStartTts(ttsActive ? (chapterIndex === narrationChapterIndex ? activeSegmentIdx : -1) : getFirstVisibleSegmentIndex());
         }
       } else if (e.key === 'r' || e.key === 'R') {
         if (ttsActive) {
@@ -1449,7 +1479,7 @@ export default function ReaderView({
   }, [
     aaOpen, activeBook.totalChapters, activeFootnote, activeSegmentIdx, ambientOpen, autoScrollActive,
     castDrawerOpen, chapterIndex, currentSpread, customThemeModalOpen, diagOpen, editingSegment,
-    fixSpeakerOpen, focusOverlayOpen, goNextPageOrChapter, goPrevPageOrChapter, inBookSearchOpen, isSpreadMode, lightboxImg,
+    fixSpeakerOpen, focusOverlayOpen, getFirstVisibleSegmentIndex, goNextPageOrChapter, goPrevPageOrChapter, inBookSearchOpen, isSpreadMode, lightboxImg,
     narrationChapterIndex, navDrawerOpen, onAddBookmark, onAmbientChange, onBackToLibrary, onJumpToNarration,
     onLiveSpeedChange, onOpenSettings, onSetSleepTimer, onShowToast, onStartTts,
     onStopTts, overflowMenuOpen, selectionPopover, setChapterIndex, setDisplaySettings,
@@ -1604,6 +1634,7 @@ export default function ReaderView({
 
   const handleSegmentDoubleClick = useCallback(
     (seg: IndexedSegment) => {
+      setFollowNarration(true);
       onStartTts(seg.flatIdx);
     },
     [onStartTts]
@@ -1850,7 +1881,10 @@ export default function ReaderView({
           <button
             onClick={() => {
               if (ttsPlaying) onStopTts(false);
-              else onStartTts(ttsActive ? activeSegmentIdx : 0);
+              else {
+                setFollowNarration(true);
+                onStartTts(ttsActive ? activeSegmentIdx : getFirstVisibleSegmentIndex());
+              }
             }}
             aria-label={ttsPlaying ? 'Pause read aloud' : 'Start full-cast audio'}
             title="Full-Cast Audio (P)"
