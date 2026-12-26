@@ -37,17 +37,17 @@
     <rect width="234" height="62" rx="12" fill="#1E1E22" stroke="#F07178" stroke-opacity="0.45" />
     <circle cx="22" cy="31" r="5" fill="#F07178" />
     <text x="38" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#F4F4F5">Multi-Voice TTS</text>
-    <text x="38" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Phonon · Kokoro · Gemini · Orpheus</text>
+    <text x="38" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Phonon · Kokoro · Gemini · Smart Splice</text>
 
     <rect y="72" width="234" height="62" rx="12" fill="#1E1E22" stroke="#5C9CE6" stroke-opacity="0.4" />
     <circle cx="22" cy="103" r="5" fill="#5C9CE6" />
     <text x="38" y="99" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#F4F4F5">CC0 Foley SFX</text>
-    <text x="38" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Swoosh · Boom · Clash · Rumble</text>
+    <text x="38" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Flick · Sizzle · Clash · Creak · Rumble</text>
 
     <rect y="144" width="234" height="62" rx="12" fill="#1E1E22" stroke="#34D399" stroke-opacity="0.4" />
     <circle cx="22" cy="175" r="5" fill="#34D399" />
     <text x="38" y="171" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#F4F4F5">Ambient Soundscapes</text>
-    <text x="38" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">Rain · Storm · Battle · Cave · 8 more</text>
+    <text x="38" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A1A1AA">18 scenes · Dual-bed auto-mix + ducking</text>
   </g>
 
   <!-- Arrow -->
@@ -58,10 +58,10 @@
     <rect width="166" height="176" rx="14" fill="#1E1E22" stroke="#FFFFFF" stroke-opacity="0.09" />
     <text x="20" y="34" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#F07178">03 · MIX &amp; FX</text>
     <text x="20" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#F4F4F5">Acoustic FX</text>
-    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Thought echo</text>
-    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Box / deity reverb</text>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Master EQ &amp; Pan</text>
+    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">DP Silence Sync</text>
     <rect x="20" y="136" width="118" height="22" rx="6" fill="#F07178" fill-opacity="0.16" />
-    <text x="79" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#FCA5A5">Live + Baked WAV</text>
+    <text x="79" y="151" text-anchor="middle" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" fill="#FCA5A5">45s Rewind Buf</text>
   </g>
 
   <!-- Arrow -->
@@ -72,8 +72,8 @@
     <rect width="136" height="176" rx="14" fill="#1E1E22" stroke="#34D399" stroke-opacity="0.35" />
     <text x="20" y="34" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" fill="#34D399">04 · PLAY</text>
     <text x="20" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#F4F4F5">Output</text>
-    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">AudioContext</text>
-    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">OPFS WAV</text>
-    <text x="20" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Media Session</text>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Instant Pause</text>
+    <text x="20" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">Next-Ch Prefetch</text>
+    <text x="20" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#A1A1AA">OPFS + Media</text>
   </g>
 </svg>
