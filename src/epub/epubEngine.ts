@@ -683,12 +683,113 @@ export async function parseChapterToRichBlocks(
     return false;
   };
 
+  const SCENE_DIVIDER_RE = /^\s*(\*{3,}|-{3,}|~{3,}|#{3,}|={3,}|◆+|◇+|•{3,})\s*$/;
+  let inOpenQuote: 'curly' | 'straight' | 'jp1' | 'jp2' | null = null;
+  const openQuoteChar = (kind: NonNullable<typeof inOpenQuote>) =>
+    kind === 'curly' ? '”' : kind === 'jp1' ? '」' : kind === 'jp2' ? '』' : '"';
+
+  const processInlineQuotes = (rawText: string, blockIndex: number, startLocalIdx: number) => {
+    const quoteRegex = /([“"][^”"]+[”"]|「[^」]+」|『[^』]+』)/g;
+    let last = 0;
+    let match: RegExpExecArray | null;
+    let found = false;
+    let localIdx = startLocalIdx;
+
+    while ((match = quoteRegex.exec(rawText)) !== null) {
+      found = true;
+      const before = rawText.slice(last, match.index).trim();
+      if (before) {
+        segments.push({
+          segmentId: `b${blockIndex}_s${localIdx++}`,
+          blockIndex,
+          speakIndex: null,
+          text: before,
+          isDialogue: false,
+          speakerId: 'N',
+          mode: 'd'
+        });
+      }
+      speakIdx += 1;
+      segments.push({
+        segmentId: `b${blockIndex}_s${localIdx++}`,
+        blockIndex,
+        speakIndex: speakIdx,
+        text: match[1].trim(),
+        isDialogue: true,
+        speakerId: 'N',
+        mode: 'd'
+      });
+      last = quoteRegex.lastIndex;
+    }
+
+    const after = rawText.slice(last).trim();
+    if (after) {
+      // Detect unclosed multi-paragraph opening quote (e.g., “Ah, Orabeoni... ending without ”)
+      const unclosedMatch = after.match(/(?:^|\s)([“「『]|")([^”」』"]*)$/);
+      if (unclosedMatch) {
+        const ch = unclosedMatch[1];
+        const offsetInAfter = unclosedMatch.index! + unclosedMatch[0].indexOf(ch);
+        const leadNarr = after.slice(0, offsetInAfter).trim();
+        const openDialogue = after.slice(offsetInAfter).trim();
+        if (leadNarr) {
+          segments.push({
+            segmentId: `b${blockIndex}_s${localIdx++}`,
+            blockIndex,
+            speakIndex: null,
+            text: leadNarr,
+            isDialogue: false,
+            speakerId: 'N',
+            mode: 'd'
+          });
+        }
+        if (openDialogue) {
+          speakIdx += 1;
+          segments.push({
+            segmentId: `b${blockIndex}_s${localIdx++}`,
+            blockIndex,
+            speakIndex: speakIdx,
+            text: openDialogue,
+            isDialogue: true,
+            speakerId: 'N',
+            mode: 'd'
+          });
+          inOpenQuote = ch === '“' ? 'curly' : ch === '「' ? 'jp1' : ch === '『' ? 'jp2' : 'straight';
+          return localIdx;
+        }
+      }
+      segments.push({
+        segmentId: `b${blockIndex}_s${localIdx++}`,
+        blockIndex,
+        speakIndex: null,
+        text: after,
+        isDialogue: false,
+        speakerId: 'N',
+        mode: 'd'
+      });
+    } else if (!found) {
+      segments.push({
+        segmentId: `b${blockIndex}_s${localIdx++}`,
+        blockIndex,
+        speakIndex: null,
+        text: rawText,
+        isDialogue: false,
+        speakerId: 'N',
+        mode: 'd'
+      });
+    }
+    return localIdx;
+  };
+
   blocks.forEach((blk) => {
-    if (blk.type === 'image' || blk.type === 'hr') return;
+    if (blk.type === 'image' || blk.type === 'hr') {
+      inOpenQuote = null;
+      return;
+    }
     const text = blk.text || '';
     if (!text) return;
 
     if (blk.type === 'heading') {
+      inOpenQuote = null;
       segments.push({
         segmentId: `b${blk.blockIndex}_s0`,
         blockIndex: blk.blockIndex,
@@ -698,6 +799,57 @@ export async function parseChapterToRichBlocks(
         speakerId: 'N',
         mode: 'd'
       });
+      return;
+    }
+
+    if (SCENE_DIVIDER_RE.test(text)) {
+      inOpenQuote = null;
+      segments.push({
+        segmentId: `b${blk.blockIndex}_s0`,
+        blockIndex: blk.blockIndex,
+        speakIndex: null,
+        text,
+        isDialogue: false,
+        speakerId: 'N',
+        mode: 'd'
+      });
+      return;
+    }
+
+    // Continuation of an unclosed multi-paragraph quote from the previous paragraph!
+    if (inOpenQuote !== null) {
+      const closer = openQuoteChar(inOpenQuote);
+      const closeIdx = text.indexOf(closer);
+      if (closeIdx === -1) {
+        speakIdx += 1;
+        segments.push({
+          segmentId: `b${blk.blockIndex}_s0`,
+          blockIndex: blk.blockIndex,
+          speakIndex: speakIdx,
+          text,
+          isDialogue: true,
+          speakerId: 'N',
+          mode: 'd'
+        });
+        return;
+      }
+      const contDialogue = text.slice(0, closeIdx + 1).trim();
+      const rest = text.slice(closeIdx + 1).trim();
+      inOpenQuote = null;
+      let localIdx = 0;
+      if (contDialogue) {
+        speakIdx += 1;
+        segments.push({
+          segmentId: `b${blk.blockIndex}_s${localIdx++}`,
+          blockIndex: blk.blockIndex,
+          speakIndex: speakIdx,
+          text: contDialogue,
+          isDialogue: true,
+          speakerId: 'N',
+          mode: 'd'
+        });
+      }
+      if (rest) processInlineQuotes(rest, blk.blockIndex, localIdx);
       return;
     }
 
@@ -737,61 +889,7 @@ export async function parseChapterToRichBlocks(
       return;
     }
 
-    const quoteRegex = /([“"][^”"]+[”"]|「[^」]+」|『[^』]+』)/g;
-    let last = 0;
-    let match: RegExpExecArray | null;
-    let found = false;
-    let localIdx = 0;
-
-    while ((match = quoteRegex.exec(text)) !== null) {
-      found = true;
-      const before = text.slice(last, match.index).trim();
-      if (before) {
-        segments.push({
-          segmentId: `b${blk.blockIndex}_s${localIdx++}`,
-          blockIndex: blk.blockIndex,
-          speakIndex: null,
-          text: before,
-          isDialogue: false,
-          speakerId: 'N',
-          mode: 'd'
-        });
-      }
-      speakIdx += 1;
-      segments.push({
-        segmentId: `b${blk.blockIndex}_s${localIdx++}`,
-        blockIndex: blk.blockIndex,
-        speakIndex: speakIdx,
-        text: match[1].trim(),
-        isDialogue: true,
-        speakerId: 'N',
-        mode: 'd'
-      });
-      last = quoteRegex.lastIndex;
-    }
-
-    const after = text.slice(last).trim();
-    if (after) {
-      segments.push({
-        segmentId: `b${blk.blockIndex}_s${localIdx++}`,
-        blockIndex: blk.blockIndex,
-        speakIndex: null,
-        text: after,
-        isDialogue: false,
-        speakerId: 'N',
-        mode: 'd'
-      });
-    } else if (!found) {
-      segments.push({
-        segmentId: `b${blk.blockIndex}_s${localIdx++}`,
-        blockIndex: blk.blockIndex,
-        speakIndex: null,
-        text,
-        isDialogue: false,
-        speakerId: 'N',
-        mode: 'd'
-      });
-    }
+    processInlineQuotes(text, blk.blockIndex, 0);
   });
 
   return { blocks, segments };

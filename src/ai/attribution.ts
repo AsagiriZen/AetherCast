@@ -522,6 +522,9 @@ export function refineDialogueSpeakers(
   let sceneCast: string[] = [];
   let activePartner = '';
   let lastBlockSeen = -10;
+  let lastDialogueSpeaker = '';
+  let lastDialogueBlock = -10;
+  let lastDialogueUnclosed = false;
   let changed = false;
 
   const pushSceneChar = (id: string) => {
@@ -536,6 +539,9 @@ export function refineDialogueSpeakers(
     recentTwo = [];
     sceneCast = [];
     activePartner = '';
+    lastDialogueSpeaker = '';
+    lastDialogueBlock = -10;
+    lastDialogueUnclosed = false;
   };
 
   const pickOtherInScene = (excludedId: string, wantGender?: 'F' | 'M' | null): string => {
@@ -613,8 +619,22 @@ export function refineDialogueSpeakers(
     const addresseeId = detectDirectAddresseeId(seg.text, matchers);
     let nextSpeaker = seg.speakerId;
 
+    // 0) Multi-paragraph continuation quote (previous paragraph opened “/「/『 without closing it,
+    //    and this paragraph does not start a new quote) ALWAYS keeps the exact same speaker!
+    const startsWithQuoteOrBracket = /^[“"「『\[]/.test(seg.text.trim());
+    const isMultiParaCont =
+      !isBracket &&
+      lastDialogueUnclosed &&
+      !startsWithQuoteOrBracket &&
+      seg.blockIndex === lastDialogueBlock + 1 &&
+      !!lastDialogueSpeaker &&
+      charById.has(lastDialogueSpeaker);
+    if (isMultiParaCont) {
+      nextSpeaker = lastDialogueSpeaker;
+    }
+
     // 1) Explicit same-block attribution (highest precision!)
-    if (sameBlockCtx) {
+    if (!isMultiParaCont && sameBlockCtx) {
       if (!isBracket && FIRST_PERSON_DIRECT_SPEAK_RE.test(sameBlockCtx) && protagonistId && addresseeId !== protagonistId) {
         nextSpeaker = protagonistId;
       } else {
@@ -664,7 +684,7 @@ export function refineDialogueSpeakers(
     }
 
     // 3) Prev-block explicit speech-verb tag introducing quote (when NOT the trailing tag of the previous quote!)
-    if (nextSpeaker === seg.speakerId && prevBlockNarr && !sameBlockCtx && !prevBlockTaggedPriorQuote) {
+    if (!isMultiParaCont && nextSpeaker === seg.speakerId && prevBlockNarr && !sameBlockCtx && !prevBlockTaggedPriorQuote) {
       const explicitPrev = findSubjectCharacterInText(prevBlockNarr, matchers, addresseeId, true);
       if (explicitPrev && (nextSpeaker === 'N' || nextSpeaker === addresseeId || prevIsExplicitNextIntro)) {
         nextSpeaker = explicitPrev;
@@ -675,8 +695,27 @@ export function refineDialogueSpeakers(
         (nextSpeaker === 'N' || nextSpeaker === addresseeId)
       ) {
         nextSpeaker = protagonistId;
+      } else if (
+        !isBracket &&
+        nextSpeaker === 'N' &&
+        !/^\s*(?:I|My)\b/.test(prevBlockNarr.trim())
+      ) {
+        // Physical action beat before unattributed dialogue (e.g. "Jinlu Yeon-cheon strokes Cheongmun's body...")
+        const actionBeatSubject = findSubjectCharacterInText(prevBlockNarr, matchers, addresseeId, false);
+        if (actionBeatSubject) nextSpeaker = actionBeatSubject;
       }
     }
+
+    // Track multi-paragraph unclosed quote state for the next block
+    const trimmedQ = seg.text.trim();
+    const openedUnclosed =
+      (trimmedQ.includes('“') && !trimmedQ.includes('”')) ||
+      (trimmedQ.includes('「') && !trimmedQ.includes('」')) ||
+      (trimmedQ.includes('『') && !trimmedQ.includes('』')) ||
+      ((trimmedQ.match(/"/g) || []).length % 2 === 1);
+    lastDialogueUnclosed = openedUnclosed || (lastDialogueUnclosed && !/[”」』"]/.test(trimmedQ) && seg.blockIndex === lastDialogueBlock + 1);
+    lastDialogueBlock = seg.blockIndex;
+    if (nextSpeaker && charById.has(nextSpeaker)) lastDialogueSpeaker = nextSpeaker;
 
     // 4) Direct addressee contradiction: you almost never address yourself by name at the start of a quote!
     if (addresseeId && nextSpeaker === addresseeId) {

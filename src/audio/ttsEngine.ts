@@ -146,6 +146,7 @@ export class FullCastAudioEngine {
   private keepAliveUrl: string | null = null;
 
   private playing = false;
+  private paused = false;
   private runToken = 0;
   private pumping = false;
   private currentBookId = '';
@@ -428,6 +429,71 @@ export class FullCastAudioEngine {
 
   public clearChunkCache() {
     this.geminiChunkCache.clear();
+    this.paused = false;
+  }
+
+  public isPaused(): boolean {
+    return this.paused && !this.playing;
+  }
+
+  // True instant pause: suspends AudioContext / cached <audio> WITHOUT aborting or re-splitting
+  // the active chunk, so resuming costs 0 API calls and preserves the EXACT mood & voice!
+  public pause() {
+    if (!this.playing) return;
+    if (this.usingWebSpeech) {
+      this.stop(false);
+      return;
+    }
+    if (this.cachedAudioEl) {
+      this.playing = false;
+      this.paused = true;
+      this.stopHighlightTimer();
+      try {
+        this.cachedAudioEl.pause();
+      } catch {
+        // Ignore
+      }
+      this.ambient.stop();
+      this.callbacks.onPlayingChange(false);
+      this.callbacks.onBufferingChange(false);
+      return;
+    }
+    if (this.ctx && this.ctx.state !== 'closed' && this.activeSources.size > 0) {
+      this.playing = false;
+      this.paused = true;
+      this.stopHighlightTimer();
+      this.ctx.suspend().catch(() => {});
+      this.ambient.stop();
+      this.callbacks.onPlayingChange(false);
+      this.callbacks.onBufferingChange(false);
+      return;
+    }
+    // Nothing actively scheduled yet (e.g. stopped mid-buffer) — clean stop
+    this.stop(false);
+  }
+
+  public resume(): boolean {
+    if (!this.paused || this.playing) return false;
+    if (this.cachedAudioEl) {
+      this.paused = false;
+      this.playing = true;
+      this.cachedAudioEl.play().catch(() => {});
+      this.callbacks.onPlayingChange(true);
+      this.syncAmbient();
+      return true;
+    }
+    if (this.ctx && this.ctx.state !== 'closed' && this.activeSources.size > 0) {
+      this.paused = false;
+      this.playing = true;
+      this.ctx.resume().catch(() => {});
+      this.startHighlightTimer();
+      this.callbacks.onPlayingChange(true);
+      this.syncAmbient();
+      this.pumpTimeline(this.runToken);
+      return true;
+    }
+    this.paused = false;
+    return false;
   }
 
   public setChapterEnvironment(env: ResolvedAmbient) {
@@ -3609,6 +3675,10 @@ export class FullCastAudioEngine {
     this.stitchedSamples = 0;
 
     this.playing = true;
+    this.paused = false;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
     this.webSpeechErrorStreak = 0;
     this.runToken += 1;
     const token = this.runToken;
@@ -3781,6 +3851,7 @@ export class FullCastAudioEngine {
 
   public stop(closeContext = true, preserveKeepAlive = false) {
     this.playing = false;
+    this.paused = false;
     this.pumping = false;
     this.runToken += 1;
     // Immediately abort any in-flight Gemini HTTP call / retry sleep & reset queue so Play/Jump NEVER deadlocks!

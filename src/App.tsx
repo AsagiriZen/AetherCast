@@ -1630,7 +1630,7 @@ export default function App() {
           segments: retagged,
           environment: env,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc-v7'
+          provider: 'preset-rtoc-v8'
         });
         ttsEngineRef.current?.clearChunkCache();
         ttsEngineRef.current?.setChapterEmotions(payload.emotions?.[String(curCh)]);
@@ -1731,12 +1731,13 @@ export default function App() {
             saved?.provider === 'preset-rtoc-v3' ||
             saved?.provider === 'preset-rtoc-v4' ||
             saved?.provider === 'preset-rtoc-v5' ||
-            saved?.provider === 'preset-rtoc-v6');
+            saved?.provider === 'preset-rtoc-v6' ||
+            saved?.provider === 'preset-rtoc-v7');
         const hasBundleForChapter =
           !!importedBundle &&
           (!!importedBundle.chapters?.[String(chapterIndex)]?.length ||
             !!importedBundle.narration?.[String(chapterIndex)]?.length);
-        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v7') {
+        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v8') {
           effectiveSegs = saved.segments;
           detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         } else if (hasBundleForChapter && importedBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
@@ -1782,7 +1783,7 @@ export default function App() {
                 segments: effectiveSegs,
                 environment: detectedEnv,
                 analyzedAt: Date.now(),
-                provider: 'preset-rtoc-v7'
+                provider: 'preset-rtoc-v8'
               })
               .catch(() => {});
           } else if (saved?.segments) {
@@ -1915,6 +1916,15 @@ export default function App() {
       if (!targetSegs.length) return;
       const startAt = useActive ? fromIdx : activeSegmentIdx;
       setTtsActive(true);
+      // Instant resume if paused on the exact same chapter & line (0 API calls, exact same voice mood!)
+      if (
+        targetCh === narrationChapterIndex &&
+        startAt === activeSegmentIdx &&
+        ttsEngineRef.current?.isPaused() &&
+        ttsEngineRef.current.resume()
+      ) {
+        return;
+      }
       setActiveSegmentIdx(startAt);
       setNarrationChapterIndex(targetCh);
       setNarrationSegments(targetSegs);
@@ -1925,8 +1935,12 @@ export default function App() {
 
   const handleStopTts = useCallback((closePanel = false) => {
     pendingAutoPlayOnChapterRef.current = false;
-    ttsEngineRef.current?.stop(closePanel);
-    if (closePanel) setTtsActive(false);
+    if (closePanel) {
+      ttsEngineRef.current?.stop(true);
+      setTtsActive(false);
+    } else {
+      ttsEngineRef.current?.pause();
+    }
   }, []);
 
   const handleJumpToNarration = useCallback(() => {

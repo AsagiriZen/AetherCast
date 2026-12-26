@@ -89,3 +89,41 @@ test('runLocalHeuristicAttribution discovers unlisted speaker introduced with a 
   assert.ok(created);
   assert.match(created!.canonicalName, /Jinlu/i);
 });
+
+test('refineDialogueSpeakers attributes action-beat intro + unclosed multi-paragraph monologue to Jinlu Yeon-cheon', () => {
+  const chars = [
+    makeChar('rtoc_seo_eun_hyun', 'Seo Eun-hyun', 'M'),
+    makeChar('rtoc_cheongmun_jung_jin', 'Cheongmun Jung-jin', 'M'),
+    makeChar('rtoc_jinlu_yeon_cheon', 'Jinlu Yeon-cheon', 'F')
+  ];
+  const segments: TextSegment[] = [
+    {
+      segmentId: 'b0',
+      blockIndex: 0,
+      text: 'Jinlu Yeon-cheon strokes Cheongmun Jung-jin’s body, who is tightly bound by the secret dharma treasure of the Jinlu clan due to the sudden betrayal.',
+      speakerId: 'N',
+      isDialogue: false,
+      mode: 'd'
+    },
+    {
+      segmentId: 'b1',
+      blockIndex: 1,
+      text: '“Ah, Orabeoni. Finally, this day has come. So I’ll give all their lands to you, Orabeoni.',
+      speakerId: 'N',
+      isDialogue: true,
+      mode: 'd'
+    },
+    {
+      segmentId: 'b2',
+      blockIndex: 2,
+      text: 'For how long the Jinlu Clan was forced to share with these scums. Together, we’ll reach the Nascent Soul stage together.”',
+      speakerId: 'N',
+      isDialogue: true,
+      mode: 'd'
+    }
+  ];
+
+  const out = refineDialogueSpeakers(segments, chars);
+  assert.equal(out[1].speakerId, 'rtoc_jinlu_yeon_cheon');
+  assert.equal(out[2].speakerId, 'rtoc_jinlu_yeon_cheon');
+});
