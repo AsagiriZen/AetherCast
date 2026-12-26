@@ -852,8 +852,11 @@ export default function LibraryView({
                 <img
                   src={heroBook.coverDataUrl}
                   alt={heroBook.title}
-                  loading="lazy"
-                  decoding="async"
+                  width={96}
+                  height={144}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="sync"
                   className="w-20 h-[120px] sm:w-24 sm:h-36 object-cover transition-opacity group-hover:opacity-90"
                 />
               </button>

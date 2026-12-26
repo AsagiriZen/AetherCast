@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Upload, WifiOff } from 'lucide-react';
 import type {
   AiSettings,
@@ -50,7 +50,7 @@ import {
   inferVolumeNumberFromText,
   normalizeBookTitle
 } from './utils/seriesHelpers';
-import DuplicateEpubModal, { type DuplicateChoice } from './components/DuplicateEpubModal';
+import type { DuplicateChoice } from './components/DuplicateEpubModal';
 import {
   applyBundleScriptToSegments,
   buildCharacterRecordsFromBundle,
@@ -66,8 +66,13 @@ import {
 } from './utils/aiBundle';
 import { getBookProfile, saveBookProfile } from './utils/bookProfiles';
 import { decryptApiKeysJson, encryptApiKeysJson, type EncryptedPayload } from './utils/cryptoBackup';
-import BundleDiffModal from './components/BundleDiffModal';
-import OnboardingModal, { ONBOARDING_STORAGE_KEY } from './components/OnboardingModal';
+const ONBOARDING_STORAGE_KEY = 'aether_onboarding_seen_v1';
+const ReaderView = lazy(() => import('./components/ReaderView'));
+const SettingsView = lazy(() => import('./components/SettingsView'));
+const ShortcutsModal = lazy(() => import('./components/ShortcutsModal'));
+const OnboardingModal = lazy(() => import('./components/OnboardingModal'));
+const BundleDiffModal = lazy(() => import('./components/BundleDiffModal'));
+const DuplicateEpubModal = lazy(() => import('./components/DuplicateEpubModal'));
 import {
   disposeFoliateHandle,
   getCachedParsedChapter,
@@ -102,9 +107,6 @@ import {
 import { autoAssignVoices, rankBrowserVoices } from './audio/audioUtils';
 import { FullCastAudioEngine } from './audio/ttsEngine';
 import LibraryView from './components/LibraryView';
-import ReaderView from './components/ReaderView';
-import SettingsView from './components/SettingsView';
-import ShortcutsModal from './components/ShortcutsModal';
 
 const DEFAULT_DISPLAY: DisplaySettings = {
   flow: 'auto', // 'auto' (2-page Spread on laptop, Infinite Scroll on mobile) | 'paged' | 'scrolled'
@@ -578,9 +580,19 @@ export default function App() {
     displaySettings.lineSpacing
   ]);
 
-  // Load user-imported custom fonts on launch
+  // Load user-imported custom fonts lazily after first paint so FCP/LCP stay instant
   useEffect(() => {
-    loadAllCustomFonts().then(setCustomFonts).catch(() => {});
+    const win = window as Window & { requestIdleCallback?: (cb: () => void) => number; cancelIdleCallback?: (id: number) => void };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => {
+        loadAllCustomFonts().then(setCustomFonts).catch(() => {});
+      });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(() => {
+      loadAllCustomFonts().then(setCustomFonts).catch(() => {});
+    }, 600);
+    return () => clearTimeout(t);
   }, []);
 
   // Reading stats & daily streak tracker (lightweight, ticks every 20s only while reader is visible)
@@ -3070,6 +3082,7 @@ export default function App() {
       )}
 
       {view === 'reader' && activeBook && (
+        <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg)] text-xs text-[var(--text-dim)]">Loading reader…</div>}>
         <ReaderView
           activeBook={activeBook}
           chapterIndex={chapterIndex}
@@ -3176,9 +3189,11 @@ export default function App() {
           onToggleSeriesSharedCast={handleToggleSeriesSharedCast}
           onShowToast={showToast}
         />
+        </Suspense>
       )}
 
       {view === 'settings' && (
+        <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg)] text-xs text-[var(--text-dim)]">Loading settings…</div>}>
         <SettingsView
           onBack={() => setView(previousView)}
           onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -3214,41 +3229,58 @@ export default function App() {
           isOnline={isOnline}
           onShowToast={showToast}
         />
+        </Suspense>
       )}
 
-      <ShortcutsModal
-        open={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
-        context={view}
-        onOpenGuide={() => {
-          setShortcutsOpen(false);
-          setOnboardingOpen(true);
-        }}
-      />
-      <OnboardingModal
-        open={onboardingOpen}
-        onClose={() => setOnboardingOpen(false)}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-      />
-      <BundleDiffModal
-        open={!!pendingBundleImport}
-        title={pendingBundleImport?.bundle.title || pendingBundleImport?.targetBook.title}
-        diff={pendingBundleImport?.diff || null}
-        onCancel={() => setPendingBundleImport(null)}
-        onConfirm={async () => {
-          const cur = pendingBundleImport;
-          setPendingBundleImport(null);
-          if (cur) await applyConfirmedBundleImport(cur.bundle, cur.targetBook);
-        }}
-      />
-      <DuplicateEpubModal
-        open={!!dupPrompt}
-        incomingTitle={dupPrompt?.incomingTitle || ''}
-        incomingChapters={dupPrompt?.incomingChapters || 0}
-        existingBook={dupPrompt?.existingBook || null}
-        remainingCount={dupPrompt?.remainingCount || 0}
-        onChoose={(choice) => dupPrompt?.resolve(choice)}
-      />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsModal
+            open={shortcutsOpen}
+            onClose={() => setShortcutsOpen(false)}
+            context={view}
+            onOpenGuide={() => {
+              setShortcutsOpen(false);
+              setOnboardingOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            open={onboardingOpen}
+            onClose={() => setOnboardingOpen(false)}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        </Suspense>
+      )}
+      {pendingBundleImport && (
+        <Suspense fallback={null}>
+          <BundleDiffModal
+            open={!!pendingBundleImport}
+            title={pendingBundleImport?.bundle.title || pendingBundleImport?.targetBook.title}
+            diff={pendingBundleImport?.diff || null}
+            onCancel={() => setPendingBundleImport(null)}
+            onConfirm={async () => {
+              const cur = pendingBundleImport;
+              setPendingBundleImport(null);
+              if (cur) await applyConfirmedBundleImport(cur.bundle, cur.targetBook);
+            }}
+          />
+        </Suspense>
+      )}
+      {dupPrompt && (
+        <Suspense fallback={null}>
+          <DuplicateEpubModal
+            open={!!dupPrompt}
+            incomingTitle={dupPrompt?.incomingTitle || ''}
+            incomingChapters={dupPrompt?.incomingChapters || 0}
+            existingBook={dupPrompt?.existingBook || null}
+            remainingCount={dupPrompt?.remainingCount || 0}
+            onChoose={(choice) => dupPrompt?.resolve(choice)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
