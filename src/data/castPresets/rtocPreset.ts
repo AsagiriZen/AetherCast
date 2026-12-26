@@ -1673,6 +1673,49 @@ export const RTOC_CAST_PRESET: CastPreset = {
     "lineCount": 10,
     "firstSeenChapter": 7,
     "lastSeenChapter": 7
+  },
+  {
+    "key": "jinlu_yeon_cheon",
+    "canonicalName": "Jinlu Yeon-cheon",
+    "aliases": [
+      "Yeon-cheon",
+      "Jinlu"
+    ],
+    "traits": {
+      "gender": "F",
+      "age": "adult"
+    },
+    "voiceDescription": "Smooth, alluring, seductive adult woman with a sinister playful edge",
+    "actingProfile": "seductive, poised, teasing, darkly triumphant tone",
+    "geminiVoice": "Despina",
+    "kokoroVoice": "af_aoede",
+    "phononVoice": "Hadley",
+    "pitch": 1.0,
+    "speed": 0.97,
+    "lineCount": 10,
+    "firstSeenChapter": 124,
+    "lastSeenChapter": 135
+  },
+  {
+    "key": "makli_hwang_cheon",
+    "canonicalName": "Makli Hwang-cheon",
+    "aliases": [
+      "Hwang-cheon"
+    ],
+    "traits": {
+      "gender": "M",
+      "age": "adult"
+    },
+    "voiceDescription": "Cold, ruthless, arrogant jiangshi manipulator with a crisp low baritone",
+    "actingProfile": "cruel, aloof, mocking, commanding martial tone",
+    "geminiVoice": "Alnilam",
+    "kokoroVoice": "am_eric",
+    "phononVoice": "Spencer",
+    "pitch": 0.94,
+    "speed": 0.98,
+    "lineCount": 10,
+    "firstSeenChapter": 124,
+    "lastSeenChapter": 135
   }
 ]
 };

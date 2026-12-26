@@ -530,7 +530,11 @@ export function buildMergedPlaybackGroups(
   const overflowLocalSpeaker = smartSplice && !!options?.overflowLocalSpeaker;
   const hybridLocalNarrator = smartSplice && !!options?.hybridLocalNarrator;
   const narratorAlias = options?.narratorAliasId || '';
-  const effSpk = (id: string) => (narratorAlias && id === 'N' ? narratorAlias : id);
+  const resolveSegSpk = (seg: TextSegment) =>
+    narratorAlias && seg.speakerId === 'N' && (!seg.isDialogue || seg.mode === 't')
+      ? narratorAlias
+      : seg.speakerId;
+  const effSpk = (id: string) => id;
   if (!enabled) {
     return segments.map((s, idx) => ({
       groupIndex: idx,
@@ -576,7 +580,7 @@ export function buildMergedPlaybackGroups(
     const seg = segments[idx];
     if (isIgnorableSeparator(seg.text)) continue;
     const sfxHit = smartSplice ? getSfxMatch(idx) : null;
-    const segEff = effSpk(seg.speakerId);
+    const segEff = resolveSegSpk(seg);
     const segIsSfx = isStandaloneSfx(idx);
     const segIsBox = isBracketBox(seg);
     const segIsMergedNarr = !!narratorAlias && !seg.isDialogue && seg.speakerId === 'N';

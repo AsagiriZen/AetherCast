@@ -74,3 +74,25 @@ test('remapRebuiltTailGroup remaps multi-group tail splits', () => {
   assert.deepEqual(rebuilt[1].embeddedItems!.map((it) => it.segmentIndex), [3]);
   assert.equal(rebuilt[1].primarySegmentIndex, 3);
 });
+
+test('narratorAliasId merges prose and thoughts into MC without hijacking unattributed dialogue', () => {
+  const segments: TextSegment[] = [
+    { segmentId: 'p0', blockIndex: 0, text: 'I gripped my sword.', speakerId: 'N', isDialogue: false, mode: 's' },
+    { segmentId: 'p1', blockIndex: 1, text: 'This is bad.', speakerId: 'N', isDialogue: true, mode: 't' },
+    { segmentId: 'p2', blockIndex: 2, text: '“Ah, Orabeoni. Everything went according to plan.”', speakerId: 'N', isDialogue: true, mode: 'd' }
+  ];
+  const groups = buildMergedPlaybackGroups(segments, true, 4200, true, false, {
+    narratorAliasId: 'seo_eun_hyun',
+    smartSplice: true,
+    includeSfx: true
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].speakerId, 'seo_eun_hyun');
+  assert.equal(groups[0].secondarySpeakerId, 'N');
+  assert.deepEqual(
+    groups[0].embeddedItems!.map((it) => it.speakerId),
+    ['seo_eun_hyun', 'seo_eun_hyun', 'N']
+  );
+  assert.equal(groups[0].embeddedItems![0].isNarration, true);
+  assert.equal(groups[0].embeddedItems![2].isNarration, false);
+});

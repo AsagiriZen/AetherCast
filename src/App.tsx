@@ -1632,7 +1632,7 @@ export default function App() {
           segments: retagged,
           environment: env,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc-v6'
+          provider: 'preset-rtoc-v7'
         });
         ttsEngineRef.current?.clearChunkCache();
         ttsEngineRef.current?.setChapterEmotions(payload.emotions?.[String(curCh)]);
@@ -1703,11 +1703,25 @@ export default function App() {
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
         const importedBundle = await loadBookScriptBundle(bookSnapshot.bookId);
-        const bookChars =
+        let bookChars =
           characters.length > 0 && characters[0]?.bookId === bookSnapshot.bookId
             ? characters
             : await db.characters.where('bookId').equals(bookSnapshot.bookId).toArray();
-        // Automatically upgrade old preset scripts to v6 (full 888-ch context re-analysis + environments + Kim Hyung/Daoist/Buk aliases!)
+        // Auto-add any newly curated preset characters missing from existing books without touching user edits!
+        if (preset && bookChars.length > 0) {
+          const allPresetChars = buildCharactersFromPreset(preset, bookSnapshot.bookId);
+          const existingIds = new Set(bookChars.map((c) => c.characterId));
+          const existingNames = new Set(bookChars.map((c) => c.canonicalName.toLowerCase()));
+          const missing = allPresetChars.filter(
+            (c) => !existingIds.has(c.characterId) && !existingNames.has(c.canonicalName.toLowerCase())
+          );
+          if (missing.length > 0) {
+            await db.characters.bulkPut(missing).catch(() => {});
+            bookChars = [...bookChars, ...missing];
+            if (!cancelled) setCharacters(bookChars);
+          }
+        }
+        // Automatically upgrade old preset scripts to v7 (voice-cue attribution + newly added cast like Jinlu Yeon-cheon!)
         // Never overwrite manual edits ('user-edited'), explicit single-chapter AI runs ('llm-override'), or user-imported bundles ('bundle-imported').
         const needsPresetUpgrade =
           !!preset &&
@@ -1718,12 +1732,13 @@ export default function App() {
             saved?.provider === 'preset-rtoc-v2' ||
             saved?.provider === 'preset-rtoc-v3' ||
             saved?.provider === 'preset-rtoc-v4' ||
-            saved?.provider === 'preset-rtoc-v5');
+            saved?.provider === 'preset-rtoc-v5' ||
+            saved?.provider === 'preset-rtoc-v6');
         const hasBundleForChapter =
           !!importedBundle &&
           (!!importedBundle.chapters?.[String(chapterIndex)]?.length ||
             !!importedBundle.narration?.[String(chapterIndex)]?.length);
-        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v6') {
+        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v7') {
           effectiveSegs = saved.segments;
           detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         } else if (hasBundleForChapter && importedBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
@@ -1769,7 +1784,7 @@ export default function App() {
                 segments: effectiveSegs,
                 environment: detectedEnv,
                 analyzedAt: Date.now(),
-                provider: 'preset-rtoc-v6'
+                provider: 'preset-rtoc-v7'
               })
               .catch(() => {});
           } else if (saved?.segments) {

@@ -5,7 +5,7 @@ import {
   discoverGeminiModels,
   rankGeminiModels,
   supportsThinkingBudget
-} from './geminiModels';
+} from './geminiModels.ts';
 
 export const ALLOWED_ENVIRONMENTS: ResolvedAmbient[] = [
   'none', 'rain', 'storm', 'snow', 'wind', 'fire', 'cave', 'forest', 'river', 'night', 'battle', 'temple', 'crowd'
@@ -354,7 +354,10 @@ const INTRO_TOPIC_VERB_RE = /\b(?:starts?|begins?|opens?|speaks?|continues?|scow
 const SILENCE_QUOTE_RE = /^[“"']\s*(?:…+|\.{2,})\s*[”"']$/;
 
 const OBJECT_BEFORE_RE =
-  /\b(?:at|to|toward|towards|from|against|with|before|after|by|of|for|approached|addressed|faced|confronted|watched|eyed|grabbed|lifted|held|kicked|hit|struck|bit|swallowed|ignored|noticed|followed|saved|protected|hugged|kissed|thanked|answered|called out to|looked at|stared at|turned to|glanced at)\s+(?:the\s+|manager\s+|director\s+|senior\s+|junior\s+|elder\s+|section\s+chief\s+|deputy\s+manager\s+)?$/i;
+  /\b(?:at|to|toward|towards|from|against|with|before|after|by|of|for|approaches|approached|addresses|addressed|faces|faced|confronts|confronted|watches|watched|eyes|eyed|grabs|grabbed|lifts|lifted|holds|held|kicks|kicked|hits|hit|strikes|struck|caresses|caressed|bites|bit|swallows|swallowed|ignores|ignored|notices|noticed|follows|followed|saves|saved|protects|protected|hugs|hugged|kisses|kissed|thanks|thanked|answers|answered|calls out to|called out to|looks at|looked at|stares at|stared at|turns to|turned to|glances at|glanced at|glares at|glared at|smiles at|smiled at|points at|pointed at|shouts at|shouted at|whispers to|whispered to|speaks to|spoke to|talks to|talked to)\s+(?:the\s+|manager\s+|director\s+|senior\s+|junior\s+|elder\s+|section\s+chief\s+|deputy\s+manager\s+|chained\s+|bound\s+|fallen\s+|wounded\s+|dying\s+|young\s+|old\s+|sleeping\s+|unconscious\s+|captured\s+|kneeling\s+)*$/i;
+
+const VOICE_CUE_RE =
+  /\b(?:with|in)\s+(?:a|an|his|her|their)\s+(?:[a-z-]+\s+){0,2}(?:voice|tone)\b/i;
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -427,12 +430,14 @@ function findSubjectCharacterInText(
     }
 
     const hasVerbAfter = verbRe.test(after);
-    if (requireSpeechVerb && !hasVerbAfter && !isVoiceOwner) continue;
+    const hasSentenceVoiceCue = VOICE_CUE_RE.test(ctx);
+    if (requireSpeechVerb && !hasVerbAfter && !isVoiceOwner && !hasSentenceVoiceCue) continue;
 
     const isStart = pos <= 2 || /(?:^|[.!?]\s+)(?:(?:Senior|Junior|Elder|Master|Lord|Lady|Director|Manager|Section Chief|Deputy Manager|General)\s+)?$/i.test(before);
     const score =
       (isVoiceOwner ? 60 : 0) +
       (hasVerbAfter ? 50 : 0) +
+      (hasSentenceVoiceCue && isStart ? 45 : 0) +
       (isStart ? 30 : 0) +
       Math.min(10, m.len / 2) -
       Math.min(15, pos / 15);
@@ -582,11 +587,13 @@ export function refineDialogueSpeakers(
       .map((x) => x.text)
       .join(' ');
     const prevEndsWithIntro = /[,:：]\s*$/.test(prevBlockNarr.trim()) || CONTINUING_BEAT_RE.test(prevBlockNarr.trim());
+    const prevHasVoiceCue = VOICE_CUE_RE.test(prevBlockNarr);
     const prevIsExplicitNextIntro =
       !isBracket &&
-      prevBlockNarr.length <= 160 &&
-      (SCENE_INTRO_LEAD_RE.test(prevBlockNarr.trim()) || /\b(?:starts? the main topic|opens? (?:his|her) mouth|looks? at (?:me|us) and says|scowls? again|turns? to (?:me|us))\b/i.test(prevBlockNarr)) &&
-      INTRO_TOPIC_VERB_RE.test(prevBlockNarr);
+      prevBlockNarr.length <= 200 &&
+      (prevHasVoiceCue ||
+        ((SCENE_INTRO_LEAD_RE.test(prevBlockNarr.trim()) || /\b(?:starts? the main topic|opens? (?:his|her) mouth|looks? at (?:me|us) and says|scowls? again|turns? to (?:me|us))\b/i.test(prevBlockNarr)) &&
+          INTRO_TOPIC_VERB_RE.test(prevBlockNarr)));
     const prevQuoteText = segments.find((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2)?.text || '';
     const prevWasSilenceBeat =
       SILENCE_QUOTE_RE.test(prevQuoteText.trim()) &&
@@ -829,11 +836,13 @@ export function runLocalHeuristicAttribution(
       .map((x) => x.text)
       .join(' ');
     const prevEndsWithIntro = /[,:：]\s*$/.test(prevBlockNarr.trim()) || CONTINUING_BEAT_RE.test(prevBlockNarr.trim());
+    const prevHasVoiceCue = VOICE_CUE_RE.test(prevBlockNarr);
     const prevIsExplicitNextIntro =
       !isBracket &&
-      prevBlockNarr.length <= 160 &&
-      (SCENE_INTRO_LEAD_RE.test(prevBlockNarr.trim()) || /\b(?:starts? the main topic|opens? (?:his|her) mouth|looks? at (?:me|us) and says|scowls? again|turns? to (?:me|us))\b/i.test(prevBlockNarr)) &&
-      INTRO_TOPIC_VERB_RE.test(prevBlockNarr);
+      prevBlockNarr.length <= 200 &&
+      (prevHasVoiceCue ||
+        ((SCENE_INTRO_LEAD_RE.test(prevBlockNarr.trim()) || /\b(?:starts? the main topic|opens? (?:his|her) mouth|looks? at (?:me|us) and says|scowls? again|turns? to (?:me|us))\b/i.test(prevBlockNarr)) &&
+          INTRO_TOPIC_VERB_RE.test(prevBlockNarr)));
     const prevQuoteText = segments.find((x) => x.isDialogue && x.blockIndex === seg.blockIndex - 2)?.text || '';
     const prevWasSilenceBeat =
       SILENCE_QUOTE_RE.test(prevQuoteText.trim()) &&
@@ -952,16 +961,19 @@ export function runLocalHeuristicAttribution(
       } else if (!isBracket && protagonistId && FIRST_PERSON_DIRECT_SPEAK_RE.test(prevBlockNarr)) {
         matchedId = protagonistId;
       } else {
-        const hasIntro = new RegExp(`\\b${speechVerbs}\\b|[:：…]\\s*$`, 'i').test(prevBlockNarr) || prevIsExplicitNextIntro;
+        const hasIntro = new RegExp(`\\b${speechVerbs}\\b|[:：…]\\s*$`, 'i').test(prevBlockNarr) || prevIsExplicitNextIntro || VOICE_CUE_RE.test(prevBlockNarr);
         matchedId = findSubjectCharacterInText(prevBlockNarr, matchers, addresseeId, !hasIntro);
       }
     }
 
-    // 4) Discover brand-new named speaker via "<Name> <speechVerb>"
+    // 4) Discover brand-new named speaker via "<Name> <speechVerb>" or "<Name> ... with a <adj> voice"
     if (!matchedId && ctx) {
       const p1 = new RegExp(`\\b((?:The\\s+)?(?:Lord|Lady|Captain)?\\s*[A-Z][a-z]+(?:[\\s-][A-Z]?[a-z]+)?)\\s+${speechVerbs}\\b`);
       const p2 = new RegExp(`\\b${speechVerbs}\\s+((?:The\\s+)?(?:Lord|Lady|Captain)?\\s*[A-Z][a-z]+(?:[\\s-][A-Z]?[a-z]+)?)\\b`);
-      const m = ctx.match(p1) || ctx.match(p2);
+      const p3 = VOICE_CUE_RE.test(prevBlockNarr)
+        ? prevBlockNarr.trim().match(/^((?:The\s+)?(?:Lord|Lady|Captain)?\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+(?:-[a-z]+)?)?)\b/)
+        : null;
+      const m = ctx.match(p1) || ctx.match(p2) || p3;
       if (m?.[1] && !stopWords.has(m[1].trim()) && !stopWords.has(m[1].trim().split(' ')[0])) {
         const created = getOrCreate(m[1], ctx);
         matchers = buildCharMatchers(chars);

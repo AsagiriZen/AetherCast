@@ -1726,18 +1726,70 @@ export default function ReaderView({
       : 'bg-inherit text-[#D4D4D4]'
     : 'bg-[var(--bg)] border-b border-[var(--border)] text-[var(--text)]';
 
-  const handleTextMouseUp = () => {
+  // Dismiss highlight toolbar whenever the browser selection collapses or page/chapter changes
+  useEffect(() => {
+    const onSelectionChange = () => {
+      if (addingNoteMode) return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        setSelectionPopover(null);
+      }
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [addingNoteMode]);
+
+  useEffect(() => {
+    setSelectionPopover(null);
+    setAddingNoteMode(false);
     const sel = window.getSelection();
-    const txt = sel?.toString().trim();
-    if (!txt || txt.length <= 2) return;
-    // Ignore accidental selections inside header, footer, mini-player, or swipe controls!
-    const anchorEl = (sel?.anchorNode?.nodeType === 1 ? sel.anchorNode : sel?.anchorNode?.parentElement) as HTMLElement | null;
-    if (anchorEl?.closest('header, footer, [data-no-swipe], [data-interactive], button')) return;
-    const rect = sel!.getRangeAt(0).getBoundingClientRect();
-    setSelectionPopover({
-      text: txt,
-      x: Math.min(window.innerWidth - 230, Math.max(12, rect.left)),
-      y: Math.max(60, rect.top - 52)
+    if (sel && !sel.isCollapsed) sel.removeAllRanges();
+  }, [chapterIndex, currentSpread, isSpreadMode]);
+
+  const handleTextMouseUp = (e: React.MouseEvent) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('header, footer, [data-no-swipe], [data-interactive], button, input, textarea, select')) {
+      return;
+    }
+    // Defer 1 frame so simple clicks finalize/clear any previous selection before we measure it
+    requestAnimationFrame(() => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        if (!addingNoteMode) setSelectionPopover(null);
+        return;
+      }
+      const txt = sel.toString().trim();
+      if (!txt || txt.length <= 2) {
+        if (!addingNoteMode) setSelectionPopover(null);
+        return;
+      }
+      const toEl = (n: Node | null) => (n?.nodeType === 1 ? n : n?.parentElement) as HTMLElement | null;
+      const anchorEl = toEl(sel.anchorNode);
+      const focusEl = toEl(sel.focusNode);
+      if (
+        anchorEl?.closest('header, footer, [data-no-swipe], [data-interactive], button, input, textarea, select') ||
+        focusEl?.closest('header, footer, [data-no-swipe], [data-interactive], button, input, textarea, select')
+      ) {
+        return;
+      }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      // Ignore degenerate (0,0,0,0) or offscreen ranges so the bar never sticks at the top-left corner!
+      if (
+        rect.width < 4 ||
+        rect.height < 4 ||
+        rect.bottom < 0 ||
+        rect.top > window.innerHeight ||
+        rect.right < 0 ||
+        rect.left > window.innerWidth
+      ) {
+        setSelectionPopover(null);
+        return;
+      }
+      setSelectionPopover({
+        text: txt,
+        x: Math.min(window.innerWidth - 230, Math.max(12, rect.left)),
+        y: Math.max(60, rect.top - 52)
+      });
     });
   };
 
@@ -3280,6 +3332,8 @@ export default function ReaderView({
               onClick={() => {
                 navigator.clipboard?.writeText(selectionPopover.text);
                 setSelectionPopover(null);
+                setAddingNoteMode(false);
+                window.getSelection()?.removeAllRanges();
                 onShowToast('Copied.');
               }}
               className="p-1.5 rounded-lg hover:bg-white/10"
