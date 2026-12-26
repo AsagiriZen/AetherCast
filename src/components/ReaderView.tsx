@@ -3,7 +3,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, ArrowLeft, Bookmark, Check,
   ChevronLeft, ChevronRight, CloudRain, Columns, Copy, Download, Folder,
   Headphones, Highlighter, Keyboard, List, LocateFixed, Maximize2, MessageSquarePlus,
-  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, Repeat, RotateCcw, RotateCw, ScrollText, Search, Settings,
+  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, RotateCcw, RotateCw, ScrollText, Search, Settings,
   SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, UserPen, Volume2,
   X, ZoomIn, ZoomOut
 } from 'lucide-react';
@@ -175,9 +175,6 @@ interface ReaderViewProps {
   onSetSleepTimer?: (mode: number | 'chapter' | null) => void;
   onRewind10?: () => void;
   onForward10?: () => void;
-  loopA?: number | null;
-  loopB?: number | null;
-  onToggleLoop?: () => void;
   nextSeriesVolume?: BookRecord | null;
   onOpenNextVolume?: (book: BookRecord) => void;
   seriesSharedCast?: boolean;
@@ -758,9 +755,6 @@ export default function ReaderView({
   onSetSleepTimer,
   onRewind10,
   onForward10,
-  loopA = null,
-  loopB = null,
-  onToggleLoop,
   nextSeriesVolume = null,
   onOpenNextVolume,
   seriesSharedCast = false,
@@ -3116,23 +3110,6 @@ export default function ReaderView({
                 >
                   <Headphones className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Focus Mode (W)
                 </button>
-                {onToggleLoop && (
-                  <button
-                    onClick={() => {
-                      setAudioMenuOpen(false);
-                      onToggleLoop();
-                    }}
-                    className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center justify-between gap-2"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Repeat className={`w-3.5 h-3.5 ${loopA !== null ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`} />
-                      A-B Loop
-                    </span>
-                    <span className="text-[10px] font-mono text-[var(--text-dim)]">
-                      {loopA !== null && loopB !== null ? `${loopA + 1}–${loopB + 1}` : loopA !== null ? `A:${loopA + 1}` : 'Off'}
-                    </span>
-                  </button>
-                )}
                 <div className="my-1 border-t border-[var(--border)]" />
                 <div className="px-2 py-1 grid grid-cols-2 gap-1">
                   <button
@@ -3782,9 +3759,6 @@ export default function ReaderView({
         onPrev={() => onStartTts(chapterIndex === narrationChapterIndex ? Math.max(0, activeSegmentIdx - 1) : -1)}
         onNext={() => onStartTts(chapterIndex === narrationChapterIndex ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 1) : -1)}
         onRewind10={onRewind10}
-        loopA={loopA}
-        loopB={loopB}
-        onToggleLoop={onToggleLoop}
         onSpeedChange={(rate) => onLiveSpeedChange?.(rate)}
       />
     </div>

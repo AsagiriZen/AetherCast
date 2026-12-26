@@ -125,8 +125,6 @@ export class FullCastAudioEngine {
   private masterEqLow: BiquadFilterNode | null = null;
   private masterEqMid: BiquadFilterNode | null = null;
   private masterEqHigh: BiquadFilterNode | null = null;
-  private loopA: number | null = null;
-  private loopB: number | null = null;
   private reverbSamples: { sampleRate: number; data: Float32Array } | null = null;
   private reverbBuffer: AudioBuffer | null = null;
   private ambient = new AmbientSoundscapeEngine();
@@ -334,12 +332,6 @@ export class FullCastAudioEngine {
       this.currentGroupIdx = active.groupIdx;
       this.callbacks.onSegmentChange(targetSegIdx, targetSegId);
 
-      // A-B loop check (segment indices)
-      if (this.loopA !== null && this.loopB !== null && this.loopB > this.loopA && targetSegIdx > this.loopB) {
-        this.start(this.currentBookId, this.currentChapterIndex, this.segments, this.loopA);
-        return;
-      }
-
       // Mid-chapter ambient crossfade: smoothly transition soundscapes as scenes shift (rain -> battle -> temple)
       if (
         this.config.voiceSettings.ambientEnabled &&
@@ -507,15 +499,6 @@ export class FullCastAudioEngine {
       this.masterEqMid.gain.value = 0;
       this.masterEqHigh.gain.value = 0;
     }
-  }
-
-  public setLoopPoints(a: number | null, b: number | null) {
-    this.loopA = a;
-    this.loopB = b;
-  }
-
-  public getLoopState(): { loopA: number | null; loopB: number | null } {
-    return { loopA: this.loopA, loopB: this.loopB };
   }
 
   public rewindSeconds(sec = 10) {
@@ -1972,7 +1955,7 @@ export class FullCastAudioEngine {
       group.turns.length >= 2;
     const mergedSpeakerTurns = (() => {
       if (!isMultiSpeakerGroup || !group.turns) return [];
-      const collapsed: Array<{ speakerId: string; mode: TextSegment['mode']; text: string }> = [];
+      const collapsed: Array<{ speakerId: string; mode: TextSegment['mode']; text: string; isNarration?: boolean }> = [];
       for (const t of group.turns) {
         if (!t.text || !t.text.trim()) continue;
         const last = collapsed[collapsed.length - 1];
@@ -1980,8 +1963,9 @@ export class FullCastAudioEngine {
           // Preserve `\n\n` silence anchors in smartSplice groups so local RMS slicing lands cleanly!
           last.text = `${last.text}${hasEmbedded ? '\n\n' : ' '}${t.text}`;
           if (last.mode === 'd' && t.mode !== 'd') last.mode = t.mode;
+          if (!t.isNarration) last.isNarration = false;
         } else {
-          collapsed.push({ speakerId: t.speakerId, mode: t.mode, text: t.text });
+          collapsed.push({ speakerId: t.speakerId, mode: t.mode, text: t.text, isNarration: t.isNarration });
         }
       }
       return collapsed;
@@ -2000,22 +1984,32 @@ export class FullCastAudioEngine {
       });
       const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
       const surroundingCtx = this.getSurroundingContext(group);
-      const applyVoicePersona = (baseStyle: string, spkId: string, spkInfo: SpeakerVoiceInfo) => {
+      const applyVoicePersona = (baseStyle: string, spkId: string, spkInfo: SpeakerVoiceInfo, isNarration = false) => {
         const parts: string[] = [];
-        // Prefer per-chapter scene emotion override when present; otherwise fall back to persistent actingProfile
-        const shortKey = spkId.replace(/^preset_[^_]+_/, '').replace(/^bundle_/, '');
-        const sceneEmotion = this.chapterEmotions[spkId] || this.chapterEmotions[shortKey];
-        if (sceneEmotion) parts.push(sceneEmotion);
-        else if (spkInfo.actingProfile) parts.push(spkInfo.actingProfile);
-        if (/yuan[\s_-]*li/i.test(spkId) || /yuan[\s_-]*li/i.test(spkInfo.name)) {
-          parts.push('deep, harsh, rough, gravelly, raspy ancient monster voice');
-        } else if ((spkInfo.depth || 0) <= -3) {
-          parts.push('deep, gravelly, booming, harsh voice');
+        // Keep narration rock-steady: never force chapter-level shouting/anger emotions onto calm prose!
+        if (!isNarration) {
+          const shortKey = spkId.replace(/^preset_[^_]+_/, '').replace(/^bundle_/, '');
+          const sceneEmotion = this.chapterEmotions[spkId] || this.chapterEmotions[shortKey];
+          if (sceneEmotion) parts.push(sceneEmotion);
+          else if (spkInfo.actingProfile) parts.push(spkInfo.actingProfile);
+          if (/yuan[\s_-]*li/i.test(spkId) || /yuan[\s_-]*li/i.test(spkInfo.name)) {
+            parts.push('deep, harsh, rough, gravelly, raspy ancient monster voice');
+          } else if ((spkInfo.depth || 0) <= -3) {
+            parts.push('deep, gravelly, booming, harsh voice');
+          }
+        } else if (spkInfo.actingProfile) {
+          parts.push('consistent, steady storytelling voice');
         }
         parts.push(baseStyle);
         return parts.filter(Boolean).join('; ');
       };
-      const style = applyVoicePersona(modeToGeminiStyle(group.mode, group.text, surroundingCtx), group.speakerId, info);
+      const isPureNarrationGroup = !!group.isNarration && (!group.embeddedItems?.length || group.embeddedItems.every((i) => i.kind === 'sfx' || i.isNarration));
+      const style = applyVoicePersona(
+        modeToGeminiStyle(group.mode, group.text, '', isPureNarrationGroup),
+        group.speakerId,
+        info,
+        isPureNarrationGroup
+      );
       // Kick off local 3rd-speaker Phonon/Kokoro synthesis IN PARALLEL with Gemini HTTP so there's zero pause!
       const localPrefetchPromise = hasLocalOverflow
         ? this.prefetchLocalOverflowSlices(group, 24000, offlineSignal)
@@ -2086,9 +2080,10 @@ export class FullCastAudioEngine {
                   if (includeStyle) {
                     const turnInfo = t.speakerId === group.speakerId ? info : secondaryInfo || info;
                     speechMetadata.style = applyVoicePersona(
-                      modeToGeminiStyle(t.mode, t.text, surroundingCtx),
+                      modeToGeminiStyle(t.mode, t.text, '', !!t.isNarration),
                       t.speakerId,
-                      turnInfo
+                      turnInfo,
+                      !!t.isNarration
                     );
                   }
                   return { text: gloss(t.text), speechMetadata };
@@ -2145,9 +2140,10 @@ export class FullCastAudioEngine {
           const turn = mergedSpeakerTurns[ti];
           const turnInfo = this.getSpeakerInfo(turn.speakerId);
           const turnStyle = applyVoicePersona(
-            modeToGeminiStyle(turn.mode, turn.text, surroundingCtx),
+            modeToGeminiStyle(turn.mode, turn.text, '', !!turn.isNarration),
             turn.speakerId,
-            turnInfo
+            turnInfo,
+            !!turn.isNarration
           );
 
           if (!firstCall) {
@@ -3720,13 +3716,6 @@ export class FullCastAudioEngine {
         else break;
       }
       if (match) {
-        // Enforce A-B loop on cached OPFS audio too!
-        if (this.loopA !== null && this.loopB !== null && this.loopB > this.loopA && match.segmentIndex > this.loopB) {
-          const loopStartTs = timestamps.find((t) => t.segmentIndex >= this.loopA!) || timestamps[0];
-          this.cachedAudioEl.currentTime = (loopStartTs?.startMs || 0) / 1000;
-          lastEmitted = -1;
-          return;
-        }
         if (match.segmentIndex !== lastEmitted) {
           lastEmitted = match.segmentIndex;
           this.callbacks.onSegmentChange(match.segmentIndex, match.segmentId);

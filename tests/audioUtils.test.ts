@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignSubSegmentsToPcmSilence, buildMergedPlaybackGroups, findSilenceSplitPoints, remapRebuiltTailGroup } from '../src/audio/audioUtils.ts';
+import { alignSubSegmentsToPcmSilence, buildMergedPlaybackGroups, findSilenceSplitPoints, modeToGeminiStyle, remapRebuiltTailGroup } from '../src/audio/audioUtils.ts';
 import type { TextSegment } from '../src/types.ts';
 
 function makeSeg(i: number, text: string, speakerId = 'N', blockIndex = i): TextSegment {
@@ -137,4 +137,30 @@ test('findSilenceSplitPoints uses monotonic DP to snap to real sentence pauses d
   assert.equal(aligned[0].endRatio, aligned[1].startRatio);
   assert.equal(aligned[2].endRatio, aligned[3].startRatio);
   assert.equal(aligned[3].endRatio, 1);
+});
+
+test('SFX-promoted group keeps isNarration true and narration style stays stable', () => {
+  const segments: TextSegment[] = [
+    { segmentId: 's0', blockIndex: 0, text: 'Boom!', speakerId: 'N', isDialogue: false, mode: 'd' },
+    { segmentId: 's1', blockIndex: 1, text: 'But.', speakerId: 'N', isDialogue: false, mode: 'd' },
+    { segmentId: 's2', blockIndex: 2, text: 'Ping, ping!', speakerId: 'N', isDialogue: false, mode: 'd' },
+    { segmentId: 's3', blockIndex: 3, text: 'Yuan Li laughs and roars!!', speakerId: 'N', isDialogue: false, mode: 'd' }
+  ];
+  const groups = buildMergedPlaybackGroups(segments, true, 4200, true, false, {
+    narratorAliasId: 'seo_eun_hyun',
+    smartSplice: true,
+    includeSfx: true
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].isNarration, true);
+  assert.equal(groups[0].turns?.[0]?.isNarration, true);
+  assert.equal(
+    modeToGeminiStyle('d', 'Yuan Li laughs and roars!!', 'agony pain tears!!', true),
+    'steady, consistent, natural literary narration'
+  );
+  // Dialogue ignores surroundingCtx leakage
+  assert.equal(
+    modeToGeminiStyle('d', 'Let us go.', 'Yuan Li roared furiously in agony!!', false),
+    'steady, natural, consistent literary delivery'
+  );
 });

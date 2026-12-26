@@ -362,6 +362,7 @@ export interface MergedTurn {
   speakerId: string;
   mode: TextSegment['mode'];
   text: string;
+  isNarration?: boolean;
 }
 
 export interface EmbeddedGroupItem {
@@ -796,8 +797,9 @@ export function buildMergedPlaybackGroups(
       if (!prev.text) {
         prev.speakerId = segEff;
         prev.mode = seg.mode;
+        prev.isNarration = segIsMergedNarr;
         prev.text = seg.text;
-        prev.turns = [{ speakerId: segEff, mode: seg.mode, text: seg.text }];
+        prev.turns = [{ speakerId: segEff, mode: seg.mode, text: seg.text, isNarration: segIsMergedNarr }];
         prev.embeddedItems.push({
           kind: 'speech',
           speakerId: segEff,
@@ -839,7 +841,7 @@ export function buildMergedPlaybackGroups(
       const canMergeTwoSpk = allowMultiSpeaker && withinTurnLimit && (speakers.has(segEff) || speakers.size < 2);
       if (canMergeSameSpk || canMergeTwoSpk) {
         if (!prev.turns) {
-          prev.turns = [{ speakerId: prevEff, mode: prev.mode, text: prev.text }];
+          prev.turns = [{ speakerId: prevEff, mode: prev.mode, text: prev.text, isNarration: prev.isNarration }];
         }
         if (segEff !== prevEff && !prev.secondarySpeakerId) {
           prev.secondarySpeakerId = segEff;
@@ -847,8 +849,9 @@ export function buildMergedPlaybackGroups(
         const lastTurn = prev.turns[prev.turns.length - 1];
         if (lastTurn && effSpk(lastTurn.speakerId) === segEff) {
           lastTurn.text = `${lastTurn.text}\n\n${seg.text}`;
+          if (!segIsMergedNarr) lastTurn.isNarration = false;
         } else {
-          prev.turns.push({ speakerId: segEff, mode: seg.mode, text: seg.text });
+          prev.turns.push({ speakerId: segEff, mode: seg.mode, text: seg.text, isNarration: segIsMergedNarr });
         }
         prev.embeddedItems.push({
           kind: 'speech',
@@ -1020,35 +1023,40 @@ export function remapRebuiltTailGroup(
   };
 }
 
-// Context-aware expressive acting direction for Gemini Native AI TTS (zero extra API calls!)
+// Context-aware expressive acting direction for Gemini Native AI TTS (zero extra API calls!).
+// Narration stays locked to one steady storytelling style so voice timbre never shifts mid-scene
+// from action words ("roared", "laughs", "Boom!", "Yuan Li").
 export function modeToGeminiStyle(
   mode: TextSegment['mode'],
   text = '',
-  surrounding = ''
+  _surrounding = '',
+  isNarration = false
 ): string {
+  if (isNarration && mode !== 'w' && mode !== 'y' && mode !== 't') {
+    return 'steady, consistent, natural literary narration';
+  }
   const sample = `${text}`.toLowerCase();
-  const ctx = `${text} ${surrounding}`.toLowerCase();
 
-  if (/\b(ah+h*|aargh|argh|urgh|gah|agony|writhe in pain|unbearable)\b/.test(sample) || /writhe in pain|screamed in pain|excruciating/i.test(ctx)) {
+  if (/\b(ah+h*|aargh|argh|urgh|gah|agony|writhe in pain|unbearable)\b/.test(sample)) {
     return mode === 'w' ? 'strained, trembling whisper of intense pain' : 'strained, breathless voice filled with pain and agony';
   }
-  if (/\b(sob|sobs|sobbing|wept|weeping|tears|crying|cried)\b/.test(ctx) && mode !== 'y') {
+  if (/\b(sob|sobs|sobbing|wept|weeping|tears|crying|cried)\b/.test(sample) && mode !== 'y') {
     return 'emotional, trembling voice holding back tears';
   }
-  if (/\b(cackle|evil laugh|laughed madly|burst into laughter|chuckle|grin)\b/.test(ctx) && /\b(haha|hehe|kuku|keke|hoho|laugh)/i.test(sample)) {
-    return 'mocking, theatrical, chilling laugh';
+  if (/\b(haha|hehe|kuku|keke|hoho|cackle)\b/i.test(sample)) {
+    return 'mocking, theatrical laugh';
   }
-  if (/\b(snarled|furious|enraged|rage|roared|bellowed)\b/.test(ctx) || /!{2,}/.test(text)) {
+  if (/\b(snarled|furious|enraged|roared|bellowed)\b/.test(sample) || /!{2,}/.test(text)) {
     return 'fierce, urgent, angry, high-intensity delivery';
   }
-  if (/\b(panting|out of breath|exhausted|gasped|wheezed|breathless)\b/.test(ctx)) {
+  if (/\b(panting|out of breath|exhausted|gasped|wheezed|breathless)\b/.test(sample)) {
     return 'exhausted, breathless, slightly strained voice';
   }
-  if (/\b(ice[- ]cold|expressionless|hollow|coldly|indifferent|monotone)\b/.test(ctx)) {
+  if (/\b(ice[- ]cold|expressionless|hollow|coldly|indifferent|monotone)\b/.test(sample)) {
     return 'cold, detached, calm, restrained delivery';
   }
   if (mode === 'w') return 'whispering softly, hushed and intimate';
   if (mode === 'y') return 'shouting urgently with sharp energy';
   if (mode === 't') return 'quiet, intimate, reflective internal monologue';
-  return 'expressive, natural literary narration with clear emotional pacing';
+  return 'steady, natural, consistent literary delivery';
 }

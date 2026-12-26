@@ -250,8 +250,6 @@ export default function App() {
   const [dailyUsage, setDailyUsage] = useState<DailyUsageState>(() => loadDailyUsage());
   const [limitModalKind, setLimitModalKind] = useState<'read' | 'audio' | null>(null);
   const [allReadingStats, setAllReadingStats] = useState<ReadingStatsRecord[]>([]);
-  const [loopA, setLoopA] = useState<number | null>(null);
-  const [loopB, setLoopB] = useState<number | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Library State
@@ -2640,35 +2638,6 @@ export default function App() {
     }
   };
 
-  const handleToggleLoop = useCallback(() => {
-    const cur = activeSegmentIdx;
-    if (loopA === null) {
-      setLoopA(cur);
-      setLoopB(null);
-      ttsEngineRef.current?.setLoopPoints(null, null);
-      showToast(`Loop start A set at line #${cur + 1}.`, 'info');
-    } else if (loopB === null) {
-      const a = Math.min(loopA, cur);
-      const b = Math.max(loopA, cur);
-      if (a === b) {
-        setLoopA(null);
-        setLoopB(null);
-        ttsEngineRef.current?.setLoopPoints(null, null);
-        showToast('A-B loop cleared.', 'info');
-      } else {
-        setLoopA(a);
-        setLoopB(b);
-        ttsEngineRef.current?.setLoopPoints(a, b);
-        showToast(`Looping lines #${a + 1}–#${b + 1}.`, 'success');
-      }
-    } else {
-      setLoopA(null);
-      setLoopB(null);
-      ttsEngineRef.current?.setLoopPoints(null, null);
-      showToast('A-B loop cleared.', 'info');
-    }
-  }, [activeSegmentIdx, loopA, loopB, showToast]);
-
   const handleCreateSeriesFromBooks = async (sourceBook: BookRecord, targetBook: BookRecord): Promise<SeriesRecord | null> => {
     if (sourceBook.bookId === targetBook.bookId) return null;
     const autoName = inferSeriesNameFromPair(targetBook.title, sourceBook.title);
@@ -3394,9 +3363,6 @@ export default function App() {
           onUpdateNarratorMerge={handleUpdateNarratorMerge}
           onRewind10={() => ttsEngineRef.current?.rewindSeconds(10)}
           onForward10={() => ttsEngineRef.current?.forwardSeconds(10)}
-          loopA={loopA}
-          loopB={loopB}
-          onToggleLoop={handleToggleLoop}
           nextSeriesVolume={
             activeBook.seriesId
               ? books
