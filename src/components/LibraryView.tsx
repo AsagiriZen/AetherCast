@@ -49,6 +49,10 @@ interface LibraryViewProps {
   onImportFolderClick?: () => void;
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
+  activeSeriesId: string | null;
+  setActiveSeriesId: (id: string | null | ((prev: string | null) => string | null)) => void;
+  activeShelfId: string | null;
+  setActiveShelfId: (id: string | null | ((prev: string | null) => string | null)) => void;
   onCreateSeries: (name: string) => void | Promise<SeriesRecord | null>;
   onRenameSeries: (id: string, newName: string) => void;
   onDeleteSeries: (id: string) => void;
@@ -94,6 +98,10 @@ export default function LibraryView({
   onImportFolderClick,
   onOpenSettings,
   onOpenShortcuts,
+  activeSeriesId,
+  setActiveSeriesId,
+  activeShelfId,
+  setActiveShelfId,
   onCreateSeries,
   onRenameSeries,
   onDeleteSeries,
@@ -117,8 +125,6 @@ export default function LibraryView({
   canInstallApp = false,
   onInstallApp
 }: LibraryViewProps) {
-  const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
-  const [activeShelfId, setActiveShelfId] = useState<string | null>(null);
   const [libFilter, setLibFilter] = useState<'all' | 'reading' | 'unread' | 'finished'>('all');
   const [groupBySeries, setGroupBySeries] = useState(true);
   const [libViewMode, setLibViewMode] = useState<'grid' | 'list'>('grid');
@@ -365,17 +371,15 @@ export default function LibraryView({
       } else if ((e.key === 'c' || e.key === 'C') && books[0]) {
         onOpenBook(books[0]);
       } else if (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) {
-        if (activeSeriesId) {
+        if (activeSeriesId || activeShelfId) {
           e.preventDefault();
-          setActiveSeriesId(null);
+          window.history.back();
         }
-      } else if (total > 0 && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+      } else if (total > 0 && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
         e.preventDefault();
         const cols = getColCount();
         let next = safeFocusedIdx;
-        if (e.key === 'ArrowRight') next = Math.min(total - 1, safeFocusedIdx + 1);
-        else if (e.key === 'ArrowLeft') next = Math.max(0, safeFocusedIdx - 1);
-        else if (e.key === 'ArrowDown') next = Math.min(total - 1, safeFocusedIdx + cols);
+        if (e.key === 'ArrowDown') next = Math.min(total - 1, safeFocusedIdx + cols);
         else if (e.key === 'ArrowUp') next = Math.max(0, safeFocusedIdx - cols);
         setFocusedIdx(next);
         itemRefs.current[next]?.focus();

@@ -50,6 +50,7 @@ import {
   inferVolumeNumberFromText,
   normalizeBookTitle
 } from './utils/seriesHelpers';
+import { formatNavHash, parseNavHash } from './utils/navHash';
 import type { DuplicateChoice } from './components/DuplicateEpubModal';
 import {
   applyBundleScriptToSegments,
@@ -201,8 +202,15 @@ function readStored<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [view, setView] = useState<'library' | 'reader' | 'settings'>('library');
+  const initialRouteRef = useRef(parseNavHash(typeof window !== 'undefined' ? window.location.hash : ''));
+  const poppingRef = useRef(false);
+  const [view, setView] = useState<'library' | 'reader' | 'settings'>(
+    initialRouteRef.current.view === 'reader' ? 'library' : initialRouteRef.current.view
+  );
   const [previousView, setPreviousView] = useState<'library' | 'reader'>('library');
+  const [activeShelfId, setActiveShelfId] = useState<string | null>(initialRouteRef.current.shelfId);
+  const [activeSeriesId, setActiveSeriesId] = useState<string | null>(initialRouteRef.current.seriesId);
+  const [settingsTab, setSettingsTab] = useState<string>(initialRouteRef.current.settingsTab || 'appearance');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(() => {
     try {
@@ -420,24 +428,73 @@ export default function App() {
     []
   );
 
-  // Sync Preferences & URL path/hash for smooth Back/Forward + soft navigation metrics
+  // Unified URL Hash Routing for Back/Forward (ArrowLeft/ArrowRight) + full reload persistence
   useEffect(() => {
-    const nextHash = view === 'library' ? '#library' : view === 'settings' ? '#settings' : `#reader/${activeBook?.bookId || ''}`;
-    if (window.location.hash !== nextHash) {
-      window.history.pushState({ view }, '', nextHash);
+    const nextHash = formatNavHash({
+      view,
+      bookId: view === 'reader' ? activeBook?.bookId || null : null,
+      shelfId: view === 'library' ? activeShelfId : null,
+      seriesId: view === 'library' ? activeSeriesId : null,
+      settingsTab: view === 'settings' ? settingsTab : null
+    });
+    if (poppingRef.current) {
+      poppingRef.current = false;
+      return;
     }
-  }, [view, activeBook?.bookId]);
+    if (window.location.hash !== nextHash) {
+      // Avoid overwriting an initial #reader/<id> hash while init() is still loading the book!
+      if (initialRouteRef.current.view === 'reader' && initialRouteRef.current.bookId && !libraryReady) {
+        return;
+      }
+      window.history.pushState({ view, shelfId: activeShelfId, seriesId: activeSeriesId, settingsTab }, '', nextHash);
+    }
+  }, [view, activeBook?.bookId, activeShelfId, activeSeriesId, settingsTab, libraryReady]);
 
   useEffect(() => {
     const onPop = () => {
-      const h = window.location.hash;
-      if (h === '#settings') setView('settings');
-      else if (h.startsWith('#reader/') && activeBookRef.current) setView('reader');
-      else setView('library');
+      const route = parseNavHash(window.location.hash);
+      poppingRef.current = true;
+      if (route.view === 'settings') {
+        if (route.settingsTab) setSettingsTab(route.settingsTab);
+        setView('settings');
+      } else if (route.view === 'reader' && route.bookId) {
+        if (activeBookRef.current?.bookId === route.bookId) {
+          setView('reader');
+        } else {
+          const found = books.find((b) => b.bookId === route.bookId);
+          if (found) openBook(found);
+          else setView('library');
+        }
+      } else {
+        setActiveShelfId(route.shelfId);
+        setActiveSeriesId(route.seriesId);
+        setView('library');
+      }
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [books]);
+
+  // Global Back (ArrowLeft) / Forward (ArrowRight) navigation when NOT reading
+  useEffect(() => {
+    if (view === 'reader') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (shortcutsOpen || onboardingOpen || !!pendingBundleImport || !!dupPrompt || !!passphrasePrompt) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+
+      e.preventDefault();
+      if (e.key === 'ArrowLeft') window.history.back();
+      else window.history.forward();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [view, shortcutsOpen, onboardingOpen, pendingBundleImport, dupPrompt, passphrasePrompt]);
 
   // Persist Preferences & Discovered Model Pools
   useEffect(() => { localStorage.setItem('aether_display_v3', JSON.stringify(displaySettings)); }, [displaySettings]);
@@ -706,7 +763,15 @@ export default function App() {
         const sorted = loadedBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0));
         setBooks(sorted);
 
-        if (appSettings.openLastBookOnLaunch && sorted[0]) {
+        const initRoute = initialRouteRef.current;
+        if (initRoute.view === 'reader' && initRoute.bookId) {
+          const match = sorted.find((b) => b.bookId === initRoute.bookId);
+          if (match) {
+            await openBook(match);
+          } else {
+            window.history.replaceState({}, '', '#library');
+          }
+        } else if (initRoute.view === 'library' && appSettings.openLastBookOnLaunch && !initRoute.seriesId && !initRoute.shelfId && sorted[0]) {
           openBook(sorted[0]);
         }
       } catch (err) {
@@ -3106,6 +3171,10 @@ export default function App() {
             setPreviousView('library');
             setView('settings');
           }}
+          activeSeriesId={activeSeriesId}
+          setActiveSeriesId={setActiveSeriesId}
+          activeShelfId={activeShelfId}
+          setActiveShelfId={setActiveShelfId}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCreateSeries={handleCreateSeries}
           onRenameSeries={handleRenameSeries}
@@ -3254,6 +3323,8 @@ export default function App() {
         <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg)] text-xs text-[var(--text-dim)]">Loading settings…</div>}>
         <SettingsView
           onBack={() => setView(previousView)}
+          initialTab={settingsTab}
+          onTabChange={setSettingsTab}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           aiSettings={aiSettings}
           setAiSettings={setAiSettings}

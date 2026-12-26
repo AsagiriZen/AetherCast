@@ -69,6 +69,8 @@ import {
 
 interface SettingsViewProps {
   onBack: () => void;
+  initialTab?: string;
+  onTabChange?: (tab: string) => void;
   onOpenShortcuts: () => void;
   aiSettings: AiSettings;
   setAiSettings: (updater: (s: AiSettings) => AiSettings) => void;
@@ -149,6 +151,8 @@ const SUBCARD_CLS = 'p-3.5 rounded-xl bg-[var(--surface-2)]/70 border border-[va
 
 export default function SettingsView({
   onBack,
+  initialTab,
+  onTabChange,
   onOpenShortcuts,
   aiSettings,
   setAiSettings,
@@ -182,7 +186,20 @@ export default function SettingsView({
   isOnline = true,
   onShowToast
 }: SettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>('appearance');
+  const validTabs: SettingsTabId[] = ['appearance', 'voice', 'sound', 'ai', 'storage'];
+  const [activeTab, setActiveTabState] = useState<SettingsTabId>(
+    initialTab && validTabs.includes(initialTab as SettingsTabId) ? (initialTab as SettingsTabId) : 'appearance'
+  );
+  const setActiveTab = (tab: SettingsTabId) => {
+    setActiveTabState(tab);
+    onTabChange?.(tab);
+  };
+  useEffect(() => {
+    if (initialTab && validTabs.includes(initialTab as SettingsTabId) && initialTab !== activeTab) {
+      setActiveTabState(initialTab as SettingsTabId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab]);
   const [geminiAdvOpen, setGeminiAdvOpen] = useState(false);
   const [stats, setStats] = useState<Awaited<ReturnType<typeof getStorageStats>> | null>(null);
   const [ttsUsage, setTtsUsage] = useState<GeminiTtsDailyUsage>(() => getGeminiTtsUsage());
