@@ -15,7 +15,9 @@ export interface BookRecord {
   isDemo?: boolean;
   demoKey?: number;
   seriesId: string | null;
+  sectionId?: string | null;
   volumeNumber: number | null;
+  queuedAt?: number | null;
   totalChapters: number;
   totalVirtualPages: number;
   chapters: ChapterMeta[];
@@ -33,16 +35,25 @@ export interface BookRecord {
   narratorMergedCharId?: string | null; // null/'' = separate narrator; charId = merge narrator into character
 }
 
+export interface SeriesSection {
+  id: string;
+  name: string;
+  order: number;
+}
+
 export interface SeriesRecord {
   id: string;
   name: string;
   createdAt: number;
+  sections?: SeriesSection[];
+  sharedCast?: boolean;
 }
 
 export interface ShelfRecord {
   id: string;
   name: string;
   order: number;
+  seriesIds?: string[];
 }
 
 export interface CharacterTraits {
@@ -70,6 +81,9 @@ export interface CharacterRecord {
   firstSeenChapter?: number;
   lastSeenChapter: number;
   lineCount: number;
+  userNote?: string;
+  volumeDb?: number; // -6..+6 dB trim per character
+  pan?: number;      // -0.6..+0.6 subtle stereo placement
 }
 
 export interface VoiceRecommendation {
@@ -296,6 +310,8 @@ export interface DisplaySettings {
   fontFamily: string;
   bionicReading?: boolean;
   ttsFocusDim?: boolean;
+  dialogueHighlight?: boolean;
+  showChapterMiniMap?: boolean;
 }
 
 export interface AppSettings {
@@ -313,6 +329,9 @@ export interface AppSettings {
   showSeriesInDrawer: boolean;
   useBookWidePageIndicator: boolean;
   autoPageTurnWithTts: boolean;
+  dailyGoalMinutes?: number;
+  dailyGoalChapters?: number;
+  autoAdvanceVolume?: boolean;
 }
 
 export type AiProviderId = 'local' | 'gemini' | 'groq' | 'openrouter';
@@ -367,6 +386,10 @@ export interface VoiceSettings {
   ambientEnabled?: boolean;            // Toggle ambient soundscape layer
   ambientMode?: AmbientSoundscapeId;   // 'auto' detects from chapter/scene context
   ambientVolume?: number;              // 0..0.5
+  ambientAutoMix?: boolean;            // Automatically pick primary + secondary ambient bed from scene text
+  ambientLayer2Mode?: AmbientSoundscapeId; // Optional manual Layer 2 ambient bed ('none' = off)
+  ambientLayer2Volume?: number;        // 0..0.5
+  masterEqPreset?: 'flat' | 'warm_night' | 'crisp_speech' | 'vocal_boost';
   autoCacheOnWifi?: boolean;           // Auto-prefetch next N chapters locally when on Wi-Fi
   autoCacheCount?: number;             // Default 3
   spoilerSafeCast?: boolean;           // Hide characters first appearing after current chapter

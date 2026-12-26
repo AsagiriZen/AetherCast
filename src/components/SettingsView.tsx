@@ -39,6 +39,7 @@ import type {
 } from '../types';
 import {
   detectAndParseUploadedJson,
+  extractAndMergeBundlesFromZip,
   generateFullBookAnalysisPrompt,
   mergeMultipleBundles,
   type AetherBookBundle
@@ -1370,6 +1371,89 @@ export default function SettingsView({
                       </span>
                     </label>
                   </div>
+
+                  {/* Auto-Detect Ambient Mix + Manual Layer 2 Bed */}
+                  <div className="pt-2 border-t border-[var(--border)] space-y-2.5 text-xs">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <p className="font-medium">Auto-detect ambient mix (2 layers)</p>
+                        <p className="text-[10px] text-[var(--text-dim)]">
+                          Automatically blends primary + secondary scene beds (e.g. storm + wind, tavern + fire)
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={!!voiceSettings.ambientAutoMix}
+                        onChange={(e) =>
+                          setVoiceSettings((v) => ({ ...v, ambientAutoMix: e.target.checked }))
+                        }
+                        className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                      />
+                    </label>
+                    {!voiceSettings.ambientAutoMix && (
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <select
+                          aria-label="Layer 2 ambient bed"
+                          value={voiceSettings.ambientLayer2Mode || 'none'}
+                          onChange={(e) =>
+                            setVoiceSettings((v) => ({
+                              ...v,
+                              ambientLayer2Mode: e.target.value as AmbientSoundscapeId
+                            }))
+                          }
+                          className={INPUT_CLS}
+                        >
+                          <option value="none">Layer 2: Off</option>
+                          {AMBIENT_OPTIONS.filter((o) => o.id !== 'auto' && o.id !== 'none').map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              Layer 2: {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <label className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border)]">
+                          <span className="text-[11px] text-[var(--text-muted)] shrink-0">L2</span>
+                          <input
+                            type="range"
+                            min={0.02}
+                            max={0.40}
+                            step={0.02}
+                            value={voiceSettings.ambientLayer2Volume ?? 0.16}
+                            onChange={(e) =>
+                              setVoiceSettings((v) => ({ ...v, ambientLayer2Volume: Number(e.target.value) }))
+                            }
+                            className="flex-1 accent-[var(--accent)]"
+                          />
+                          <span className="font-mono text-[11px] w-8 text-right">
+                            {Math.round((voiceSettings.ambientLayer2Volume ?? 0.16) * 100)}%
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Master Voice EQ Preset */}
+                  <div className="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-medium">Master Voice EQ Preset</p>
+                      <p className="text-[10px] text-[var(--text-dim)]">Subtle tone shaping on the persistent AudioContext bus</p>
+                    </div>
+                    <select
+                      aria-label="Master Voice EQ Preset"
+                      value={voiceSettings.masterEqPreset || 'flat'}
+                      onChange={(e) =>
+                        setVoiceSettings((v) => ({
+                          ...v,
+                          masterEqPreset: e.target.value as VoiceSettings['masterEqPreset']
+                        }))
+                      }
+                      className={`${INPUT_CLS} sm:w-44`}
+                    >
+                      <option value="flat">Flat (Default)</option>
+                      <option value="warm_night">Warm Night</option>
+                      <option value="crisp_speech">Crisp Speech</option>
+                      <option value="vocal_boost">Vocal Boost</option>
+                    </select>
+                  </div>
                 </section>
 
                 <SfxLibraryPanel
@@ -1394,7 +1478,7 @@ export default function SettingsView({
                       Full-EPUB Analysis Prompt (.json Bundle v1)
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                      Includes live catalogs for all 30 Gemini, 28 Kokoro &amp; 26 Phonon voices, 18 ambient scenes, SFX kinds, POV/narrator merge rules, age/personality depth tuning, and chunking rules for 1,000+ chapter novels.
+                      Includes live catalogs for all 30 Gemini, 28 Kokoro &amp; 26 Phonon voices, 18 ambient scenes, SFX kinds, POV/narrator merge rules, age/personality depth tuning, and numbered multi-part <strong>.zip</strong> packaging for 1,000+ chapter novels.
                       {activeBook ? (
                         <span className="block mt-1 font-mono text-[10px]" style={{ color: 'var(--accent-2)' }}>
                           Pre-filled for: {activeBook.title} ({activeBook.totalChapters} ch.)
@@ -1423,10 +1507,10 @@ export default function SettingsView({
                     </button>
                     <label className="px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--chip-hover)] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition">
                       <Upload className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                      Upload .json / .gz
+                      Upload .json / .zip
                       <input
                         type="file"
-                        accept=".json,.gz"
+                        accept=".json,.gz,.zip"
                         className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
@@ -1493,22 +1577,28 @@ export default function SettingsView({
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="px-3.5 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] hover:bg-[var(--chip-hover)] font-medium inline-flex items-center gap-1.5 cursor-pointer transition">
                     <GitMerge className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                    Select Multiple .json / .gz Files
+                    Select Multiple .json / .gz / .zip Files
                     <input
                       type="file"
                       multiple
-                      accept=".json,.gz"
+                      accept=".json,.gz,.zip"
                       className="hidden"
                       onChange={async (e) => {
                         const files = Array.from(e.target.files || []);
                         e.target.value = '';
-                        if (files.length < 2) {
-                          onShowToast('Pick 2 or more bundle part files to merge.', 'info');
+                        if (files.length === 0) return;
+                        if (files.length === 1 && !files[0].name.toLowerCase().endsWith('.zip')) {
+                          onShowToast('Pick 2 or more bundle part files (or 1 .zip archive) to merge.', 'info');
                           return;
                         }
                         try {
                           const list: AetherBookBundle[] = [];
                           for (const f of files) {
+                            if (f.name.toLowerCase().endsWith('.zip')) {
+                              const z = await extractAndMergeBundlesFromZip(f);
+                              list.push(z.bundle);
+                              continue;
+                            }
                             const txt = await decompressBackupFile(f);
                             const p = detectAndParseUploadedJson(txt);
                             if (p.kind === 'bundle') list.push(p.bundle);
@@ -1822,6 +1912,54 @@ export default function SettingsView({
                           </div>
                         </div>
                       ) : null}
+
+                      {/* Daily Reading Goal */}
+                      {(() => {
+                        const todayKey = new Date().toISOString().slice(0, 10);
+                        const todayWords = readingStats?.dailyWords?.[todayKey] || 0;
+                        const todayMin = Math.round(todayWords / 220);
+                        const goalMin = appSettings.dailyGoalMinutes ?? 30;
+                        const goalPct = goalMin > 0 ? Math.min(100, Math.round((todayMin / goalMin) * 100)) : 0;
+                        return (
+                          <div className="pt-2.5 border-t border-[var(--border)] space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium text-xs">Daily Reading Goal</span>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={480}
+                                  step={5}
+                                  aria-label="Daily reading goal in minutes"
+                                  value={goalMin}
+                                  onChange={(e) =>
+                                    setAppSettings((s) => ({
+                                      ...s,
+                                      dailyGoalMinutes: Math.max(0, Math.min(480, Number(e.target.value) || 0))
+                                    }))
+                                  }
+                                  className="w-16 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] px-2 py-1 text-[11px] font-mono outline-none text-right"
+                                />
+                                <span className="text-[11px] text-[var(--text-dim)]">min/day</span>
+                              </div>
+                            </div>
+                            {goalMin > 0 && (
+                              <div className="space-y-1">
+                                <div className="flex justify-between text-[10px] text-[var(--text-dim)] font-mono">
+                                  <span>Today: ~{todayMin} / {goalMin} min</span>
+                                  <span>{goalPct}%</span>
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[var(--accent)] transition-all"
+                                    style={{ width: `${goalPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </section>
                   );
                 })()}
@@ -2018,17 +2156,52 @@ export default function SettingsView({
                         </label>
                       )}
                       {grp.title === 'Advanced' && (
-                        <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
-                          <span>Remember audio &amp; font settings per book</span>
-                          <input
-                            type="checkbox"
-                            checked={voiceSettings.rememberPerBook !== false}
-                            onChange={(e) =>
-                              setVoiceSettings((v) => ({ ...v, rememberPerBook: e.target.checked }))
-                            }
-                            className="accent-[var(--accent)] w-4 h-4 shrink-0"
-                          />
-                        </label>
+                        <>
+                          <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                            <span>Show chapter progress mini-map dots on scrubber</span>
+                            <input
+                              type="checkbox"
+                              checked={displaySettings.showChapterMiniMap !== false}
+                              onChange={(e) =>
+                                setDisplaySettings((d) => ({ ...d, showChapterMiniMap: e.target.checked }))
+                              }
+                              className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                            />
+                          </label>
+                          <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                            <span>Dual-color dialogue highlight (silent reading mode)</span>
+                            <input
+                              type="checkbox"
+                              checked={!!displaySettings.dialogueHighlight}
+                              onChange={(e) =>
+                                setDisplaySettings((d) => ({ ...d, dialogueHighlight: e.target.checked }))
+                              }
+                              className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                            />
+                          </label>
+                          <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                            <span>Show next-volume prompt at end of series volume</span>
+                            <input
+                              type="checkbox"
+                              checked={appSettings.autoAdvanceVolume !== false}
+                              onChange={(e) =>
+                                setAppSettings((s) => ({ ...s, autoAdvanceVolume: e.target.checked }))
+                              }
+                              className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                            />
+                          </label>
+                          <label className="px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer">
+                            <span>Remember audio &amp; font settings per book</span>
+                            <input
+                              type="checkbox"
+                              checked={voiceSettings.rememberPerBook !== false}
+                              onChange={(e) =>
+                                setVoiceSettings((v) => ({ ...v, rememberPerBook: e.target.checked }))
+                              }
+                              className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                            />
+                          </label>
+                        </>
                       )}
                       {grp.items.map((it) => (
                         <label

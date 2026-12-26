@@ -1,4 +1,4 @@
-import { CloudRain, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
+import { CloudRain, Pause, Play, Repeat, RotateCcw, SkipBack, SkipForward, X } from 'lucide-react';
 import type { SpeakerVoiceInfo } from '../audio/ttsEngine';
 import type { TextSegment } from '../types';
 
@@ -28,6 +28,10 @@ interface ListenFocusOverlayProps {
   onPlayPause: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onRewind10?: () => void;
+  loopA?: number | null;
+  loopB?: number | null;
+  onToggleLoop?: () => void;
   onSpeedChange: (rate: number) => void;
 }
 
@@ -45,6 +49,10 @@ export default function ListenFocusOverlay({
   onPlayPause,
   onPrev,
   onNext,
+  onRewind10,
+  loopA = null,
+  loopB = null,
+  onToggleLoop,
   onSpeedChange
 }: ListenFocusOverlayProps) {
   if (!open) return null;
@@ -141,7 +149,32 @@ export default function ListenFocusOverlay({
           <span className="text-[10px] text-[var(--text-dim)] w-10">3x</span>
         </div>
 
-        <div className="flex items-center justify-center gap-6">
+        <div className="flex items-center justify-center gap-4 sm:gap-5">
+          {onToggleLoop && (
+            <button
+              onClick={onToggleLoop}
+              aria-label="Toggle A-B loop"
+              title={loopA !== null && loopB !== null ? `Looping #${loopA + 1}–#${loopB + 1} (click to clear)` : loopA !== null ? `Loop A=#${loopA + 1} (click to set B)` : 'Set A-B loop start'}
+              className={`px-2.5 py-2 rounded-full border text-[10px] font-mono inline-flex items-center gap-1 transition ${
+                loopA !== null
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--chip-hover)]'
+              }`}
+            >
+              <Repeat className="w-3.5 h-3.5" />
+              {loopA !== null && loopB !== null ? 'A-B' : loopA !== null ? 'A…' : 'AB'}
+            </button>
+          )}
+          {onRewind10 && (
+            <button
+              onClick={onRewind10}
+              aria-label="Rewind 10 seconds"
+              title="Rewind 10s"
+              className="p-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[var(--text-muted)]"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={onPrev}
             aria-label="Previous line"

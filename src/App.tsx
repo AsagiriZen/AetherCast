@@ -18,6 +18,7 @@ import type {
   PendingMerge,
   ReadingStatsRecord,
   SeriesRecord,
+  SeriesSection,
   ShelfRecord,
   TextSegment,
   UndoSnapshot,
@@ -44,15 +45,18 @@ import {
 import { createDemoSeed, generateCoverSvg } from './data/demoBooks';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import {
-  extractFolderSeriesFromPath,
+  extractFolderSeriesAndSectionFromPath,
   inferSeriesNameFromPair,
-  inferVolumeNumberFromText
+  inferVolumeNumberFromText,
+  normalizeBookTitle
 } from './utils/seriesHelpers';
+import DuplicateEpubModal, { type DuplicateChoice } from './components/DuplicateEpubModal';
 import {
   applyBundleScriptToSegments,
   buildCharacterRecordsFromBundle,
   buildGlossaryFromBundle,
   detectAndParseUploadedJson,
+  extractAndMergeBundlesFromZip,
   loadBookScriptBundle,
   mergeStoredBundle,
   previewBundleDiff,
@@ -209,7 +213,20 @@ export default function App() {
     targetBook: BookRecord;
     diff: BundleDiffSummary;
   } | null>(null);
-  const [toast, setToast] = useState<{ msg: string; type: 'info' | 'success' | 'error' } | null>(null);
+  const [toast, setToast] = useState<{
+    msg: string;
+    type: 'info' | 'success' | 'error';
+    action?: { label: string; onClick: () => void };
+  } | null>(null);
+  const [dupPrompt, setDupPrompt] = useState<{
+    incomingTitle: string;
+    incomingChapters: number;
+    existingBook: BookRecord;
+    remainingCount: number;
+    resolve: (choice: DuplicateChoice) => void;
+  } | null>(null);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Library State
@@ -384,10 +401,18 @@ export default function App() {
     };
   }, [flushPendingPositionSave]);
 
-  const showToast = useCallback((msg: string, type: 'info' | 'success' | 'error' = 'info') => {
-    setToast({ msg, type });
-    window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3200);
-  }, []);
+  const showToast = useCallback(
+    (
+      msg: string,
+      type: 'info' | 'success' | 'error' = 'info',
+      action?: { label: string; onClick: () => void }
+    ) => {
+      setToast({ msg, type, action });
+      const ms = action ? 5500 : 3200;
+      window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), ms);
+    },
+    []
+  );
 
   // Persist Preferences & Discovered Model Pools
   useEffect(() => { localStorage.setItem('aether_display_v3', JSON.stringify(displaySettings)); }, [displaySettings]);
@@ -711,8 +736,28 @@ export default function App() {
     for (const s of await db.series.toArray()) {
       existingSeriesMap.set(s.name.toLowerCase(), s);
     }
+    const existingBooksList = await db.books.toArray();
+    const askDuplicateChoice = (
+      incomingTitle: string,
+      incomingChapters: number,
+      existingBook: BookRecord,
+      remainingCount: number
+    ): Promise<DuplicateChoice> =>
+      new Promise((resolve) => {
+        setDupPrompt({
+          incomingTitle,
+          incomingChapters,
+          existingBook,
+          remainingCount,
+          resolve: (choice) => {
+            setDupPrompt(null);
+            resolve(choice);
+          }
+        });
+      });
 
     let importedCount = 0;
+    let skippedCount = 0;
     let failedCount = 0;
     const isBatch = files.length > 1;
     const newBooksBatch: BookRecord[] = [];
@@ -723,16 +768,38 @@ export default function App() {
       const file = files[i];
       try {
         showToast(isBatch ? `Importing ${i + 1}/${files.length}: "${file.name}"...` : `Importing "${file.name}"...`);
-        const bookId = `epub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const { meta, handle } = await parseEpubWithFoliate(bookId, file);
+        const tempId = `epub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const { meta, handle } = await parseEpubWithFoliate(tempId, file);
+
+        // Duplicate EPUB detection (#19): matching normalized title + chapter count
+        const normIn = normalizeBookTitle(meta.title);
+        const dupMatch = existingBooksList.find(
+          (eb) => normalizeBookTitle(eb.title) === normIn && Math.abs(eb.totalChapters - meta.chapters.length) <= 1
+        );
+        let bookId = tempId;
+        if (dupMatch) {
+          const choice = await askDuplicateChoice(meta.title, meta.chapters.length, dupMatch, Math.max(0, files.length - i - 1));
+          if (choice === 'skip') {
+            handle.zipReader?.close().catch(() => {});
+            skippedCount++;
+            continue;
+          }
+          if (choice === 'replace') {
+            bookId = dupMatch.bookId;
+            disposeFoliateHandle(bookId);
+          }
+        }
+
         registerFoliateHandle(bookId, handle);
         const saved = await saveEpubBinary(bookId, file);
 
-        // Prefer subfolder name when importing folders; fallback to EPUB's own series metadata
-        const folderSeriesName = extractFolderSeriesFromPath(getRelPath(file), hasSubfolders);
+        // Support 4-level folders ("WebNovels/MySeries/Season 1/vol1.epub") -> series + section!
+        const { seriesName: folderSeriesName, sectionName: folderSectionName } =
+          extractFolderSeriesAndSectionFromPath(getRelPath(file), hasSubfolders);
         const targetSeriesName = folderSeriesName || meta.seriesName || null;
 
         let seriesId: string | null = null;
+        let sectionId: string | null = null;
         let volumeNumber: number | null = meta.seriesIndex || inferVolumeNumberFromText(file.name) || inferVolumeNumberFromText(meta.title);
 
         if (targetSeriesName) {
@@ -742,13 +809,32 @@ export default function App() {
             existing = {
               id: `series_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               name: targetSeriesName,
-              createdAt: Date.now()
+              createdAt: Date.now(),
+              sections: []
             };
             await db.series.put(existing);
             existingSeriesMap.set(sKey, existing);
             newSeriesBatch.push(existing);
           }
           seriesId = existing.id;
+          if (folderSectionName) {
+            const curSecs = existing.sections || [];
+            let foundSec = curSecs.find((sc) => sc.name.toLowerCase() === folderSectionName.toLowerCase());
+            if (!foundSec) {
+              foundSec = {
+                id: `sec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                name: folderSectionName,
+                order: curSecs.length
+              };
+              existing = { ...existing, sections: [...curSecs, foundSec] };
+              await db.series.put(existing);
+              existingSeriesMap.set(sKey, existing);
+              const idxNew = newSeriesBatch.findIndex((x) => x.id === existing!.id);
+              if (idxNew >= 0) newSeriesBatch[idxNew] = existing;
+              else setSeriesList((prev) => prev.map((x) => (x.id === existing!.id ? existing! : x)));
+            }
+            sectionId = foundSec.id;
+          }
           if (!volumeNumber && folderSeriesName) {
             const nextSeq = (folderVolCounters.get(existing.id) || 0) + 1;
             folderVolCounters.set(existing.id, nextSeq);
@@ -758,29 +844,32 @@ export default function App() {
           }
         }
 
+        const existingOld = bookId === dupMatch?.bookId ? dupMatch : null;
         const newBook: BookRecord = {
           bookId,
           title: meta.title,
           author: meta.author,
-          coverDataUrl: meta.coverDataUrl || generateCoverSvg(meta.title, meta.author),
+          coverDataUrl: meta.coverDataUrl || existingOld?.coverDataUrl || generateCoverSvg(meta.title, meta.author),
           isDemo: false,
-          seriesId,
-          volumeNumber,
+          seriesId: seriesId ?? existingOld?.seriesId ?? null,
+          sectionId: sectionId ?? existingOld?.sectionId ?? null,
+          volumeNumber: volumeNumber ?? existingOld?.volumeNumber ?? null,
           totalChapters: meta.chapters.length,
           totalVirtualPages: meta.totalVirtualPages,
           chapters: meta.chapters,
-          currentChapterIndex: 0,
-          currentSpreadIndex: 0,
-          scrollRatio: 0,
-          scrollTop: 0,
-          highestAnalyzedChapter: -1,
-          status: 'unread',
-          shelfIds: [],
+          currentChapterIndex: existingOld?.currentChapterIndex || 0,
+          currentSpreadIndex: existingOld?.currentSpreadIndex || 0,
+          scrollRatio: existingOld?.scrollRatio || 0,
+          scrollTop: existingOld?.scrollTop || 0,
+          highestAnalyzedChapter: existingOld?.highestAnalyzedChapter ?? -1,
+          status: existingOld?.status || 'unread',
+          shelfIds: existingOld?.shelfIds || [],
           lastReadAt: Date.now() + i,
           sizeBytes: file.size,
           storageBackend: saved.storage
         };
         await db.books.put(newBook);
+        if (!existingOld) existingBooksList.push(newBook);
 
         const matchedPreset = findMatchingCastPreset(newBook);
         if (matchedPreset) {
@@ -819,11 +908,12 @@ export default function App() {
     }
     if (isBatch) {
       const seriesNote = newSeriesBatch.length > 0 ? ` · ${newSeriesBatch.length} new series` : '';
+      const skipNote = skippedCount > 0 ? ` · ${skippedCount} skipped` : '';
       showToast(
         failedCount > 0
-          ? `Imported ${importedCount} EPUB(s)${seriesNote} (${failedCount} skipped/failed).`
-          : `Imported ${importedCount} EPUB(s)${seriesNote}!`,
-        importedCount > 0 ? 'success' : 'error'
+          ? `Imported ${importedCount} EPUB(s)${seriesNote}${skipNote} (${failedCount} failed).`
+          : `Imported ${importedCount} EPUB(s)${seriesNote}${skipNote}!`,
+        importedCount > 0 ? 'success' : 'info'
       );
     }
   };
@@ -2043,14 +2133,36 @@ export default function App() {
 
   const handleDeleteSeries = async (id: string) => {
     const target = seriesList.find((s) => s.id === id);
+    const affected = books.filter((b) => b.seriesId === id).map((b) => ({ bookId: b.bookId, seriesId: b.seriesId, sectionId: b.sectionId ?? null }));
     await db.series.delete(id);
     setSeriesList((prev) => prev.filter((x) => x.id !== id));
-    const affected = books.filter((b) => b.seriesId === id);
-    for (const b of affected) {
-      await db.books.update(b.bookId, { seriesId: null });
+    for (const a of affected) {
+      await db.books.update(a.bookId, { seriesId: null, sectionId: null });
     }
-    setBooks((prev) => prev.map((b) => (b.seriesId === id ? { ...b, seriesId: null } : b)));
-    showToast(target ? `Deleted series "${target.name}" (books kept in Library).` : 'Series deleted.', 'info');
+    setBooks((prev) => prev.map((b) => (b.seriesId === id ? { ...b, seriesId: null, sectionId: null } : b)));
+    showToast(
+      target ? `Deleted series "${target.name}".` : 'Series deleted.',
+      'info',
+      target
+        ? {
+            label: 'Undo',
+            onClick: async () => {
+              await db.series.put(target);
+              setSeriesList((prev) => (prev.some((x) => x.id === target.id) ? prev : [...prev, target]));
+              for (const a of affected) {
+                await db.books.update(a.bookId, { seriesId: a.seriesId, sectionId: a.sectionId });
+              }
+              setBooks((prev) =>
+                prev.map((b) => {
+                  const found = affected.find((x) => x.bookId === b.bookId);
+                  return found ? { ...b, seriesId: found.seriesId, sectionId: found.sectionId } : b;
+                })
+              );
+              showToast(`Restored series "${target.name}".`, 'success');
+            }
+          }
+        : undefined
+    );
   };
 
   const handleAssignBookToSeries = async (
@@ -2058,16 +2170,289 @@ export default function App() {
     seriesId: string | null,
     volNum: number | null
   ) => {
-    const updated = { ...book, seriesId, volumeNumber: volNum };
-    await db.books.update(book.bookId, { seriesId, volumeNumber: volNum });
+    const prevSeriesId = book.seriesId;
+    const prevSectionId = book.sectionId ?? null;
+    const prevVol = book.volumeNumber;
+    const nextSectionId = seriesId === book.seriesId ? (book.sectionId ?? null) : null;
+    const updated = { ...book, seriesId, sectionId: nextSectionId, volumeNumber: volNum };
+    await db.books.update(book.bookId, { seriesId, sectionId: nextSectionId, volumeNumber: volNum });
     setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? updated : b)));
     if (seriesId === null) {
-      showToast(`Removed "${book.title}" from series.`, 'info');
+      showToast(`Removed "${book.title}" from series.`, 'info', {
+        label: 'Undo',
+        onClick: async () => {
+          await db.books.update(book.bookId, { seriesId: prevSeriesId, sectionId: prevSectionId, volumeNumber: prevVol });
+          setBooks((prev) =>
+            prev.map((b) =>
+              b.bookId === book.bookId
+                ? { ...b, seriesId: prevSeriesId, sectionId: prevSectionId, volumeNumber: prevVol }
+                : b
+            )
+          );
+        }
+      });
     } else {
       const sName = seriesList.find((s) => s.id === seriesId)?.name;
       showToast(sName ? `Added "${book.title}" to "${sName}".` : 'Series assignment updated.', 'success');
     }
   };
+
+  const handleAddSeriesSection = async (seriesId: string, name: string) => {
+    const ser = seriesList.find((s) => s.id === seriesId);
+    if (!ser) return;
+    const sec: SeriesSection = {
+      id: `sec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: name.trim(),
+      order: (ser.sections || []).length
+    };
+    const nextSecs = [...(ser.sections || []), sec];
+    await db.series.update(seriesId, { sections: nextSecs });
+    setSeriesList((prev) => prev.map((s) => (s.id === seriesId ? { ...s, sections: nextSecs } : s)));
+    showToast(`Added section "${sec.name}".`, 'success');
+  };
+
+  const handleRenameSeriesSection = async (seriesId: string, sectionId: string, name: string) => {
+    const ser = seriesList.find((s) => s.id === seriesId);
+    if (!ser) return;
+    const nextSecs = (ser.sections || []).map((sc) => (sc.id === sectionId ? { ...sc, name: name.trim() } : sc));
+    await db.series.update(seriesId, { sections: nextSecs });
+    setSeriesList((prev) => prev.map((s) => (s.id === seriesId ? { ...s, sections: nextSecs } : s)));
+  };
+
+  const handleDeleteSeriesSection = async (seriesId: string, sectionId: string) => {
+    const ser = seriesList.find((s) => s.id === seriesId);
+    if (!ser) return;
+    const nextSecs = (ser.sections || []).filter((sc) => sc.id !== sectionId);
+    await db.series.update(seriesId, { sections: nextSecs });
+    setSeriesList((prev) => prev.map((s) => (s.id === seriesId ? { ...s, sections: nextSecs } : s)));
+    const affected = books.filter((b) => b.seriesId === seriesId && b.sectionId === sectionId);
+    for (const b of affected) {
+      await db.books.update(b.bookId, { sectionId: null });
+    }
+    setBooks((prev) => prev.map((b) => (b.seriesId === seriesId && b.sectionId === sectionId ? { ...b, sectionId: null } : b)));
+    showToast('Section deleted (books moved to Unsectioned).', 'info');
+  };
+
+  const handleMoveBookToSection = async (book: BookRecord, sectionId: string | null) => {
+    await db.books.update(book.bookId, { sectionId });
+    setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? { ...b, sectionId } : b)));
+    showToast(sectionId ? `Moved "${book.title}" to section.` : `Moved "${book.title}" to Unsectioned.`, 'info');
+  };
+
+  const handleReorderVolume = async (sourceBook: BookRecord, targetBook: BookRecord) => {
+    if (!sourceBook.seriesId || sourceBook.seriesId !== targetBook.seriesId) return;
+    const sameSeries = books
+      .filter((b) => b.seriesId === sourceBook.seriesId)
+      .sort((a, b) => (a.volumeNumber || 999) - (b.volumeNumber || 999));
+    const fromIdx = sameSeries.findIndex((b) => b.bookId === sourceBook.bookId);
+    const toIdx = sameSeries.findIndex((b) => b.bookId === targetBook.bookId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const nextOrder = [...sameSeries];
+    const [moved] = nextOrder.splice(fromIdx, 1);
+    nextOrder.splice(toIdx, 0, moved);
+    const updates = new Map<string, number>();
+    for (let i = 0; i < nextOrder.length; i++) {
+      updates.set(nextOrder[i].bookId, i + 1);
+      await db.books.update(nextOrder[i].bookId, { volumeNumber: i + 1 });
+    }
+    setBooks((prev) => prev.map((b) => (updates.has(b.bookId) ? { ...b, volumeNumber: updates.get(b.bookId)! } : b)));
+    showToast('Volume order updated.', 'success');
+  };
+
+  const handleMergeSeries = async (fromId: string, toId: string, asSection: boolean) => {
+    const fromSer = seriesList.find((s) => s.id === fromId);
+    const toSer = seriesList.find((s) => s.id === toId);
+    if (!fromSer || !toSer || fromId === toId) return;
+    const prevAffected = books
+      .filter((b) => b.seriesId === fromId)
+      .map((b) => ({ bookId: b.bookId, seriesId: b.seriesId, sectionId: b.sectionId ?? null, volumeNumber: b.volumeNumber }));
+    const prevToSecs = [...(toSer.sections || [])];
+    let targetSecId: string | null = null;
+    let nextToSecs = [...prevToSecs];
+    if (asSection) {
+      targetSecId = `sec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      nextToSecs = [...nextToSecs, { id: targetSecId, name: fromSer.name, order: nextToSecs.length }];
+      await db.series.update(toId, { sections: nextToSecs });
+    }
+    const baseVol = books.filter((b) => b.seriesId === toId).length;
+    for (let i = 0; i < prevAffected.length; i++) {
+      await db.books.update(prevAffected[i].bookId, {
+        seriesId: toId,
+        sectionId: targetSecId,
+        volumeNumber: baseVol + i + 1
+      });
+    }
+    await db.series.delete(fromId);
+    setSeriesList((prev) =>
+      prev.filter((s) => s.id !== fromId).map((s) => (s.id === toId ? { ...s, sections: nextToSecs } : s))
+    );
+    setBooks((prev) =>
+      prev.map((b) => {
+        const idx = prevAffected.findIndex((x) => x.bookId === b.bookId);
+        return idx >= 0 ? { ...b, seriesId: toId, sectionId: targetSecId, volumeNumber: baseVol + idx + 1 } : b;
+      })
+    );
+    showToast(`Merged "${fromSer.name}" into "${toSer.name}".`, 'success', {
+      label: 'Undo',
+      onClick: async () => {
+        await db.series.put(fromSer);
+        await db.series.update(toId, { sections: prevToSecs });
+        for (const a of prevAffected) {
+          await db.books.update(a.bookId, { seriesId: a.seriesId, sectionId: a.sectionId, volumeNumber: a.volumeNumber });
+        }
+        setSeriesList((prev) => [
+          ...prev.map((s) => (s.id === toId ? { ...s, sections: prevToSecs } : s)),
+          fromSer
+        ]);
+        setBooks((prev) =>
+          prev.map((b) => {
+            const orig = prevAffected.find((x) => x.bookId === b.bookId);
+            return orig ? { ...b, seriesId: orig.seriesId, sectionId: orig.sectionId, volumeNumber: orig.volumeNumber } : b;
+          })
+        );
+        showToast(`Undid merge of "${fromSer.name}".`, 'info');
+      }
+    });
+  };
+
+  const handleAddSeriesToShelf = async (seriesId: string, shelfId: string) => {
+    const sh = shelves.find((x) => x.id === shelfId);
+    const ser = seriesList.find((x) => x.id === seriesId);
+    if (!sh || !ser) return;
+    const nextSeriesIds = Array.from(new Set([...(sh.seriesIds || []), seriesId]));
+    await db.shelves.update(shelfId, { seriesIds: nextSeriesIds });
+    setShelves((prev) => prev.map((x) => (x.id === shelfId ? { ...x, seriesIds: nextSeriesIds } : x)));
+    const memberBooks = books.filter((b) => b.seriesId === seriesId);
+    for (const b of memberBooks) {
+      const nextIds = Array.from(new Set([...(b.shelfIds || []), shelfId]));
+      await db.books.update(b.bookId, { shelfIds: nextIds });
+    }
+    setBooks((prev) =>
+      prev.map((b) =>
+        b.seriesId === seriesId ? { ...b, shelfIds: Array.from(new Set([...(b.shelfIds || []), shelfId])) } : b
+      )
+    );
+    showToast(`Added series "${ser.name}" to "${sh.name}".`, 'success');
+  };
+
+  const handleRemoveSeriesFromShelf = async (seriesId: string, shelfId: string) => {
+    const sh = shelves.find((x) => x.id === shelfId);
+    const ser = seriesList.find((x) => x.id === seriesId);
+    if (!sh || !ser) return;
+    const nextSeriesIds = (sh.seriesIds || []).filter((id) => id !== seriesId);
+    await db.shelves.update(shelfId, { seriesIds: nextSeriesIds });
+    setShelves((prev) => prev.map((x) => (x.id === shelfId ? { ...x, seriesIds: nextSeriesIds } : x)));
+    const memberBooks = books.filter((b) => b.seriesId === seriesId);
+    for (const b of memberBooks) {
+      const nextIds = (b.shelfIds || []).filter((id) => id !== shelfId);
+      await db.books.update(b.bookId, { shelfIds: nextIds });
+    }
+    setBooks((prev) =>
+      prev.map((b) =>
+        b.seriesId === seriesId ? { ...b, shelfIds: (b.shelfIds || []).filter((id) => id !== shelfId) } : b
+      )
+    );
+    showToast(`Removed series "${ser.name}" from "${sh.name}".`, 'info');
+  };
+
+  const handleUpdateBookMeta = async (
+    book: BookRecord,
+    patch: Partial<Pick<BookRecord, 'title' | 'author' | 'status' | 'coverDataUrl' | 'queuedAt'>>
+  ) => {
+    const cleanPatch = { ...patch };
+    if (patch.coverDataUrl === '') {
+      cleanPatch.coverDataUrl = generateCoverSvg(patch.title || book.title, patch.author || book.author);
+    }
+    await db.books.update(book.bookId, cleanPatch);
+    setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? { ...b, ...cleanPatch } : b)));
+    if (activeBookRef.current?.bookId === book.bookId) {
+      const next = { ...activeBookRef.current, ...cleanPatch };
+      activeBookRef.current = next;
+      setActiveBook(next);
+    }
+    showToast('Book info saved.', 'success');
+  };
+
+  const handleToggleQueue = async (book: BookRecord, queued: boolean) => {
+    const queuedAt = queued ? Date.now() : null;
+    await db.books.update(book.bookId, { queuedAt });
+    setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? { ...b, queuedAt } : b)));
+    showToast(queued ? `Added "${book.title}" to Up Next.` : `Removed "${book.title}" from queue.`, 'info');
+  };
+
+  const handleToggleSeriesSharedCast = async (enabled: boolean) => {
+    const book = activeBookRef.current;
+    if (!book?.seriesId) return;
+    await db.series.update(book.seriesId, { sharedCast: enabled });
+    setSeriesList((prev) => prev.map((s) => (s.id === book.seriesId ? { ...s, sharedCast: enabled } : s)));
+    if (enabled) {
+      // Sync growing character pool across all volumes in this series (never overwrites existing locked voices!)
+      const seriesBooks = books.filter((b) => b.seriesId === book.seriesId);
+      const poolByNorm = new Map<string, CharacterRecord>();
+      const curChars = await db.characters.where('bookId').equals(book.bookId).toArray();
+      for (const c of curChars) poolByNorm.set(c.canonicalName.toLowerCase().trim(), c);
+      for (const sb of seriesBooks) {
+        if (sb.bookId === book.bookId) continue;
+        const sbChars = await db.characters.where('bookId').equals(sb.bookId).toArray();
+        for (const c of sbChars) {
+          const key = c.canonicalName.toLowerCase().trim();
+          if (!poolByNorm.has(key)) poolByNorm.set(key, c);
+        }
+      }
+      const existingKeys = new Set(curChars.map((c) => c.canonicalName.toLowerCase().trim()));
+      const additions: CharacterRecord[] = [];
+      for (const [key, src] of poolByNorm.entries()) {
+        if (!existingKeys.has(key)) {
+          additions.push({
+            ...src,
+            characterId: `${book.bookId}_shared_${src.characterId.split('_').pop()}_${Math.random().toString(36).slice(2, 5)}`,
+            bookId: book.bookId
+          });
+        }
+      }
+      if (additions.length > 0) {
+        await db.characters.bulkPut(additions);
+        setCharacters((prev) => [...prev, ...additions]);
+      }
+      showToast(
+        additions.length > 0
+          ? `Series cast sync ON (+${additions.length} returning character(s) added).`
+          : 'Series cast sync ON (new characters will be shared across volumes).',
+        'success'
+      );
+    } else {
+      showToast('Series cast sync turned off.', 'info');
+    }
+  };
+
+  const handleToggleLoop = useCallback(() => {
+    const cur = activeSegmentIdx;
+    if (loopA === null) {
+      setLoopA(cur);
+      setLoopB(null);
+      ttsEngineRef.current?.setLoopPoints(null, null);
+      showToast(`Loop start A set at line #${cur + 1}.`, 'info');
+    } else if (loopB === null) {
+      const a = Math.min(loopA, cur);
+      const b = Math.max(loopA, cur);
+      if (a === b) {
+        setLoopA(null);
+        setLoopB(null);
+        ttsEngineRef.current?.setLoopPoints(null, null);
+        showToast('A-B loop cleared.', 'info');
+      } else {
+        setLoopA(a);
+        setLoopB(b);
+        ttsEngineRef.current?.setLoopPoints(a, b);
+        showToast(`Looping lines #${a + 1}–#${b + 1}.`, 'success');
+      }
+    } else {
+      setLoopA(null);
+      setLoopB(null);
+      ttsEngineRef.current?.setLoopPoints(null, null);
+      showToast('A-B loop cleared.', 'info');
+    }
+  }, [activeSegmentIdx, loopA, loopB, showToast]);
 
   const handleCreateSeriesFromBooks = async (sourceBook: BookRecord, targetBook: BookRecord): Promise<SeriesRecord | null> => {
     if (sourceBook.bookId === targetBook.bookId) return null;
@@ -2113,12 +2498,12 @@ export default function App() {
 
   const handleDeleteShelf = async (id: string) => {
     const target = shelves.find((sh) => sh.id === id);
+    const affected = books.filter((b) => (b.shelfIds || []).includes(id)).map((b) => ({ bookId: b.bookId, shelfIds: [...(b.shelfIds || [])] }));
     await db.shelves.delete(id);
     setShelves((prev) => prev.filter((sh) => sh.id !== id));
-    const affected = books.filter((b) => (b.shelfIds || []).includes(id));
-    for (const b of affected) {
-      const nextIds = (b.shelfIds || []).filter((sid) => sid !== id);
-      await db.books.update(b.bookId, { shelfIds: nextIds });
+    for (const a of affected) {
+      const nextIds = a.shelfIds.filter((sid) => sid !== id);
+      await db.books.update(a.bookId, { shelfIds: nextIds });
     }
     setBooks((prev) =>
       prev.map((b) =>
@@ -2127,7 +2512,29 @@ export default function App() {
           : b
       )
     );
-    showToast(target ? `Deleted shelf "${target.name}" (books kept in Library).` : 'Shelf deleted.', 'info');
+    showToast(
+      target ? `Deleted shelf "${target.name}".` : 'Shelf deleted.',
+      'info',
+      target
+        ? {
+            label: 'Undo',
+            onClick: async () => {
+              await db.shelves.put(target);
+              setShelves((prev) => (prev.some((x) => x.id === target.id) ? prev : [...prev, target]));
+              for (const a of affected) {
+                await db.books.update(a.bookId, { shelfIds: a.shelfIds });
+              }
+              setBooks((prev) =>
+                prev.map((b) => {
+                  const found = affected.find((x) => x.bookId === b.bookId);
+                  return found ? { ...b, shelfIds: found.shelfIds } : b;
+                })
+              );
+              showToast(`Restored shelf "${target.name}".`, 'success');
+            }
+          }
+        : undefined
+    );
   };
 
   const handleToggleBookShelf = async (book: BookRecord, shelfId: string, add: boolean) => {
@@ -2139,7 +2546,20 @@ export default function App() {
     setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? { ...b, shelfIds: nextIds } : b)));
     const shName = shelves.find((s) => s.id === shelfId)?.name;
     if (shName) {
-      showToast(add ? `Added "${book.title}" to "${shName}".` : `Removed "${book.title}" from "${shName}".`, add ? 'success' : 'info');
+      showToast(
+        add ? `Added "${book.title}" to "${shName}".` : `Removed "${book.title}" from "${shName}".`,
+        add ? 'success' : 'info',
+        !add
+          ? {
+              label: 'Undo',
+              onClick: async () => {
+                const restore = Array.from(new Set([...nextIds, shelfId]));
+                await db.books.update(book.bookId, { shelfIds: restore });
+                setBooks((prev) => prev.map((b) => (b.bookId === book.bookId ? { ...b, shelfIds: restore } : b)));
+              }
+            }
+          : undefined
+      );
     }
   };
 
@@ -2362,10 +2782,23 @@ export default function App() {
 
   const handleImportBackup = async (file: File) => {
     try {
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        showToast(`Scanning & merging parts in "${file.name}"...`, 'info');
+        const { bundle, partCount, skippedFiles } = await extractAndMergeBundlesFromZip(file);
+        const charCount = bundle.characters?.length || 0;
+        const chCount = Object.keys(bundle.chapters || {}).length;
+        const skipNote = skippedFiles.length > 0 ? ` · ${skippedFiles.length} skipped` : '';
+        showToast(
+          `Merged ${partCount} part(s) from ZIP (${charCount} chars · ${chCount} ch.${skipNote}) — review to import.`,
+          'success'
+        );
+        await handleImportBundleText(JSON.stringify(bundle));
+        return;
+      }
       const rawText = await decompressBackupFile(file);
       await handleImportBundleText(rawText);
-    } catch {
-      showToast('Invalid or corrupted backup / bundle file.', 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid or corrupted backup / bundle file.', 'error');
     }
   };
 
@@ -2560,13 +2993,29 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-full ar-surface-elevated text-[var(--text)] text-xs font-medium flex items-center gap-2 pointer-events-none">
+        <div
+          className={`fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-full ar-surface-elevated text-[var(--text)] text-xs font-medium flex items-center gap-2.5 ${
+            toast.action ? '' : 'pointer-events-none'
+          }`}
+        >
           {toast.type === 'error' ? (
             <AlertCircle className="w-4 h-4 text-[#F07178] flex-shrink-0" />
           ) : (
             <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
           )}
           <span className="truncate">{toast.msg}</span>
+          {toast.action && (
+            <button
+              onClick={() => {
+                const act = toast.action;
+                setToast(null);
+                act?.onClick();
+              }}
+              className="shrink-0 px-2.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] font-semibold text-[11px] hover:opacity-90"
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
 
@@ -2598,6 +3047,16 @@ export default function App() {
           onDeleteShelf={handleDeleteShelf}
           onToggleBookShelf={handleToggleBookShelf}
           onDeleteBooks={handleDeleteBooks}
+          onAddSeriesSection={handleAddSeriesSection}
+          onRenameSeriesSection={handleRenameSeriesSection}
+          onDeleteSeriesSection={handleDeleteSeriesSection}
+          onMoveBookToSection={handleMoveBookToSection}
+          onReorderVolume={handleReorderVolume}
+          onMergeSeries={handleMergeSeries}
+          onAddSeriesToShelf={handleAddSeriesToShelf}
+          onRemoveSeriesFromShelf={handleRemoveSeriesFromShelf}
+          onUpdateBookMeta={handleUpdateBookMeta}
+          onToggleQueue={handleToggleQueue}
           canInstallApp={canInstallPwa}
           onInstallApp={async () => {
             const outcome = await promptPwaInstall();
@@ -2698,6 +3157,23 @@ export default function App() {
           detectedPov={detectedPov}
           onUpdateBookPov={handleUpdateBookPov}
           onUpdateNarratorMerge={handleUpdateNarratorMerge}
+          onRewind10={() => ttsEngineRef.current?.rewindSeconds(10)}
+          loopA={loopA}
+          loopB={loopB}
+          onToggleLoop={handleToggleLoop}
+          nextSeriesVolume={
+            activeBook.seriesId
+              ? books
+                  .filter((b) => b.seriesId === activeBook.seriesId && b.bookId !== activeBook.bookId)
+                  .sort((a, b) => (a.volumeNumber || 999) - (b.volumeNumber || 999))
+                  .find((b) => (b.volumeNumber || 999) > (activeBook.volumeNumber || 0)) || null
+              : null
+          }
+          onOpenNextVolume={(nextBk) => openBook(nextBk)}
+          seriesSharedCast={
+            activeBook.seriesId ? !!seriesList.find((s) => s.id === activeBook.seriesId)?.sharedCast : false
+          }
+          onToggleSeriesSharedCast={handleToggleSeriesSharedCast}
           onShowToast={showToast}
         />
       )}
@@ -2764,6 +3240,14 @@ export default function App() {
           setPendingBundleImport(null);
           if (cur) await applyConfirmedBundleImport(cur.bundle, cur.targetBook);
         }}
+      />
+      <DuplicateEpubModal
+        open={!!dupPrompt}
+        incomingTitle={dupPrompt?.incomingTitle || ''}
+        incomingChapters={dupPrompt?.incomingChapters || 0}
+        existingBook={dupPrompt?.existingBook || null}
+        remainingCount={dupPrompt?.remainingCount || 0}
+        onChoose={(choice) => dupPrompt?.resolve(choice)}
       />
     </div>
   );

@@ -28,7 +28,7 @@ import {
 } from './audioUtils';
 import { PHONON_VOICE_IDS, PHONON_VOICE_REPO_BASE } from './voiceCatalog';
 import { detectContextualSfx, detectInlineSfx, renderRealSfxPcm, setSfxMasterVolume } from './sfxEngine';
-import { AmbientSoundscapeEngine, detectAmbientFromText, type ResolvedAmbient } from './ambientEngine';
+import { AmbientSoundscapeEngine, detectAmbientFromText, detectAmbientMixFromText, type ResolvedAmbient } from './ambientEngine';
 import { applyGlossaryToText } from './glossary';
 import {
   getLastGoodGeminiKeyIndex,
@@ -55,6 +55,8 @@ export interface SpeakerVoiceInfo {
   pitch: number;
   depth?: number; // -8..+4 semitones deep/beast shift + low-shelf bass boost
   speed: number;
+  volumeDb?: number;
+  pan?: number;
   badgeColor: string;
 }
 
@@ -117,6 +119,11 @@ function createSilentWavUrl(): string {
 export class FullCastAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterEqLow: BiquadFilterNode | null = null;
+  private masterEqMid: BiquadFilterNode | null = null;
+  private masterEqHigh: BiquadFilterNode | null = null;
+  private loopA: number | null = null;
+  private loopB: number | null = null;
   private reverbSamples: { sampleRate: number; data: Float32Array } | null = null;
   private reverbBuffer: AudioBuffer | null = null;
   private ambient = new AmbientSoundscapeEngine();
@@ -322,6 +329,12 @@ export class FullCastAudioEngine {
       this.currentGroupIdx = active.groupIdx;
       this.callbacks.onSegmentChange(targetSegIdx, targetSegId);
 
+      // A-B loop check (segment indices)
+      if (this.loopA !== null && this.loopB !== null && this.loopB > this.loopA && targetSegIdx > this.loopB) {
+        this.start(this.currentBookId, this.currentChapterIndex, this.segments, this.loopA);
+        return;
+      }
+
       // Mid-chapter ambient crossfade: smoothly transition soundscapes as scenes shift (rain -> battle -> temple)
       if (
         this.config.voiceSettings.ambientEnabled &&
@@ -333,15 +346,10 @@ export class FullCastAudioEngine {
         const winStart = Math.max(0, targetSegIdx - 4);
         const winEnd = Math.min(this.segments.length, targetSegIdx + 12);
         const windowText = this.segments.slice(winStart, winEnd).map((s) => s.text).join(' ');
-        const detected = detectAmbientFromText(windowText);
-        if (detected !== 'none' && detected !== this.chapterEnvironment && this.ctx) {
-          this.chapterEnvironment = detected;
-          this.ambient.setTarget(
-            this.ctx,
-            detected,
-            this.config.voiceSettings.ambientVolume ?? 0.34,
-            this.masterGain || this.ctx.destination
-          );
+        const mix = detectAmbientMixFromText(windowText);
+        if (mix.primary !== 'none' && mix.primary !== this.chapterEnvironment && this.ctx) {
+          this.chapterEnvironment = mix.primary;
+          this.syncAmbient(windowText);
         }
       }
     }
@@ -350,6 +358,7 @@ export class FullCastAudioEngine {
   public updateConfig(next: FullCastAudioEngine['config']) {
     this.config = next;
     setSfxMasterVolume(next.voiceSettings.sfxVolume ?? 1.0);
+    this.applyMasterEq();
     this.syncAmbient();
   }
 
@@ -440,18 +449,80 @@ export class FullCastAudioEngine {
     return mode === 'auto' ? this.chapterEnvironment : mode;
   }
 
-  public syncAmbient() {
+  public syncAmbient(sampleText?: string) {
     if (!this.playing) {
       this.ambient.stop();
       return;
     }
+    const vs = this.config.voiceSettings;
     const target = this.resolveTargetAmbient();
+    const vol1 = vs.ambientVolume ?? 0.34;
     if (target === 'none') {
       this.ambient.stop();
       return;
     }
     const ctx = this.getAudioContext();
-    this.ambient.setTarget(ctx, target, this.config.voiceSettings.ambientVolume ?? 0.34, this.masterGain || ctx.destination);
+    const dest = this.masterGain || ctx.destination;
+
+    if (vs.ambientAutoMix && (vs.ambientMode || 'auto') === 'auto') {
+      const text = sampleText || this.segments.slice(0, 24).map((s) => s.text).join(' ');
+      const mix = detectAmbientMixFromText(text);
+      const p = mix.primary !== 'none' ? mix.primary : target;
+      const s = mix.secondary !== 'none' && mix.secondary !== p ? mix.secondary : 'none';
+      this.ambient.setDualTarget(ctx, p, s, vol1, vol1 * (mix.secondaryRatio || 0.45), dest);
+      return;
+    }
+
+    const layer2Mode = vs.ambientLayer2Mode && vs.ambientLayer2Mode !== 'auto' ? vs.ambientLayer2Mode : 'none';
+    const vol2 = vs.ambientLayer2Volume ?? 0.16;
+    if (layer2Mode !== 'none' && layer2Mode !== target && vol2 > 0.001) {
+      this.ambient.setDualTarget(ctx, target, layer2Mode, vol1, vol2, dest);
+    } else {
+      this.ambient.setTarget(ctx, target, vol1, dest);
+    }
+  }
+
+  public applyMasterEq() {
+    if (!this.masterEqLow || !this.masterEqMid || !this.masterEqHigh) return;
+    const preset = this.config.voiceSettings.masterEqPreset || 'flat';
+    if (preset === 'warm_night') {
+      this.masterEqLow.gain.value = 3.0;
+      this.masterEqMid.gain.value = -1.0;
+      this.masterEqHigh.gain.value = -3.5;
+    } else if (preset === 'crisp_speech') {
+      this.masterEqLow.gain.value = -2.0;
+      this.masterEqMid.gain.value = 2.8;
+      this.masterEqHigh.gain.value = 2.2;
+    } else if (preset === 'vocal_boost') {
+      this.masterEqLow.gain.value = -1.5;
+      this.masterEqMid.gain.value = 4.2;
+      this.masterEqHigh.gain.value = 1.0;
+    } else {
+      this.masterEqLow.gain.value = 0;
+      this.masterEqMid.gain.value = 0;
+      this.masterEqHigh.gain.value = 0;
+    }
+  }
+
+  public setLoopPoints(a: number | null, b: number | null) {
+    this.loopA = a;
+    this.loopB = b;
+  }
+
+  public getLoopState(): { loopA: number | null; loopB: number | null } {
+    return { loopA: this.loopA, loopB: this.loopB };
+  }
+
+  public rewindSeconds(sec = 10) {
+    if (this.cachedAudioEl) {
+      this.cachedAudioEl.currentTime = Math.max(0, this.cachedAudioEl.currentTime - sec);
+      return;
+    }
+    if (!this.playing || !this.segments.length) return;
+    // Estimate ~2 segments per ~10s for instant Web Audio rewind without deadlocking
+    const approxStep = Math.max(1, Math.round(sec / 5));
+    const target = Math.max(0, (this.lastEmittedSegIdx >= 0 ? this.lastEmittedSegIdx : 0) - approxStep);
+    this.start(this.currentBookId, this.currentChapterIndex, this.segments, target);
   }
 
   public previewAmbient(env: ResolvedAmbient, volume: number) {
@@ -1245,7 +1316,21 @@ export class FullCastAudioEngine {
       this.ctx = new AC({ sampleRate: 24000 });
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1.0;
-      this.masterGain.connect(this.ctx.destination);
+      this.masterEqLow = this.ctx.createBiquadFilter();
+      this.masterEqLow.type = 'lowshelf';
+      this.masterEqLow.frequency.value = 180;
+      this.masterEqMid = this.ctx.createBiquadFilter();
+      this.masterEqMid.type = 'peaking';
+      this.masterEqMid.frequency.value = 2400;
+      this.masterEqMid.Q.value = 0.9;
+      this.masterEqHigh = this.ctx.createBiquadFilter();
+      this.masterEqHigh.type = 'highshelf';
+      this.masterEqHigh.frequency.value = 5200;
+      this.masterGain.connect(this.masterEqLow);
+      this.masterEqLow.connect(this.masterEqMid);
+      this.masterEqMid.connect(this.masterEqHigh);
+      this.masterEqHigh.connect(this.ctx.destination);
+      this.applyMasterEq();
       this.reverbBuffer = null;
       this.nextStartTime = 0;
       this.ctx.onstatechange = () => {
@@ -1257,7 +1342,21 @@ export class FullCastAudioEngine {
     if (!this.masterGain) {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1.0;
-      this.masterGain.connect(this.ctx.destination);
+      this.masterEqLow = this.ctx.createBiquadFilter();
+      this.masterEqLow.type = 'lowshelf';
+      this.masterEqLow.frequency.value = 180;
+      this.masterEqMid = this.ctx.createBiquadFilter();
+      this.masterEqMid.type = 'peaking';
+      this.masterEqMid.frequency.value = 2400;
+      this.masterEqMid.Q.value = 0.9;
+      this.masterEqHigh = this.ctx.createBiquadFilter();
+      this.masterEqHigh.type = 'highshelf';
+      this.masterEqHigh.frequency.value = 5200;
+      this.masterGain.connect(this.masterEqLow);
+      this.masterEqLow.connect(this.masterEqMid);
+      this.masterEqMid.connect(this.masterEqHigh);
+      this.masterEqHigh.connect(this.ctx.destination);
+      this.applyMasterEq();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -1277,7 +1376,7 @@ export class FullCastAudioEngine {
     gapSec = 0.08,
     playbackRate = 1.0,
     detuneCents = 0,
-    fx?: { mode: TextSegment['mode']; speakerId: string; isBox?: boolean; isNarration?: boolean; depth?: number }
+    fx?: { mode: TextSegment['mode']; speakerId: string; isBox?: boolean; isNarration?: boolean; depth?: number; volumeDb?: number; pan?: number; skipFx?: boolean }
   ): { node: AudioBufferSourceNode; startAt: number; endAt: number } {
     const cleanPcm = sanitizeAndFadePcm(this.trimEdgeSilence(float32Pcm, sampleRate), sampleRate);
     const buffer = ctx.createBuffer(1, Math.max(1, cleanPcm.length), sampleRate);
@@ -1290,13 +1389,34 @@ export class FullCastAudioEngine {
       src.detune.value = Math.max(-900, Math.min(450, detuneCents));
     }
 
-    const dest = this.masterGain || ctx.destination;
+    const baseDest = this.masterGain || ctx.destination;
+    const extraNodes: AudioNode[] = [];
+    let finalDest: AudioNode = baseDest;
+
+    // Subtle per-character volume trim (-6..+6 dB) and stereo pan (-0.6..+0.6)
+    const volDb = Math.max(-6, Math.min(6, fx?.volumeDb || 0));
+    const panVal = Math.max(-0.6, Math.min(0.6, fx?.pan || 0));
+    if (Math.abs(volDb) > 0.05) {
+      const trim = ctx.createGain();
+      trim.gain.value = Math.pow(10, volDb / 20);
+      trim.connect(finalDest);
+      extraNodes.push(trim);
+      finalDest = trim;
+    }
+    if (Math.abs(panVal) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = panVal;
+      panner.connect(finalDest);
+      extraNodes.push(panner);
+      finalDest = panner;
+    }
+
     const fxScale = Math.max(0, Math.min(2.0, this.config.voiceSettings.modeFxIntensity ?? 1.0));
-    const fxOn = this.config.voiceSettings.modeFxEnabled !== false && fxScale > 0;
+    const fxOn = !fx?.skipFx && this.config.voiceSettings.modeFxEnabled !== false && fxScale > 0;
     const kind = fxOn ? this.getFxKind(fx) : 'none';
-    const depth = fx?.depth || 0;
-    const bassBoostDb = depth <= -2 ? Math.min(9, Math.abs(depth) * 1.4) : detuneCents <= -200 ? 4.5 : 0;
-    const extraNodes = this.connectAcousticFx(ctx, src, dest, kind, fxScale, bassBoostDb);
+    const depth = fx?.skipFx ? 0 : (fx?.depth || 0);
+    const bassBoostDb = fx?.skipFx ? 0 : (depth <= -2 ? Math.min(9, Math.abs(depth) * 1.4) : detuneCents <= -200 ? 4.5 : 0);
+    extraNodes.push(...this.connectAcousticFx(ctx, src, finalDest, kind, fxScale, bassBoostDb));
 
     const origOnEnded = src.onended;
     src.addEventListener('ended', () => {
@@ -1336,6 +1456,8 @@ export class FullCastAudioEngine {
           pitch: merged.pitch || 1.0,
           depth: merged.depth || 0,
           speed: merged.speed || 1.0,
+          volumeDb: merged.volumeDb || 0,
+          pan: merged.pan || 0,
           badgeColor: merged.traits?.gender === 'F' ? 'bg-rose-600' : 'bg-teal-600'
         };
       }
@@ -1404,6 +1526,8 @@ export class FullCastAudioEngine {
         pitch: isYuanLi && (ch.pitch || 1.0) > 0.82 ? 0.80 : ch.pitch || 1.0,
         depth: resolvedDepth,
         speed: ch.speed || 1.0,
+        volumeDb: ch.volumeDb || 0,
+        pan: ch.pan || 0,
         badgeColor: ch.traits?.gender === 'F' ? 'bg-rose-600' : 'bg-teal-600'
       };
     }
@@ -2921,13 +3045,21 @@ export class FullCastAudioEngine {
           playbackRate,
           synth.fxAlreadyBaked ? 0 : pitchDetune,
           synth.fxAlreadyBaked
-            ? undefined
+            ? {
+                mode: group.mode,
+                speakerId: group.speakerId,
+                volumeDb: info.volumeDb,
+                pan: info.pan,
+                skipFx: true
+              }
             : {
                 mode: group.mode,
                 speakerId: group.speakerId,
                 isBox,
                 isNarration: group.isNarration,
-                depth: depthSemitones
+                depth: depthSemitones,
+                volumeDb: info.volumeDb,
+                pan: info.pan
               }
         );
         this.activeSources.add(node);

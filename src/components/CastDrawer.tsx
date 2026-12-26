@@ -46,7 +46,7 @@ import {
 } from '../audio/audioUtils';
 import { recommendVoicesWithAi } from '../ai/voiceRecommender';
 import { KNOWN_GEMINI_TTS_PRESETS } from '../ai/geminiModels';
-import { generateFullBookAnalysisPrompt, mergeMultipleBundles, detectAndParseUploadedJson, type AetherBookBundle } from '../utils/aiBundle';
+import { extractAndMergeBundlesFromZip, generateFullBookAnalysisPrompt, mergeMultipleBundles, detectAndParseUploadedJson, type AetherBookBundle } from '../utils/aiBundle';
 import { exportBookAudiobookZip } from '../utils/audiobookExport';
 import { compressStringToGzipBlob, decompressBackupFile } from '../db';
 
@@ -134,6 +134,8 @@ interface CastDrawerProps {
   detectedPov?: 'first' | 'third';
   onUpdateBookPov?: (pov: 'auto' | 'first' | 'third') => void;
   onUpdateNarratorMerge?: (charId: string | null) => void;
+  seriesSharedCast?: boolean;
+  onToggleSeriesSharedCast?: (enabled: boolean) => void;
   onShowToast?: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -622,6 +624,58 @@ const CharacterCard = memo(function CharacterCard({
               {(c.depth || 0) <= -4 ? 'Beast ON' : 'Beast'}
             </button>
           </div>
+          <div className="grid grid-cols-2 gap-3 text-[10px] text-[var(--text-muted)] pt-1">
+            <label className="space-y-1 block">
+              <div className="flex items-center justify-between">
+                <span>Volume Trim</span>
+                <span className="font-mono text-[var(--text)]">
+                  {(c.volumeDb || 0) > 0 ? `+${c.volumeDb}` : c.volumeDb || 0} dB
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label={`Volume trim for ${c.canonicalName}`}
+                min="-6"
+                max="6"
+                step="0.5"
+                value={c.volumeDb || 0}
+                onChange={(e) =>
+                  onUpdateCharacter(c.characterId, {
+                    volumeDb: Number(e.target.value),
+                    isUserLocked: true
+                  })
+                }
+                className="w-full min-w-0 block accent-[var(--accent)]"
+              />
+            </label>
+            <label className="space-y-1 block">
+              <div className="flex items-center justify-between">
+                <span>Stereo Pan</span>
+                <span className="font-mono text-[var(--text)]">
+                  {Math.abs(c.pan || 0) < 0.05
+                    ? 'Center'
+                    : (c.pan || 0) < 0
+                      ? `L ${Math.round(Math.abs(c.pan || 0) * 100)}`
+                      : `R ${Math.round((c.pan || 0) * 100)}`}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label={`Stereo pan for ${c.canonicalName}`}
+                min="-0.6"
+                max="0.6"
+                step="0.1"
+                value={c.pan || 0}
+                onChange={(e) =>
+                  onUpdateCharacter(c.characterId, {
+                    pan: Number(e.target.value),
+                    isUserLocked: true
+                  })
+                }
+                className="w-full min-w-0 block accent-[var(--accent)]"
+              />
+            </label>
+          </div>
 
           {/* Acting / Emotion Profile (#1 — 0 extra API calls) */}
           <div className="space-y-1.5 pt-1 border-t border-[var(--border)]">
@@ -770,6 +824,8 @@ export default function CastDrawer({
   detectedPov = 'third',
   onUpdateBookPov,
   onUpdateNarratorMerge,
+  seriesSharedCast = false,
+  onToggleSeriesSharedCast,
   onShowToast
 }: CastDrawerProps) {
   const [drawerTab, setDrawerTab] = useState<'cast' | 'script' | 'qa' | 'glossary'>('cast');
@@ -1149,7 +1205,7 @@ export default function CastDrawer({
                         <Upload className="w-3 h-3" /> Import
                         <input
                           type="file"
-                          accept=".json,.gz"
+                          accept=".json,.gz,.zip"
                           className="hidden"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
@@ -1358,10 +1414,10 @@ export default function CastDrawer({
                   </button>
                   {onImportPreset && (
                     <label className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] hover:bg-[var(--chip-hover)] text-[11px] font-medium flex items-center gap-1 cursor-pointer">
-                      <Upload className="w-3 h-3" /> Upload .json
+                      <Upload className="w-3 h-3" /> Upload .json / .zip
                       <input
                         type="file"
-                        accept=".json,.gz"
+                        accept=".json,.gz,.zip"
                         className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
@@ -1382,24 +1438,30 @@ export default function CastDrawer({
                   )}
                   <label
                     className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] hover:bg-[var(--chip-hover)] text-[11px] font-medium flex items-center gap-1 cursor-pointer"
-                    title="Select multiple part*.json chatbot files to merge into one bundle"
+                    title="Select multiple part*.json chatbot files or a .zip archive to merge into one bundle"
                   >
                     <GitMerge className="w-3 h-3" /> Merge Parts
                     <input
                       type="file"
                       multiple
-                      accept=".json,.gz"
+                      accept=".json,.gz,.zip"
                       className="hidden"
                       onChange={async (e) => {
                         const files = Array.from(e.target.files || []);
                         e.target.value = '';
-                        if (files.length < 2) {
-                          onShowToast?.('Select 2 or more .json/.gz bundle parts to merge.', 'info');
+                        if (files.length === 0) return;
+                        if (files.length === 1 && !files[0].name.toLowerCase().endsWith('.zip')) {
+                          onShowToast?.('Select 2 or more .json/.gz bundle parts (or 1 .zip) to merge.', 'info');
                           return;
                         }
                         try {
                           const parsedBundles: AetherBookBundle[] = [];
                           for (const f of files) {
+                            if (f.name.toLowerCase().endsWith('.zip')) {
+                              const z = await extractAndMergeBundlesFromZip(f);
+                              parsedBundles.push(z.bundle);
+                              continue;
+                            }
                             const txt = await decompressBackupFile(f);
                             const p = detectAndParseUploadedJson(txt);
                             if (p.kind === 'bundle') parsedBundles.push(p.bundle);
@@ -1629,6 +1691,19 @@ export default function CastDrawer({
                   <p className="text-[10px] text-[var(--text-dim)] leading-snug">
                     Merging Narrator with the protagonist in 1st-person books combines both into 1 Gemini slot (~50% fewer calls).
                   </p>
+                  {activeBook.seriesId && onToggleSeriesSharedCast && (
+                    <label className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-[11px] cursor-pointer">
+                      <span className="text-[var(--text-muted)]">
+                        Share cast pool across series <span className="text-[10px] text-[var(--text-dim)]">(keeps returning voices; new chars added freely)</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={!!seriesSharedCast}
+                        onChange={(e) => onToggleSeriesSharedCast(e.target.checked)}
+                        className="accent-[var(--accent)] w-4 h-4 shrink-0"
+                      />
+                    </label>
+                  )}
                 </div>
               )}
 

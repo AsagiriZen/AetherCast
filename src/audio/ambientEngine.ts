@@ -28,7 +28,7 @@ export const AMBIENT_OPTIONS: Array<{ id: AmbientSoundscapeId; label: string }> 
   { id: 'dungeon', label: 'Dungeon / Crypt' }
 ];
 
-const ENV_PATTERNS: Array<{ id: ResolvedAmbient; re: RegExp; weight: number }> = [
+const ENV_PATTERNS: Array<{ id: Exclude<ResolvedAmbient, 'none'>; re: RegExp; weight: number }> = [
   { id: 'storm', re: /\b(?:thunderstorm|lightning\s+(?:bolt|strike|strikes|crack|cracks|flashes)|thunder\s+(?:roars|rumbles|claps|strikes)|tempest|tribulation\s+lightning)\b/gi, weight: 2.2 },
   { id: 'rain', re: /\b(?:heavy\s+rain|pouring\s+rain|it\s+is\s+raining|it\s+rains|raindrops?|downpour|drizzle|drenched\s+in\s+rain|sound\s+of\s+rain|umbrellas?)\b/gi, weight: 2.4 },
   { id: 'snow', re: /\b(?:snowing|snowfall|blizzard|snowflakes?|snow-covered|heavy\s+snow|freezing\s+snow|bitter\s+winter)\b/gi, weight: 2.6 },
@@ -50,19 +50,40 @@ const ENV_PATTERNS: Array<{ id: ResolvedAmbient; re: RegExp; weight: number }> =
 ];
 
 export function detectAmbientFromText(text: string): ResolvedAmbient {
-  if (!text || text.length < 80) return 'none';
-  let best: ResolvedAmbient = 'none';
-  let bestScore = 2.6;
+  return detectAmbientMixFromText(text).primary;
+}
+
+export function detectAmbientMixFromText(text: string): {
+  primary: ResolvedAmbient;
+  secondary: ResolvedAmbient;
+  secondaryRatio: number;
+} {
+  if (!text || text.length < 80) return { primary: 'none', secondary: 'none', secondaryRatio: 0 };
+  const scored: Array<{ id: Exclude<ResolvedAmbient, 'none'>; score: number }> = [];
   for (const ep of ENV_PATTERNS) {
     const m = text.match(ep.re);
     if (!m) continue;
     const sc = m.length * ep.weight;
-    if (sc > bestScore) {
-      bestScore = sc;
-      best = ep.id;
-    }
+    if (sc > 2.4) scored.push({ id: ep.id, score: sc });
   }
-  return best;
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 0) return { primary: 'none', secondary: 'none', secondaryRatio: 0 };
+  const primary = scored[0].id;
+  if (scored.length >= 2 && scored[1].score >= Math.max(2.6, scored[0].score * 0.42)) {
+    const ratio = Math.max(0.28, Math.min(0.65, scored[1].score / scored[0].score));
+    return { primary, secondary: scored[1].id, secondaryRatio: ratio };
+  }
+  // Natural complementary pairs when only one strong cue is present
+  const COMPLEMENT: Partial<Record<Exclude<ResolvedAmbient, 'none'>, [Exclude<ResolvedAmbient, 'none'>, number]>> = {
+    storm: ['wind', 0.36],
+    rain: ['wind', 0.28],
+    tavern: ['fire', 0.38],
+    sandstorm: ['wind', 0.45],
+    dungeon: ['cave', 0.34]
+  };
+  const pair = COMPLEMENT[primary];
+  if (pair) return { primary, secondary: pair[0], secondaryRatio: pair[1] };
+  return { primary, secondary: 'none', secondaryRatio: 0 };
 }
 
 const SAMPLE_BY_ENV: Partial<Record<ResolvedAmbient, string>> = {
@@ -122,7 +143,7 @@ function createPinkNoiseBuffer(ctx: AudioContext, seconds = 4): AudioBuffer {
   return buf;
 }
 
-export class AmbientSoundscapeEngine {
+class AmbientLayer {
   private ctx: AudioContext | null = null;
   private currentEnv: ResolvedAmbient = 'none';
   private volume = 0.14;
@@ -131,10 +152,13 @@ export class AmbientSoundscapeEngine {
   private activeNodes: AudioNode[] = [];
   private activeSource: AudioBufferSourceNode | null = null;
   private lfoOsc: OscillatorNode | null = null;
-  private sampleCache = new Map<string, AudioBuffer>();
+  private sampleCache: Map<string, AudioBuffer>;
   private token = 0;
 
-  // Keep ambient strictly underneath dialogue: safe ceiling + automatic ducking during speech!
+  constructor(sampleCache: Map<string, AudioBuffer>) {
+    this.sampleCache = sampleCache;
+  }
+
   private effectiveGain(): number {
     const safeBase = Math.min(0.18, Math.max(0, this.volume) * 0.48);
     return this.ducked ? safeBase * 0.42 : safeBase;
@@ -144,7 +168,6 @@ export class AmbientSoundscapeEngine {
     if (this.ducked === active) return;
     this.ducked = active;
     if (this.masterGain && this.ctx) {
-      // Duck swiftly when voice starts, gently swell back during pauses
       const tc = active ? 0.16 : 0.65;
       this.masterGain.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, tc);
     }
@@ -161,7 +184,7 @@ export class AmbientSoundscapeEngine {
       return;
     }
     this.stop();
-    if (env === 'none') return;
+    if (env === 'none' || volume <= 0.001) return;
     this.currentEnv = env;
     this.startLoop(ctx, env, dest);
   }
@@ -291,5 +314,47 @@ export class AmbientSoundscapeEngine {
     }
     this.activeNodes = [];
     this.masterGain = null;
+  }
+}
+
+export class AmbientSoundscapeEngine {
+  private sampleCache = new Map<string, AudioBuffer>();
+  private layer1: AmbientLayer;
+  private layer2: AmbientLayer;
+
+  constructor() {
+    this.layer1 = new AmbientLayer(this.sampleCache);
+    this.layer2 = new AmbientLayer(this.sampleCache);
+  }
+
+  public setDucking(active: boolean) {
+    this.layer1.setDucking(active);
+    this.layer2.setDucking(active);
+  }
+
+  public setTarget(ctx: AudioContext, env: ResolvedAmbient, volume: number, dest?: AudioNode) {
+    this.layer1.setTarget(ctx, env, volume, dest);
+    this.layer2.stop();
+  }
+
+  public setDualTarget(
+    ctx: AudioContext,
+    env1: ResolvedAmbient,
+    env2: ResolvedAmbient,
+    vol1: number,
+    vol2: number,
+    dest?: AudioNode
+  ) {
+    this.layer1.setTarget(ctx, env1, vol1, dest);
+    if (env2 !== 'none' && env2 !== env1 && vol2 > 0.001) {
+      this.layer2.setTarget(ctx, env2, vol2, dest);
+    } else {
+      this.layer2.stop();
+    }
+  }
+
+  public stop() {
+    this.layer1.stop();
+    this.layer2.stop();
   }
 }

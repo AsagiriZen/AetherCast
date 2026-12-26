@@ -78,16 +78,36 @@ export function formatFolderName(folderName: string): string {
 }
 
 export function extractFolderSeriesFromPath(relPath: string, hasSubfolders: boolean): string | null {
+  return extractFolderSeriesAndSectionFromPath(relPath, hasSubfolders).seriesName;
+}
+
+export function extractFolderSeriesAndSectionFromPath(
+  relPath: string,
+  hasSubfolders: boolean
+): { seriesName: string | null; sectionName: string | null } {
   const norm = (relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  if (!norm) return null;
+  if (!norm) return { seriesName: null, sectionName: null };
   const parts = norm.split('/').filter(Boolean);
-  if (parts.length < 2) return null; // Root file with no folder
+  if (parts.length < 2) return { seriesName: null, sectionName: null };
   if (parts.length === 2) {
     // Only 1 folder deep (e.g. "Nano Machine/01.epub")
-    // If the selection also contains deeper subfolders (e.g. "WebNovels/Nano Machine/01.epub"),
-    // then parts[0] ("WebNovels") is just a wrapper directory — don't lump loose files into it.
-    return hasSubfolders ? null : formatFolderName(parts[0]);
+    return { seriesName: hasSubfolders ? null : formatFolderName(parts[0]), sectionName: null };
   }
-  // 3+ parts (e.g. "WebNovels/Absolute Sword Sense/vol1.epub") -> immediate parent folder!
-  return formatFolderName(parts[parts.length - 2]);
+  if (parts.length === 3) {
+    // e.g. "WebNovels/Absolute Sword Sense/vol1.epub"
+    return { seriesName: formatFolderName(parts[1]), sectionName: null };
+  }
+  // 4+ parts (e.g. "WebNovels/MySeries/Season 1/vol1.epub") -> series + section!
+  return {
+    seriesName: formatFolderName(parts[parts.length - 3]),
+    sectionName: formatFolderName(parts[parts.length - 2])
+  };
+}
+
+export function normalizeBookTitle(title: string): string {
+  return (title || '')
+    .toLowerCase()
+    .replace(/\.epub$/i, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }

@@ -4,15 +4,19 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Download,
   Folder,
   FolderMinus,
   FolderPlus,
+  GitMerge,
   Grid,
   Keyboard,
   Layers,
   Library,
   List,
+  ListPlus,
   Menu,
   MoreVertical,
   Palette,
@@ -28,6 +32,8 @@ import {
 import type { AppSettings, BookRecord, SeriesRecord, ShelfRecord } from '../types';
 import type { AppSurfaceMeta, AppThemeMeta } from '../themes';
 import ThemePicker from './ThemePicker';
+import ConfirmModal from './ConfirmModal';
+import BookEditModal from './BookEditModal';
 
 interface LibraryViewProps {
   books: BookRecord[];
@@ -53,6 +59,19 @@ interface LibraryViewProps {
   onDeleteShelf: (id: string) => void;
   onToggleBookShelf: (book: BookRecord, shelfId: string, add: boolean) => void;
   onDeleteBooks: (bookIds: string[]) => void;
+  onAddSeriesSection: (seriesId: string, name: string) => void;
+  onRenameSeriesSection: (seriesId: string, sectionId: string, name: string) => void;
+  onDeleteSeriesSection: (seriesId: string, sectionId: string) => void;
+  onMoveBookToSection: (book: BookRecord, sectionId: string | null) => void;
+  onReorderVolume: (sourceBook: BookRecord, targetBook: BookRecord) => void;
+  onMergeSeries: (fromId: string, toId: string, asSection: boolean) => void;
+  onAddSeriesToShelf: (seriesId: string, shelfId: string) => void;
+  onRemoveSeriesFromShelf: (seriesId: string, shelfId: string) => void;
+  onUpdateBookMeta: (
+    book: BookRecord,
+    patch: Partial<Pick<BookRecord, 'title' | 'author' | 'status' | 'coverDataUrl' | 'queuedAt'>>
+  ) => void;
+  onToggleQueue: (book: BookRecord, queued: boolean) => void;
   canInstallApp?: boolean;
   onInstallApp?: () => void;
 }
@@ -85,6 +104,16 @@ export default function LibraryView({
   onDeleteShelf,
   onToggleBookShelf,
   onDeleteBooks,
+  onAddSeriesSection,
+  onRenameSeriesSection,
+  onDeleteSeriesSection,
+  onMoveBookToSection,
+  onReorderVolume,
+  onMergeSeries,
+  onAddSeriesToShelf,
+  onRemoveSeriesFromShelf,
+  onUpdateBookMeta,
+  onToggleQueue,
   canInstallApp = false,
   onInstallApp
 }: LibraryViewProps) {
@@ -114,9 +143,26 @@ export default function LibraryView({
   const [renamePromptSeries, setRenamePromptSeries] = useState<SeriesRecord | null>(null);
   const [renamePromptDraft, setRenamePromptDraft] = useState('');
   const [draggedBookId, setDraggedBookId] = useState<string | null>(null);
+  const [draggedSeriesId, setDraggedSeriesId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [assignSeriesBook, setAssignSeriesBook] = useState<BookRecord | null>(null);
   const [assignVolDraft, setAssignVolDraft] = useState<string>('');
+  const [editingBook, setEditingBook] = useState<BookRecord | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
+  const [pendingMergeSeries, setPendingMergeSeries] = useState<{ from: SeriesRecord; to: SeriesRecord } | null>(null);
+  const [mergeAsSection, setMergeAsSection] = useState(true);
+  const [newSectionName, setNewSectionName] = useState('');
+  const [addingSection, setAddingSection] = useState(false);
+  const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
+  const [editingSectionDraft, setEditingSectionDraft] = useState('');
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const longPressTimerRef = useRef<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -127,6 +173,21 @@ export default function LibraryView({
   } | null>(null);
   const [focusedIdx, setFocusedIdx] = useState(0);
 
+  const openContextMenuAt = (
+    clientX: number,
+    clientY: number,
+    target:
+      | { kind: 'book'; book: BookRecord }
+      | { kind: 'series'; series: SeriesRecord }
+      | { kind: 'shelf'; shelf: ShelfRecord }
+  ) => {
+    const menuW = 224;
+    const menuH = 260;
+    const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, clientX));
+    const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, clientY));
+    setContextMenu({ x, y, target });
+  };
+
   const openContextMenu = (
     e: React.MouseEvent,
     target:
@@ -136,11 +197,30 @@ export default function LibraryView({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuW = 212;
-    const menuH = 220;
-    const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX));
-    const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY));
-    setContextMenu({ x, y, target });
+    openContextMenuAt(e.clientX, e.clientY, target);
+  };
+
+  const startLongPress = (
+    e: React.TouchEvent,
+    target:
+      | { kind: 'book'; book: BookRecord }
+      | { kind: 'series'; series: SeriesRecord }
+      | { kind: 'shelf'; shelf: ShelfRecord }
+  ) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      openContextMenuAt(t.clientX, t.clientY, target);
+      longPressTimerRef.current = null;
+    }, 450);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
   useEffect(() => {
@@ -177,10 +257,15 @@ export default function LibraryView({
   }, [books]);
 
   const filteredBooks = useMemo(() => {
+    const activeShelf = activeShelfId ? shelves.find((s) => s.id === activeShelfId) : null;
     return books
       .filter((b) => {
         if (activeSeriesId && b.seriesId !== activeSeriesId) return false;
-        if (activeShelfId && !(b.shelfIds || []).includes(activeShelfId)) return false;
+        if (activeShelfId) {
+          const inBook = (b.shelfIds || []).includes(activeShelfId);
+          const inSeries = !!(b.seriesId && activeShelf?.seriesIds?.includes(b.seriesId));
+          if (!inBook && !inSeries) return false;
+        }
         if (libFilter !== 'all' && b.status !== libFilter) return false;
         if (libSearchQuery.trim()) {
           const q = libSearchQuery.toLowerCase();
@@ -194,7 +279,12 @@ export default function LibraryView({
         if (libSort === 'author') return a.author.localeCompare(b.author);
         return (b.lastReadAt || 0) - (a.lastReadAt || 0);
       });
-  }, [books, activeSeriesId, activeShelfId, libFilter, libSearchQuery, libSort]);
+  }, [books, activeSeriesId, activeShelfId, shelves, libFilter, libSearchQuery, libSort]);
+
+  const queuedBooks = useMemo(
+    () => books.filter((b) => !!b.queuedAt).sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0)),
+    [books]
+  );
 
   const libraryDisplayItems: DisplayItem[] = useMemo(() => {
     if (!groupBySeries || activeSeriesId || libViewMode === 'list') {
@@ -329,13 +419,23 @@ export default function LibraryView({
     [activeShelfId, shelves]
   );
 
+  const draggedSeries = useMemo(
+    () => (draggedSeriesId ? seriesList.find((s) => s.id === draggedSeriesId) || null : null),
+    [draggedSeriesId, seriesList]
+  );
+
   const handleBookDropOnBook = async (targetBook: BookRecord) => {
     const src = draggedBook;
     setDraggedBookId(null);
     setDropTargetId(null);
     if (!src || src.bookId === targetBook.bookId) return;
-    // Inside a series, don't create a nested series
-    if (activeSeriesId) return;
+    // Inside a series, drag-to-reorder volumes cleanly!
+    if (activeSeriesId) {
+      if (src.seriesId === activeSeriesId && targetBook.seriesId === activeSeriesId) {
+        onReorderVolume(src, targetBook);
+      }
+      return;
+    }
     // If target already belongs to a series, drop adds the book to that series
     if (targetBook.seriesId && groupBySeries) {
       const vol = src.volumeNumber ?? books.filter((b) => b.seriesId === targetBook.seriesId).length + 1;
@@ -349,33 +449,52 @@ export default function LibraryView({
     }
   };
 
-  const handleBookDropOnSeries = (targetSeries: SeriesRecord) => {
-    const src = draggedBook;
+  const handleDropOnSeries = (targetSeries: SeriesRecord) => {
+    const srcSeries = draggedSeries;
+    const srcBook = draggedBook;
+    setDraggedSeriesId(null);
     setDraggedBookId(null);
     setDropTargetId(null);
-    if (!src || src.seriesId === targetSeries.id) return;
+    if (srcSeries && srcSeries.id !== targetSeries.id) {
+      setMergeAsSection(true);
+      setPendingMergeSeries({ from: srcSeries, to: targetSeries });
+      return;
+    }
+    if (!srcBook || srcBook.seriesId === targetSeries.id) return;
     const count = books.filter((b) => b.seriesId === targetSeries.id).length;
-    onAssignBookToSeries(src, targetSeries.id, src.volumeNumber ?? count + 1);
+    onAssignBookToSeries(srcBook, targetSeries.id, srcBook.volumeNumber ?? count + 1);
   };
 
-  const handleBookDropOnShelf = (targetShelf: ShelfRecord) => {
-    const src = draggedBook;
+  const handleDropOnShelf = (targetShelf: ShelfRecord) => {
+    const srcSeries = draggedSeries;
+    const srcBook = draggedBook;
+    setDraggedSeriesId(null);
     setDraggedBookId(null);
     setDropTargetId(null);
-    if (!src) return;
-    if ((src.shelfIds || []).includes(targetShelf.id)) return;
-    onToggleBookShelf(src, targetShelf.id, true);
+    if (srcSeries) {
+      onAddSeriesToShelf(srcSeries.id, targetShelf.id);
+      return;
+    }
+    if (!srcBook) return;
+    if ((srcBook.shelfIds || []).includes(targetShelf.id)) return;
+    onToggleBookShelf(srcBook, targetShelf.id, true);
   };
 
-  const handleBookDropToRemove = () => {
-    const src = draggedBook;
+  const handleDropToRemove = () => {
+    const srcSeries = draggedSeries;
+    const srcBook = draggedBook;
+    setDraggedSeriesId(null);
     setDraggedBookId(null);
     setDropTargetId(null);
-    if (!src) return;
-    if (activeSeriesObj && src.seriesId === activeSeriesObj.id) {
-      onAssignBookToSeries(src, null, src.volumeNumber);
-    } else if (activeShelfObj && (src.shelfIds || []).includes(activeShelfObj.id)) {
-      onToggleBookShelf(src, activeShelfObj.id, false);
+    if (srcSeries && activeShelfObj) {
+      onRemoveSeriesFromShelf(srcSeries.id, activeShelfObj.id);
+      return;
+    }
+    if (!srcBook) return;
+    if (activeSeriesObj && srcBook.seriesId === activeSeriesObj.id) {
+      onAssignBookToSeries(srcBook, null, srcBook.volumeNumber);
+    } else if (activeShelfObj && (srcBook.shelfIds || []).includes(activeShelfObj.id)) {
+      onToggleBookShelf(srcBook, activeShelfObj.id, false);
     }
   };
 
@@ -414,7 +533,7 @@ export default function LibraryView({
               onDragLeave={() => setDropTargetId((cur) => (cur === '__remove_back__' ? null : cur))}
               onDrop={(e) => {
                 e.preventDefault();
-                handleBookDropToRemove();
+                handleDropToRemove();
               }}
               aria-label="Back to All Books"
               title="Back to All Books (or drop a book here to remove from series)"
@@ -912,6 +1031,16 @@ export default function LibraryView({
                       <Pencil className="w-3 h-3" /> Rename
                     </button>
                     <button
+                      onClick={() => {
+                        setAddingSection((v) => !v);
+                        setNewSectionName('');
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center gap-1 transition"
+                      title="Create a section or season inside this series"
+                    >
+                      <Layers className="w-3 h-3" /> + Section
+                    </button>
+                    <button
                       onClick={() => setAddBooksSeriesOpen(true)}
                       className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center gap-1 transition"
                     >
@@ -919,10 +1048,17 @@ export default function LibraryView({
                     </button>
                     <button
                       onClick={() => {
-                        if (window.confirm(`Delete series "${activeSeriesObj.name}"? All books will stay safely in your Library.`)) {
-                          onDeleteSeries(activeSeriesObj.id);
-                          setActiveSeriesId(null);
-                        }
+                        setConfirmState({
+                          title: `Delete "${activeSeriesObj.name}"?`,
+                          message: 'All volumes in this series will stay safely in your Library as standalone books.',
+                          confirmLabel: 'Delete Series',
+                          danger: true,
+                          onConfirm: () => {
+                            onDeleteSeries(activeSeriesObj.id);
+                            setActiveSeriesId(null);
+                            setConfirmState(null);
+                          }
+                        });
                       }}
                       className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-rose-500/15 hover:text-rose-400 hover:border-rose-500/35 text-[11px] font-medium inline-flex items-center gap-1 transition"
                     >
@@ -992,8 +1128,12 @@ export default function LibraryView({
                       key={sh.id}
                       onClick={() => setActiveShelfId((prev) => (prev === sh.id ? null : sh.id))}
                       onContextMenu={(e) => openContextMenu(e, { kind: 'shelf', shelf: sh })}
+                      onTouchStart={(e) => startLongPress(e, { kind: 'shelf', shelf: sh })}
+                      onTouchMove={cancelLongPress}
+                      onTouchEnd={cancelLongPress}
+                      onTouchCancel={cancelLongPress}
                       onDragOver={(e) => {
-                        if (!draggedBookId) return;
+                        if (!draggedBookId && !draggedSeriesId) return;
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'move';
                         setDropTargetId(`shelf:${sh.id}`);
@@ -1004,9 +1144,9 @@ export default function LibraryView({
                       onDrop={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        handleBookDropOnShelf(sh);
+                        handleDropOnShelf(sh);
                       }}
-                      title="Click to filter · Right-click to rename/edit/delete · Drop a book here to add"
+                      title="Click to filter · Right-click to rename/edit/delete · Drop a book or series here to add"
                       className={`px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition border ${
                         isShelfDrop
                           ? 'ring-2 ring-[var(--accent)] bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text)]'
@@ -1089,10 +1229,17 @@ export default function LibraryView({
                       </button>
                       <button
                         onClick={() => {
-                          if (window.confirm(`Delete shelf "${activeShelfObj.name}"? All books will stay safely in your Library.`)) {
-                            onDeleteShelf(activeShelfObj.id);
-                            setActiveShelfId(null);
-                          }
+                          setConfirmState({
+                            title: `Delete shelf "${activeShelfObj.name}"?`,
+                            message: 'All books on this shelf will stay safely in your Library.',
+                            confirmLabel: 'Delete Shelf',
+                            danger: true,
+                            onConfirm: () => {
+                              onDeleteShelf(activeShelfObj.id);
+                              setActiveShelfId(null);
+                              setConfirmState(null);
+                            }
+                          });
                         }}
                         className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-rose-500/15 hover:text-rose-400 hover:border-rose-500/35 text-[11px] font-medium inline-flex items-center gap-1 transition"
                       >
@@ -1105,6 +1252,78 @@ export default function LibraryView({
             </div>
           )}
         </div>
+
+        {/* Up Next Reading Queue Strip */}
+        {!activeSeriesId && !activeShelfId && queuedBooks.length > 0 && (
+          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wider text-[var(--text-dim)] inline-flex items-center gap-1.5">
+                <ListPlus className="w-3.5 h-3.5 text-[var(--accent)]" /> Up Next ({queuedBooks.length})
+              </span>
+              <span className="text-[var(--text-dim)] font-mono">Click to read</span>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              {queuedBooks.map((qb) => (
+                <div
+                  key={qb.bookId}
+                  className="shrink-0 flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] pl-1.5 pr-2 py-1 max-w-[220px]"
+                >
+                  <button
+                    onClick={() => onOpenBook(qb)}
+                    className="flex items-center gap-2 min-w-0 text-left hover:opacity-85"
+                  >
+                    <img
+                      src={qb.coverDataUrl}
+                      alt=""
+                      className="h-8 w-6 rounded object-cover shrink-0"
+                    />
+                    <span className="text-[11px] font-medium truncate">{qb.title}</span>
+                  </button>
+                  <button
+                    onClick={() => onToggleQueue(qb, false)}
+                    aria-label={`Remove ${qb.title} from queue`}
+                    className="p-0.5 rounded text-[var(--text-dim)] hover:text-[var(--text)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Inline Add Section Form inside Series View */}
+        {activeSeriesObj && addingSection && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (newSectionName.trim()) {
+                onAddSeriesSection(activeSeriesObj.id, newSectionName.trim());
+                setNewSectionName('');
+                setAddingSection(false);
+              }
+            }}
+            className="flex items-center gap-2 max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+          >
+            <input
+              autoFocus
+              value={newSectionName}
+              onChange={(e) => setNewSectionName(e.target.value)}
+              placeholder="Section name (e.g. Season 1, Arc 2)…"
+              className="flex-1 bg-transparent text-xs outline-none"
+            />
+            <button type="submit" className="px-2.5 py-1 rounded-lg ar-btn-accent text-[11px] font-medium">
+              Add
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddingSection(false)}
+              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text)]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </form>
+        )}
 
         {/* Books & Stacked Series */}
         {loading ? (
@@ -1144,6 +1363,230 @@ export default function LibraryView({
               )}
             </div>
           </div>
+        ) : activeSeriesObj && (activeSeriesObj.sections?.length || 0) > 0 && libViewMode === 'grid' ? (
+          <div className="space-y-5">
+            {[
+              ...(activeSeriesObj.sections || []).sort((a, b) => a.order - b.order).map((sec) => ({
+                id: sec.id,
+                name: sec.name,
+                isUnsectioned: false,
+                books: filteredBooks.filter((b) => b.sectionId === sec.id)
+              })),
+              {
+                id: '__unsectioned__',
+                name: 'Unsectioned',
+                isUnsectioned: true,
+                books: filteredBooks.filter(
+                  (b) => !b.sectionId || !(activeSeriesObj.sections || []).some((s) => s.id === b.sectionId)
+                )
+              }
+            ]
+              .filter((g) => !g.isUnsectioned || g.books.length > 0 || !!draggedBookId)
+              .map((group) => {
+                const isCollapsed = collapsedSections.has(group.id);
+                const isSecDrop = dropTargetId === `section:${group.id}`;
+                return (
+                  <div key={group.id} className="space-y-2.5">
+                    <div
+                      onDragOver={(e) => {
+                        if (!draggedBookId) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        setDropTargetId(`section:${group.id}`);
+                      }}
+                      onDragLeave={() =>
+                        setDropTargetId((cur) => (cur === `section:${group.id}` ? null : cur))
+                      }
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const src = draggedBook;
+                        setDraggedBookId(null);
+                        setDropTargetId(null);
+                        if (src && src.seriesId === activeSeriesObj.id) {
+                          onMoveBookToSection(src, group.isUnsectioned ? null : group.id);
+                        }
+                      }}
+                      className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border transition ${
+                        isSecDrop
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border)] bg-[var(--surface)]'
+                      }`}
+                    >
+                      <button
+                        onClick={() =>
+                          setCollapsedSections((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(group.id)) next.delete(group.id);
+                            else next.add(group.id);
+                            return next;
+                          })
+                        }
+                        className="flex items-center gap-2 text-xs font-semibold min-w-0 flex-1 text-left"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--text-dim)]" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--text-dim)]" />
+                        )}
+                        {!group.isUnsectioned && editingSectionId === group.id ? (
+                          <input
+                            autoFocus
+                            value={editingSectionDraft}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setEditingSectionDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter' && editingSectionDraft.trim()) {
+                                onRenameSeriesSection(activeSeriesObj.id, group.id, editingSectionDraft.trim());
+                                setEditingSectionId(null);
+                              } else if (e.key === 'Escape') {
+                                setEditingSectionId(null);
+                              }
+                            }}
+                            onBlur={() => {
+                              if (editingSectionDraft.trim()) {
+                                onRenameSeriesSection(activeSeriesObj.id, group.id, editingSectionDraft.trim());
+                              }
+                              setEditingSectionId(null);
+                            }}
+                            className="bg-[var(--bg)] border border-[var(--accent)] rounded px-1.5 py-0.5 text-xs outline-none"
+                          />
+                        ) : (
+                          <span className="truncate">{group.name}</span>
+                        )}
+                        <span className="text-[10px] font-mono text-[var(--text-dim)]">
+                          {group.books.length}
+                        </span>
+                        {isSecDrop && (
+                          <span className="text-[10px] font-medium text-[var(--accent)] ml-auto">
+                            Drop to move here
+                          </span>
+                        )}
+                      </button>
+                      {!group.isUnsectioned && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => {
+                              setEditingSectionId(group.id);
+                              setEditingSectionDraft(group.name);
+                            }}
+                            aria-label={`Rename section ${group.name}`}
+                            className="p-1 rounded hover:bg-[var(--chip-hover)] text-[var(--text-muted)]"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() =>
+                              setConfirmState({
+                                title: `Delete section "${group.name}"?`,
+                                message: 'Books inside this section will move back to Unsectioned.',
+                                confirmLabel: 'Delete Section',
+                                danger: true,
+                                onConfirm: () => {
+                                  onDeleteSeriesSection(activeSeriesObj.id, group.id);
+                                  setConfirmState(null);
+                                }
+                              })
+                            }
+                            aria-label={`Delete section ${group.name}`}
+                            className="p-1 rounded hover:bg-rose-500/15 hover:text-rose-400 text-[var(--text-muted)]"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {!isCollapsed && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">
+                        {group.books.map((b) => {
+                          const isBeingDragged = draggedBookId === b.bookId;
+                          const isDropTarget =
+                            draggedBookId !== null &&
+                            draggedBookId !== b.bookId &&
+                            dropTargetId === `book:${b.bookId}`;
+                          return (
+                            <div
+                              key={b.bookId}
+                              draggable={!multiSelect}
+                              onContextMenu={(e) => openContextMenu(e, { kind: 'book', book: b })}
+                              onTouchStart={(e) => startLongPress(e, { kind: 'book', book: b })}
+                              onTouchMove={cancelLongPress}
+                              onTouchEnd={cancelLongPress}
+                              onTouchCancel={cancelLongPress}
+                              onDragStart={(e) => {
+                                setDraggedBookId(b.bookId);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', b.bookId);
+                              }}
+                              onDragEnd={() => {
+                                setDraggedBookId(null);
+                                setDropTargetId(null);
+                              }}
+                              onDragOver={(e) => {
+                                if (!draggedBookId || draggedBookId === b.bookId) return;
+                                e.preventDefault();
+                                setDropTargetId(`book:${b.bookId}`);
+                              }}
+                              onDragLeave={() =>
+                                setDropTargetId((cur) => (cur === `book:${b.bookId}` ? null : cur))
+                              }
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleBookDropOnBook(b);
+                              }}
+                              className={`group rounded-xl overflow-hidden ar-card relative h-full flex flex-col transition ${
+                                isBeingDragged ? 'opacity-45 scale-[0.98]' : ''
+                              } ${isDropTarget ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]' : ''}`}
+                            >
+                              <button
+                                onClick={() => onOpenBook(b)}
+                                className="w-full text-left flex flex-col flex-1"
+                              >
+                                <div className="aspect-[2/3] w-full relative overflow-hidden bg-[var(--surface-2)]">
+                                  <img
+                                    src={b.coverDataUrl}
+                                    alt={b.title}
+                                    loading="lazy"
+                                    decoding="async"
+                                    draggable={false}
+                                    className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
+                                  />
+                                  {b.volumeNumber && (
+                                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white">
+                                      Vol. {b.volumeNumber}
+                                    </span>
+                                  )}
+                                  {isDropTarget && (
+                                    <div className="absolute inset-x-0 bottom-0 py-1.5 px-2 bg-black/85 text-white text-[10px] font-semibold text-center">
+                                      Drop to reorder
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="p-2.5 flex-1 flex flex-col">
+                                  <h3 className="text-[13px] font-medium line-clamp-2 leading-snug">
+                                    {b.title}
+                                  </h3>
+                                  <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                                    {b.author}
+                                  </p>
+                                </div>
+                              </button>
+                            </div>
+                          );
+                        })}
+                        {group.books.length === 0 && (
+                          <div className="col-span-full py-4 text-center text-[11px] text-[var(--text-dim)] border border-dashed border-[var(--border)] rounded-xl">
+                            Drag a volume onto &ldquo;{group.name}&rdquo; above to add it here
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
         ) : libViewMode === 'grid' ? (
           <div
             ref={gridRef}
@@ -1152,18 +1595,36 @@ export default function LibraryView({
             {libraryDisplayItems.map((item, idx) => {
               if (item.kind === 'series') {
                 const topBook = item.books[0];
-                const isDropTarget = dropTargetId === `series:${item.series.id}`;
+                const isDropTarget =
+                  dropTargetId === `series:${item.series.id}` &&
+                  draggedSeriesId !== item.series.id;
+                const isBeingDragged = draggedSeriesId === item.series.id;
                 return (
                   <button
                     key={item.series.id}
                     ref={(el) => {
                       itemRefs.current[idx] = el;
                     }}
+                    draggable={!multiSelect}
                     onFocus={() => setFocusedIdx(idx)}
                     onClick={() => setActiveSeriesId(item.series.id)}
                     onContextMenu={(e) => openContextMenu(e, { kind: 'series', series: item.series })}
+                    onTouchStart={(e) => startLongPress(e, { kind: 'series', series: item.series })}
+                    onTouchMove={cancelLongPress}
+                    onTouchEnd={cancelLongPress}
+                    onTouchCancel={cancelLongPress}
+                    onDragStart={(e) => {
+                      if (multiSelect) return;
+                      setDraggedSeriesId(item.series.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', `series:${item.series.id}`);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedSeriesId(null);
+                      setDropTargetId(null);
+                    }}
                     onDragOver={(e) => {
-                      if (!draggedBookId) return;
+                      if (!draggedBookId && (!draggedSeriesId || draggedSeriesId === item.series.id)) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       setDropTargetId(`series:${item.series.id}`);
@@ -1174,9 +1635,11 @@ export default function LibraryView({
                     onDrop={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      handleBookDropOnSeries(item.series);
+                      handleDropOnSeries(item.series);
                     }}
                     className={`group text-left relative pt-2 rounded-xl h-full flex flex-col transition ${
+                      isBeingDragged ? 'opacity-45 scale-[0.98]' : ''
+                    } ${
                       isDropTarget ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]' : ''
                     }`}
                   >
@@ -1197,7 +1660,7 @@ export default function LibraryView({
                         </span>
                         {isDropTarget && (
                           <div className="absolute inset-x-0 bottom-0 py-1.5 px-2 bg-black/85 text-white text-[10px] font-semibold text-center">
-                            + Add to series
+                            {draggedSeriesId ? 'Drop to merge series' : '+ Add to series'}
                           </div>
                         )}
                       </div>
@@ -1218,7 +1681,6 @@ export default function LibraryView({
               const isSel = selectedBookIds.has(b.bookId);
               const isBeingDragged = draggedBookId === b.bookId;
               const isDropTarget =
-                !activeSeriesId &&
                 draggedBookId !== null &&
                 draggedBookId !== b.bookId &&
                 dropTargetId === `book:${b.bookId}`;
@@ -1232,6 +1694,10 @@ export default function LibraryView({
                   key={b.bookId}
                   draggable={!multiSelect}
                   onContextMenu={(e) => openContextMenu(e, { kind: 'book', book: b })}
+                  onTouchStart={(e) => startLongPress(e, { kind: 'book', book: b })}
+                  onTouchMove={cancelLongPress}
+                  onTouchEnd={cancelLongPress}
+                  onTouchCancel={cancelLongPress}
                   onDragStart={(e) => {
                     if (multiSelect) return;
                     setDraggedBookId(b.bookId);
@@ -1243,7 +1709,7 @@ export default function LibraryView({
                     setDropTargetId(null);
                   }}
                   onDragOver={(e) => {
-                    if (!draggedBookId || draggedBookId === b.bookId || activeSeriesId) return;
+                    if (!draggedBookId || draggedBookId === b.bookId) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                     setDropTargetId(`book:${b.bookId}`);
@@ -1297,7 +1763,7 @@ export default function LibraryView({
                       )}
                       {isDropTarget && (
                         <div className="absolute inset-x-0 bottom-0 py-1.5 px-2 bg-black/85 text-white text-[10px] font-semibold text-center">
-                          Drop to create series
+                          {activeSeriesId ? 'Drop to reorder' : 'Drop to create series'}
                         </div>
                       )}
                       {pct > 0 && !isDropTarget && (
@@ -1416,8 +1882,8 @@ export default function LibraryView({
         )}
       </main>
 
-      {/* Drag-to-Remove Drop Bar (appears when dragging a book inside a series OR shelf view) */}
-      {(activeSeriesObj || activeShelfObj) && draggedBookId && (
+      {/* Drag-to-Remove Drop Bar (appears when dragging a book or series inside a series OR shelf view) */}
+      {(activeSeriesObj || activeShelfObj) && (draggedBookId || (activeShelfObj && draggedSeriesId)) && (
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -1428,7 +1894,7 @@ export default function LibraryView({
           onDrop={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            handleBookDropToRemove();
+            handleDropToRemove();
           }}
           className={`fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-2xl border-2 border-dashed text-xs font-semibold flex items-center gap-2.5 transition shadow-2xl ${
             dropTargetId === '__remove_bar__'
@@ -2082,6 +2548,24 @@ export default function LibraryView({
                 </button>
                 <button
                   onClick={() => {
+                    setEditingBook(b);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Edit Info &amp; Cover…
+                </button>
+                <button
+                  onClick={() => {
+                    onToggleQueue(b, !b.queuedAt);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[var(--chip-hover)] flex items-center gap-2"
+                >
+                  <ListPlus className="w-3.5 h-3.5 text-[var(--text-muted)]" /> {b.queuedAt ? 'Remove from Queue' : 'Add to Up Next'}
+                </button>
+                <button
+                  onClick={() => {
                     setAssignSeriesBook(b);
                     setAssignVolDraft(b.volumeNumber ? String(b.volumeNumber) : '');
                     setContextMenu(null);
@@ -2125,8 +2609,16 @@ export default function LibraryView({
                 <div className="my-1 border-t border-[var(--border)]" />
                 <button
                   onClick={() => {
-                    const ok = window.confirm(`Delete "${b.title}" from your library? This also removes its cached audio.`);
-                    if (ok) onDeleteBooks([b.bookId]);
+                    setConfirmState({
+                      title: `Delete "${b.title}"?`,
+                      message: 'This removes the book and its cached audio from your browser storage.',
+                      confirmLabel: 'Delete Book',
+                      danger: true,
+                      onConfirm: () => {
+                        onDeleteBooks([b.bookId]);
+                        setConfirmState(null);
+                      }
+                    });
                     setContextMenu(null);
                   }}
                   className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
@@ -2172,10 +2664,17 @@ export default function LibraryView({
                 <div className="my-1 border-t border-[var(--border)]" />
                 <button
                   onClick={() => {
-                    if (window.confirm(`Delete series "${s.name}"? All books will stay safely in your Library.`)) {
-                      onDeleteSeries(s.id);
-                      if (activeSeriesId === s.id) setActiveSeriesId(null);
-                    }
+                    setConfirmState({
+                      title: `Delete "${s.name}"?`,
+                      message: 'All volumes in this series will stay safely in your Library as standalone books.',
+                      confirmLabel: 'Delete Series',
+                      danger: true,
+                      onConfirm: () => {
+                        onDeleteSeries(s.id);
+                        if (activeSeriesId === s.id) setActiveSeriesId(null);
+                        setConfirmState(null);
+                      }
+                    });
                     setContextMenu(null);
                   }}
                   className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
@@ -2227,10 +2726,17 @@ export default function LibraryView({
                 <div className="my-1 border-t border-[var(--border)]" />
                 <button
                   onClick={() => {
-                    if (window.confirm(`Delete shelf "${sh.name}"? All books will stay safely in your Library.`)) {
-                      onDeleteShelf(sh.id);
-                      if (activeShelfId === sh.id) setActiveShelfId(null);
-                    }
+                    setConfirmState({
+                      title: `Delete shelf "${sh.name}"?`,
+                      message: 'All books on this shelf will stay safely in your Library.',
+                      confirmLabel: 'Delete Shelf',
+                      danger: true,
+                      onConfirm: () => {
+                        onDeleteShelf(sh.id);
+                        if (activeShelfId === sh.id) setActiveShelfId(null);
+                        setConfirmState(null);
+                      }
+                    });
                     setContextMenu(null);
                   }}
                   className="w-full px-3 py-2 text-left hover:bg-rose-500/15 text-rose-400 flex items-center gap-2"
@@ -2371,6 +2877,79 @@ export default function LibraryView({
           </div>
         </div>
       )}
+      {/* Inbuilt Merge Series Modal */}
+      {pendingMergeSeries && (
+        <div
+          className="fixed inset-0 z-[118] flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+          onClick={() => setPendingMergeSeries(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-sm rounded-2xl ar-surface-elevated p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--accent)]">
+                <GitMerge className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[15px] font-semibold">Merge Series?</h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                  Move all volumes from <strong className="text-[var(--text)]">{pendingMergeSeries.from.name}</strong> into{' '}
+                  <strong className="text-[var(--text)]">{pendingMergeSeries.to.name}</strong>.
+                </p>
+              </div>
+            </div>
+            <label className="flex items-center gap-2.5 text-xs cursor-pointer rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={mergeAsSection}
+                onChange={(e) => setMergeAsSection(e.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              <span>
+                Move &ldquo;{pendingMergeSeries.from.name}&rdquo; into a new Section/Season inside &ldquo;{pendingMergeSeries.to.name}&rdquo;
+              </span>
+            </label>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setPendingMergeSeries(null)}
+                className="px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs hover:bg-[var(--chip-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  onMergeSeries(pendingMergeSeries.from.id, pendingMergeSeries.to.id, mergeAsSection);
+                  setPendingMergeSeries(null);
+                }}
+                className="px-4 py-2 rounded-xl ar-btn-accent text-xs font-semibold"
+              >
+                Merge Series
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Cover & Metadata Editor */}
+      <BookEditModal
+        book={editingBook}
+        onClose={() => setEditingBook(null)}
+        onSave={(bk, patch) => onUpdateBookMeta(bk, patch)}
+      />
+
+      {/* Sleek Inbuilt Confirmation Modal (replaces browser confirm popups) */}
+      <ConfirmModal
+        open={!!confirmState}
+        title={confirmState?.title || ''}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        danger={confirmState?.danger}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 }

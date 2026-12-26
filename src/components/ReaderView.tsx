@@ -3,7 +3,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, ArrowLeft, Bookmark, Check,
   ChevronLeft, ChevronRight, CloudRain, Columns, Copy, Download, Folder,
   Headphones, Highlighter, Keyboard, List, LocateFixed, Maximize2, MessageSquarePlus,
-  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, ScrollText, Search, Settings,
+  Minimize2, Moon, MoreHorizontal, Palette, Pause, PenLine, Play, Repeat, RotateCcw, ScrollText, Search, Settings,
   SkipBack, SkipForward, Sparkles, Square, Sun, Trash2, Type, UserPen, Volume2,
   X, ZoomIn, ZoomOut
 } from 'lucide-react';
@@ -173,6 +173,14 @@ interface ReaderViewProps {
   onAmbientChange?: (mode: AmbientSoundscapeId, enabled: boolean, volume: number) => void;
   sleepTimer?: number | 'chapter' | null;
   onSetSleepTimer?: (mode: number | 'chapter' | null) => void;
+  onRewind10?: () => void;
+  loopA?: number | null;
+  loopB?: number | null;
+  onToggleLoop?: () => void;
+  nextSeriesVolume?: BookRecord | null;
+  onOpenNextVolume?: (book: BookRecord) => void;
+  seriesSharedCast?: boolean;
+  onToggleSeriesSharedCast?: (enabled: boolean) => void;
   onLiveSpeedChange?: (rate: number) => void;
   geminiDiag?: GeminiDiagInfo;
   undoCount?: number;
@@ -295,6 +303,7 @@ interface ChapterBlockViewProps {
   activeSegmentIdx: number; // -1 unless this block contains the active segment!
   bionicReading?: boolean;
   ttsFocusDim?: boolean;
+  dialogueHighlight?: boolean;
   spreadMaxImgHeight?: number;
   termMatcher: InlineTermMatcher | null;
   onTermClick: (info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }, rect: DOMRect) => void;
@@ -315,6 +324,7 @@ const ChapterBlockView = memo(function ChapterBlockView({
   activeSegmentIdx,
   bionicReading,
   ttsFocusDim,
+  dialogueHighlight,
   spreadMaxImgHeight,
   termMatcher,
   onTermClick,
@@ -398,7 +408,9 @@ const ChapterBlockView = memo(function ChapterBlockView({
                   ? isLightTheme
                     ? 'bg-[#5C9CE6]/30 rounded-sm box-decoration-clone'
                     : 'bg-[#5C9CE6]/40 rounded-sm box-decoration-clone'
-                  : ''
+                  : dialogueHighlight && seg.isDialogue
+                    ? 'border-l-2 border-[var(--accent)]/60 pl-1.5 bg-[var(--accent)]/[0.06] rounded-r-sm box-decoration-clone'
+                    : ''
             } ${isThought ? 'italic' : ''} ${
               ttsActive ? 'cursor-pointer hover:bg-current/5' : ''
             }`}
@@ -442,6 +454,7 @@ interface ChapterContentProps {
   activeBlockIndex: number;
   bionicReading?: boolean;
   ttsFocusDim?: boolean;
+  dialogueHighlight?: boolean;
   spreadMaxImgHeight?: number;
   termMatcher: InlineTermMatcher | null;
   onTermClick: (info: { kind: 'char'; char: CharacterRecord } | { kind: 'gloss'; gloss: GlossaryEntry }, rect: DOMRect) => void;
@@ -469,6 +482,7 @@ const ChapterContent = memo(function ChapterContent({
   activeBlockIndex,
   bionicReading,
   ttsFocusDim,
+  dialogueHighlight,
   spreadMaxImgHeight,
   termMatcher,
   onTermClick,
@@ -496,6 +510,7 @@ const ChapterContent = memo(function ChapterContent({
           activeSegmentIdx={ttsActive && blk.blockIndex === activeBlockIndex ? activeSegmentIdx : -1}
           bionicReading={bionicReading}
           ttsFocusDim={ttsFocusDim}
+          dialogueHighlight={dialogueHighlight}
           spreadMaxImgHeight={spreadMaxImgHeight}
           termMatcher={termMatcher}
           onTermClick={onTermClick}
@@ -740,6 +755,14 @@ export default function ReaderView({
   onAmbientChange,
   sleepTimer = null,
   onSetSleepTimer,
+  onRewind10,
+  loopA = null,
+  loopB = null,
+  onToggleLoop,
+  nextSeriesVolume = null,
+  onOpenNextVolume,
+  seriesSharedCast = false,
+  onToggleSeriesSharedCast,
   onLiveSpeedChange,
   geminiDiag,
   undoCount = 0,
@@ -1622,6 +1645,7 @@ export default function ReaderView({
       activeBlockIndex={ttsActive && chapterIndex === narrationChapterIndex ? activeBlockIndex : -1}
       bionicReading={displaySettings.bionicReading}
       ttsFocusDim={displaySettings.ttsFocusDim}
+      dialogueHighlight={displaySettings.dialogueHighlight}
       spreadMaxImgHeight={spreadMaxImgHeight}
       termMatcher={termMatcher}
       onTermClick={handleTermClick}
@@ -2172,6 +2196,15 @@ export default function ReaderView({
                   className="accent-[var(--accent)] shrink-0"
                 />
               </label>
+              <label className="p-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer col-span-2">
+                <span className="truncate">Dual-Color Dialogue Highlight</span>
+                <input
+                  type="checkbox"
+                  checked={!!displaySettings.dialogueHighlight}
+                  onChange={(e) => setDisplaySettings((d) => ({ ...d, dialogueHighlight: e.target.checked }))}
+                  className="accent-[var(--accent)] shrink-0"
+                />
+              </label>
             </div>
           </div>
         </div>
@@ -2348,7 +2381,39 @@ export default function ReaderView({
                 : `Ch. ${chapterIndex + 1}/${activeBook.totalChapters}`}
             </span>
           </div>
-          <div className="py-1.5">
+          <div className="py-1.5 relative">
+            {/* Chapter Progress Mini-Map Dots (toggleable in Settings) */}
+            {displaySettings.showChapterMiniMap !== false && activeBook.totalChapters > 1 && (
+              <div className="pointer-events-none absolute inset-x-1 top-0 h-1.5 flex items-center">
+                {(() => {
+                  const bmSet = new Set(bookmarks.map((bm) => bm.chapterIndex));
+                  const hlSet = new Set(highlights.map((h) => h.chapterIndex));
+                  const dots: Array<{ ch: number; color: string; title: string }> = [];
+                  const maxCh = Math.max(1, activeBook.totalChapters - 1);
+                  const seen = new Set<number>();
+                  for (const ch of bmSet) {
+                    if (!seen.has(ch)) { seen.add(ch); dots.push({ ch, color: '#f59e0b', title: `Bookmarked Ch. ${ch + 1}` }); }
+                  }
+                  for (const ch of cachedChapterSet) {
+                    if (!seen.has(ch)) { seen.add(ch); dots.push({ ch, color: '#10b981', title: `Cached audio Ch. ${ch + 1}` }); }
+                  }
+                  for (const ch of hlSet) {
+                    if (!seen.has(ch)) { seen.add(ch); dots.push({ ch, color: '#38bdf8', title: `Highlighted Ch. ${ch + 1}` }); }
+                  }
+                  return dots.slice(0, 60).map((d) => (
+                    <span
+                      key={d.ch}
+                      title={d.title}
+                      style={{
+                        left: `${Math.min(100, Math.max(0, (d.ch / maxCh) * 100))}%`,
+                        backgroundColor: d.color
+                      }}
+                      className="absolute w-1.5 h-1.5 -translate-x-1/2 rounded-full opacity-80"
+                    />
+                  ));
+                })()}
+              </div>
+            )}
             <input
               type="range"
               aria-label="Book progress scrubber"
@@ -2367,6 +2432,22 @@ export default function ReaderView({
               className="w-full accent-white h-1.5 cursor-pointer block"
             />
           </div>
+          {chapterIndex >= activeBook.totalChapters - 1 &&
+            nextSeriesVolume &&
+            appSettings.autoAdvanceVolume !== false &&
+            onOpenNextVolume && (
+              <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3 py-1.5 text-[11px]">
+                <span className="truncate">
+                  Finished this volume · Next: <strong>{nextSeriesVolume.title}</strong>
+                </span>
+                <button
+                  onClick={() => onOpenNextVolume(nextSeriesVolume)}
+                  className="shrink-0 px-2.5 py-1 rounded-md ar-btn-accent font-medium text-[11px]"
+                >
+                  Continue →
+                </button>
+              </div>
+            )}
         </footer>
       )}
 
@@ -2606,6 +2687,28 @@ export default function ReaderView({
                   onChange={(e) => onAmbientChange?.(voiceSettings.ambientMode || 'auto', !!voiceSettings.ambientEnabled, Number(e.target.value))}
                   className="w-full accent-[var(--accent)]"
                 />
+                <label className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pt-1 border-t border-[var(--border)] cursor-pointer">
+                  <span>Auto Mix (2 beds)</span>
+                  <input
+                    type="checkbox"
+                    checked={!!voiceSettings.ambientAutoMix}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientAutoMix: e.target.checked }))}
+                    className="accent-[var(--accent)]"
+                  />
+                </label>
+                {!voiceSettings.ambientAutoMix && (
+                  <select
+                    aria-label="Layer 2 ambient bed"
+                    value={voiceSettings.ambientLayer2Mode || 'none'}
+                    onChange={(e) => setVoiceSettings((v) => ({ ...v, ambientLayer2Mode: e.target.value as AmbientSoundscapeId }))}
+                    className="w-full px-2 py-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[10px] outline-none"
+                  >
+                    <option value="none">Layer 2: Off</option>
+                    {AMBIENT_OPTIONS.filter((o) => o.id !== 'auto' && o.id !== 'none').map((o) => (
+                      <option key={o.id} value={o.id}>Layer 2: {o.label}</option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
 
@@ -2690,6 +2793,30 @@ export default function ReaderView({
             >
               <LocateFixed className="w-3.5 h-3.5" />
             </button>
+            {onRewind10 && (
+              <button
+                onClick={onRewind10}
+                aria-label="Rewind 10 seconds"
+                title="Rewind 10s"
+                className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text-muted)] hidden sm:inline-flex"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onToggleLoop && (
+              <button
+                onClick={onToggleLoop}
+                aria-label="Toggle A-B loop"
+                title={loopA !== null && loopB !== null ? `Looping #${loopA + 1}–#${loopB + 1} (click to clear)` : loopA !== null ? `Loop A=#${loopA + 1} (click to set B)` : 'Set A-B loop'}
+                className={`p-1.5 rounded-full hidden sm:inline-flex transition ${
+                  loopA !== null
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'hover:bg-[var(--chip-hover)] text-[var(--text-muted)]'
+                }`}
+              >
+                <Repeat className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               onClick={() => onStartTts(isViewingNarration ? Math.max(0, activeSegmentIdx - 1) : -1)}
               aria-label="Previous line"
@@ -2781,6 +2908,7 @@ export default function ReaderView({
                     <p className="text-[10px] text-[var(--text-dim)] capitalize">
                       {c.traits?.gender === 'F' ? 'Female' : c.traits?.gender === 'M' ? 'Male' : 'Character'} · {c.traits?.age || 'adult'}
                       {c.firstSeenChapter !== undefined ? ` · First Ch. ${c.firstSeenChapter + 1}` : ''}
+                      {c.lastSeenChapter !== undefined ? ` · Last Ch. ${c.lastSeenChapter + 1}` : ''}
                     </p>
                   </div>
                   <button onClick={() => setTermTooltip(null)} aria-label="Close"><X className="w-3.5 h-3.5" /></button>
@@ -2796,6 +2924,23 @@ export default function ReaderView({
                 <p className="text-[10px] font-mono text-[var(--text-dim)]">
                   Voice: {voiceSettings.engine === 'gemini_tts' ? c.geminiVoice : voiceSettings.engine === 'kokoro' ? c.kokoroVoice : c.phononVoice || 'Auto'}
                 </p>
+                <label className="block space-y-1 pt-1 border-t border-[var(--border)]">
+                  <span className="text-[9px] uppercase tracking-wider text-[var(--text-dim)] font-semibold">
+                    Personal Note
+                  </span>
+                  <textarea
+                    rows={2}
+                    defaultValue={c.userNote || ''}
+                    placeholder="Add a reminder (e.g. MC's rival, met in sect trial)…"
+                    onBlur={(e) => {
+                      const val = e.target.value.trim();
+                      if (val !== (c.userNote || '')) {
+                        onUpdateCharacter(c.characterId, { userNote: val });
+                      }
+                    }}
+                    className="w-full rounded-lg bg-[var(--surface-2)] border border-[var(--border)] px-2 py-1 text-[10px] outline-none resize-none focus:border-[var(--accent)]"
+                  />
+                </label>
                 {c.firstSeenChapter !== undefined && c.firstSeenChapter !== chapterIndex && (
                   <button
                     onClick={() => {
@@ -3166,6 +3311,8 @@ export default function ReaderView({
         onShowToast={onShowToast}
         onUpdateBookPov={onUpdateBookPov}
         onUpdateNarratorMerge={onUpdateNarratorMerge}
+        seriesSharedCast={seriesSharedCast}
+        onToggleSeriesSharedCast={onToggleSeriesSharedCast}
       />
 
       {/* Custom Theme Modal */}
@@ -3308,6 +3455,10 @@ export default function ReaderView({
         }}
         onPrev={() => onStartTts(chapterIndex === narrationChapterIndex ? Math.max(0, activeSegmentIdx - 1) : -1)}
         onNext={() => onStartTts(chapterIndex === narrationChapterIndex ? Math.min(chapterSegments.length - 1, activeSegmentIdx + 1) : -1)}
+        onRewind10={onRewind10}
+        loopA={loopA}
+        loopB={loopB}
+        onToggleLoop={onToggleLoop}
         onSpeedChange={(rate) => onLiveSpeedChange?.(rate)}
       />
     </div>

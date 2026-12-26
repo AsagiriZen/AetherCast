@@ -1,3 +1,4 @@
+import * as zip from '@zip.js/zip.js';
 import { hasOpfs, type BackupScope } from '../db';
 import { AMBIENT_OPTIONS } from '../audio/ambientEngine';
 import {
@@ -239,10 +240,14 @@ ${bookBlock}
   - ${sfxKinds}
 7. **Pronunciation Glossary (optional but recommended):**
    - Add tricky names, cultivation/magic terms, titles, or non-English words in \`"glossary"\` so TTS pronounces them accurately (e.g., \`{ "pattern": "Qi", "replacement": "Chee" }\`).
-8. **Large Web Novels (500–1,500+ Chapters):**
-   - If the entire JSON would exceed your output token limit, **NEVER truncate mid-JSON**.
-   - First output **Part 1** containing the FULL metadata + \`characters\` + \`keys\` + \`glossary\` + \`sfxCues\` + \`chapters\`/\`environments\` for chapters \`0\`–\`49\` as complete, valid JSON.
-   - When I reply \`"continue"\`, output **Part 2** as a complete valid JSON bundle with the same \`keys\` array and the next batch of \`chapters\`/\`environments\` (AetherCast merges uploaded JSON parts automatically!).
+8. **Large Web Novels (500–1,500+ Chapters) — Split, Number & Package as ONE \`.zip\` File:**
+   - **NEVER truncate mid-JSON or skip chapters.**
+   - **Preferred (if you can create downloadable files / run Python):** Write cleanly numbered, labeled \`.json\` part files and bundle ALL of them into **one downloadable \`.zip\` archive** (e.g. \`book_slug_aethercast_bundle.zip\`) using this exact naming convention:
+     - \`00_cast_meta.json\` — Full metadata (\`title\`, \`author\`, \`totalChapters\`, \`povMode\`, \`narratorMergedCharKey\`, \`narrator\`, \`boxFxStyle\`, \`kwangStyle\`, \`recommendedAmbientVolume\`), complete \`characters\` array, full \`keys\` array, \`glossary\`, and \`sfxCues\`.
+     - \`01_chapters_000-049.json\` — Same \`format\`, \`version\`, \`keys\` array + \`chapters\`, \`narration\`, \`environments\`, \`chapterEmotions\`, and \`sceneNotes\` for chapters \`0\`–\`49\`.
+     - \`02_chapters_050-099.json\`, \`03_chapters_100-149.json\`, ... — Continue in clean 50-chapter numbered chunks until the final chapter is complete, then zip them all into one download link. AetherCast automatically scans the \`.zip\`, sorts the numbered parts in order, remaps speaker keys, merges everything, and stores the full cast + scripts locally!
+   - **Important:** Every part file inside the \`.zip\` MUST be complete, valid JSON with \`"format": "aethercast-book-bundle"\`, \`"version": 1\`, and its own matching \`"keys"\` array so speaker indices always remap safely.
+   - **Fallback (if you cannot create \`.zip\` files):** Output **Part 1** as complete valid JSON with full metadata + \`characters\` + \`keys\` + \`glossary\` + \`sfxCues\` + chapters \`0\`–\`49\`. When I reply \`"continue"\`, output **Part 2** (next 50 chapters) with the same \`keys\` array.
 
 ---
 
@@ -870,6 +875,64 @@ export function mergeMultipleBundles(bundles: AetherBookBundle[]): AetherBookBun
     sfxCues: Array.from(sfxMap.values()),
     glossary: Array.from(glossMap.values())
   };
+}
+
+// Scan a .zip archive of numbered AI bundle part JSON files (00_cast_meta.json, 01_chapters_000-049.json, ...)
+// and automatically merge them into one unified AetherBookBundle.
+export async function extractAndMergeBundlesFromZip(
+  file: File
+): Promise<{ bundle: AetherBookBundle; partCount: number; partNames: string[]; skippedFiles: string[] }> {
+  const reader = new zip.ZipReader(new zip.BlobReader(file));
+  try {
+    const entries = await reader.getEntries();
+    const jsonEntries = entries
+      .filter((entry) => {
+        if (entry.directory) return false;
+        const name = entry.filename.replace(/\\/g, '/');
+        if (name.includes('__MACOSX/')) return false;
+        const base = name.split('/').pop() || '';
+        if (base.startsWith('.')) return false;
+        return base.toLowerCase().endsWith('.json');
+      })
+      .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
+
+    if (jsonEntries.length === 0) {
+      throw new Error('No .json bundle part files found inside this ZIP.');
+    }
+
+    const parsedBundles: AetherBookBundle[] = [];
+    const partNames: string[] = [];
+    const skippedFiles: string[] = [];
+
+    for (const entry of jsonEntries) {
+      try {
+        const text = await (entry as any).getData(new zip.TextWriter());
+        const parsed = detectAndParseUploadedJson(text);
+        if (parsed.kind === 'bundle') {
+          parsedBundles.push(parsed.bundle);
+          partNames.push(entry.filename);
+        } else {
+          skippedFiles.push(entry.filename);
+        }
+      } catch {
+        skippedFiles.push(entry.filename);
+      }
+    }
+
+    if (parsedBundles.length === 0) {
+      throw new Error('No valid AetherCast bundle JSON parts found inside this ZIP.');
+    }
+
+    const bundle = parsedBundles.length === 1 ? parsedBundles[0] : mergeMultipleBundles(parsedBundles);
+    return {
+      bundle,
+      partCount: parsedBundles.length,
+      partNames,
+      skippedFiles
+    };
+  } finally {
+    await reader.close().catch(() => {});
+  }
 }
 
 export type { BackupScope };
