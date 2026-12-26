@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMergedPlaybackGroups, remapRebuiltTailGroup } from '../src/audio/audioUtils.ts';
+import { alignSubSegmentsToPcmSilence, buildMergedPlaybackGroups, findSilenceSplitPoints, remapRebuiltTailGroup } from '../src/audio/audioUtils.ts';
 import type { TextSegment } from '../src/types.ts';
 
 function makeSeg(i: number, text: string, speakerId = 'N', blockIndex = i): TextSegment {
@@ -95,4 +95,46 @@ test('narratorAliasId merges prose and thoughts into MC without hijacking unattr
   );
   assert.equal(groups[0].embeddedItems![0].isNarration, true);
   assert.equal(groups[0].embeddedItems![2].isNarration, false);
+});
+
+test('findSilenceSplitPoints uses monotonic DP to snap to real sentence pauses despite uneven pacing', () => {
+  const sr = 8000;
+  // Build 4 speech bursts separated by real 300ms pauses, with unequal speech lengths vs naive ratios:
+  // Burst 0: 1.8s (0..1.8s), Pause: 1.8..2.1s (center 1.95s)
+  // Burst 1: 2.9s (2.1..5.0s, includes a 50ms fake comma dip at 3.5s), Pause: 5.0..5.3s (center 5.15s)
+  // Burst 2: 1.2s (5.3..6.5s), Pause: 6.5..6.8s (center 6.65s)
+  // Burst 3: 2.2s (6.8..9.0s)
+  const totalSec = 9.0;
+  const pcm = new Float32Array(Math.round(sr * totalSec));
+  const fillBurst = (t0: number, t1: number) => {
+    const a = Math.round(t0 * sr);
+    const b = Math.round(t1 * sr);
+    for (let i = a; i < b; i++) {
+      pcm[i] = 0.25 * Math.sin((2 * Math.PI * 220 * i) / sr);
+    }
+  };
+  fillBurst(0.0, 1.8);
+  fillBurst(2.1, 3.475);
+  fillBurst(3.525, 5.0);
+  fillBurst(5.3, 6.5);
+  fillBurst(6.8, 9.0);
+
+  // Deliberately skewed target ratios (off by ~0.5-0.8s from actual pauses!)
+  const splits = findSilenceSplitPoints(pcm, sr, [2.3 / 9.0, 4.4 / 9.0, 6.2 / 9.0]);
+  assert.equal(splits.length, 3);
+  const secs = splits.map((s) => s / sr);
+  assert.ok(Math.abs(secs[0] - 1.95) < 0.12, `split 0 was ${secs[0]}s, expected ~1.95s`);
+  assert.ok(Math.abs(secs[1] - 5.15) < 0.12, `split 1 was ${secs[1]}s, expected ~5.15s`);
+  assert.ok(Math.abs(secs[2] - 6.65) < 0.12, `split 2 was ${secs[2]}s, expected ~6.65s`);
+
+  const aligned = alignSubSegmentsToPcmSilence(pcm, sr, [
+    { segmentIndex: 0, segmentId: 'a', startRatio: 0, endRatio: 2.3 / 9.0 },
+    { segmentIndex: 1, segmentId: 'b', startRatio: 2.3 / 9.0, endRatio: 4.4 / 9.0 },
+    { segmentIndex: 2, segmentId: 'c', startRatio: 4.4 / 9.0, endRatio: 6.2 / 9.0 },
+    { segmentIndex: 3, segmentId: 'd', startRatio: 6.2 / 9.0, endRatio: 1 }
+  ]);
+  assert.ok(Math.abs(aligned[0].endRatio * totalSec - 1.95) < 0.12);
+  assert.equal(aligned[0].endRatio, aligned[1].startRatio);
+  assert.equal(aligned[2].endRatio, aligned[3].startRatio);
+  assert.equal(aligned[3].endRatio, 1);
 });

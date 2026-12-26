@@ -404,9 +404,9 @@ export interface MergedPlaybackOptions {
   kwangStyle?: SfxOptions['kwangStyle'];
 }
 
-// Find cleanest sustained silence-valley split points inside a TTS waveform near each cumulative char ratio.
-// Uses a smoothed 80 ms energy window (matching Gemini `\n\n` paragraph breaks) instead of a tiny 15 ms dip
-// so we never cut inside a consonant/comma and never splice boxes/SFX before dialogue finishes!
+// Find globally optimal monotonic silence-valley split points inside a TTS waveform near cumulative
+// speech-weight ratios using Dynamic Programming (Viterbi). Unlike greedy per-split search, DP prevents
+// any boundary from jumping seconds early/late to steal a neighbor's pause and enforces realistic slice durations!
 export function findSilenceSplitPoints(
   pcm: Float32Array,
   sampleRate: number,
@@ -414,61 +414,240 @@ export function findSilenceSplitPoints(
   windowRatio = 0.16
 ): number[] {
   const n = pcm.length;
-  if (n === 0 || targetRatios.length === 0) return [];
-  const stepLen = Math.max(64, Math.round(sampleRate * 0.015)); // 15 ms hop
-  const winLen = Math.max(stepLen * 2, Math.round(sampleRate * 0.085)); // 85 ms sustained pause window!
-  const minGap = Math.max(winLen * 2, Math.round(sampleRate * 0.16)); // At least 160 ms per slice
-  const points: number[] = [];
-  let prev = 0;
+  const K = targetRatios.length;
+  if (n === 0 || K === 0) return [];
 
-  for (let i = 0; i < targetRatios.length; i++) {
-    const r = Math.max(0.02, Math.min(0.98, targetRatios[i]));
-    const center = Math.round(r * n);
-    const halfWin = Math.round(Math.max(sampleRate * 0.35, windowRatio * n));
-    const lo = Math.max(prev + minGap, center - halfWin);
-    const hi = Math.min(n - minGap, center + halfWin);
-    if (lo >= hi) {
-      const clamped = Math.max(prev + 1, Math.min(n - 1, center));
-      points.push(clamped);
-      prev = clamped;
-      continue;
-    }
-
-    let bestPos = center;
-    let bestScore = Infinity;
-    for (let pos = lo; pos <= hi; pos += stepLen) {
-      let sum = 0;
-      const end = Math.min(n, pos + winLen);
-      for (let k = pos; k < end; k++) {
-        const s = pcm[k];
-        sum += s * s;
-      }
-      const rms = Math.sqrt(sum / Math.max(1, end - pos));
-      // Strong bonus for true sustained paragraph silence vs tiny word gaps
-      const distPenalty = (Math.abs(pos - center) / Math.max(1, halfWin)) * 0.015;
-      const score = rms + distPenalty;
-      if (score < bestScore) {
-        bestScore = score;
-        bestPos = pos + Math.round((end - pos) / 2);
-      }
-    }
-    points.push(bestPos);
-    prev = bestPos;
+  const rClamped = targetRatios.map((r) => Math.max(0.01, Math.min(0.99, r)));
+  // Ensure strictly non-decreasing targets
+  for (let i = 1; i < K; i++) {
+    if (rClamped[i] < rClamped[i - 1]) rClamped[i] = rClamped[i - 1];
   }
-  return points;
+
+  const hop = Math.max(64, Math.round(sampleRate * 0.01)); // 10 ms frame hop
+  const win = Math.max(hop * 2, Math.round(sampleRate * 0.06)); // 60 ms smoothed RMS window
+  const numFrames = Math.max(1, Math.floor((n - win) / hop) + 1);
+  if (numFrames <= K * 2 + 4) {
+    return rClamped.map((r) => Math.round(r * n));
+  }
+
+  // Prefix sum of squares for O(n) exact smoothed RMS envelope
+  const prefix = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const s = pcm[i];
+    prefix[i + 1] = prefix[i] + s * s;
+  }
+  const rms = new Float32Array(numFrames);
+  const sampleSorted = new Float32Array(Math.min(numFrames, 600));
+  const sStep = numFrames / sampleSorted.length;
+  for (let f = 0; f < numFrames; f++) {
+    const a = f * hop;
+    const b = Math.min(n, a + win);
+    rms[f] = Math.sqrt((prefix[b] - prefix[a]) / Math.max(1, b - a));
+  }
+  for (let i = 0; i < sampleSorted.length; i++) {
+    sampleSorted[i] = rms[Math.min(numFrames - 1, Math.floor(i * sStep))];
+  }
+  sampleSorted.sort();
+  const floorRms = sampleSorted[Math.floor(sampleSorted.length * 0.08)] || 0;
+  const speechRms = sampleSorted[Math.floor(sampleSorted.length * 0.78)] || 0;
+  if (speechRms < 1e-4) {
+    return rClamped.map((r) => Math.round(r * n));
+  }
+
+  // Collect sustained quiet pause valleys (contiguous frames below dynamic silence threshold)
+  const silThresh = Math.max(0.008, floorRms + (speechRms - floorRms) * 0.16);
+  const minRunFrames = 4; // >= 40 ms pause (filters out micro stop-consonants)
+  interface Candidate {
+    frame: number;
+    sample: number;
+    isValley: boolean;
+    pauseBonus: number;
+  }
+  const valleys: Candidate[] = [];
+  let f = 2; // Skip very start/end edges
+  const fEnd = numFrames - 2;
+  while (f < fEnd) {
+    if (rms[f] <= silThresh) {
+      const startF = f;
+      let minR = rms[f];
+      let minF = f;
+      while (f < fEnd && rms[f] <= silThresh) {
+        if (rms[f] < minR) {
+          minR = rms[f];
+          minF = f;
+        }
+        f++;
+      }
+      const runLen = f - startF;
+      if (runLen >= minRunFrames) {
+        // Blend valley midpoint (natural break) with quietest point
+        const midF = (startF + f - 1) * 0.5;
+        const chosenF = Math.round(midF * 0.7 + minF * 0.3);
+        const durMs = (runLen * hop * 1000) / sampleRate;
+        const depth = Math.max(0, Math.min(1, 1 - minR / Math.max(speechRms, 1e-4)));
+        const durFactor = Math.min(1, durMs / 280);
+        valleys.push({
+          frame: chosenF,
+          sample: Math.min(n - 1, chosenF * hop + Math.round(win * 0.5)),
+          isValley: true,
+          pauseBonus: (0.45 + 0.55 * durFactor) * depth * 2.4
+        });
+      }
+    } else {
+      f++;
+    }
+  }
+
+  // Cap valley count to keep DP sub-5 ms even on very long 3-minute chapters
+  let pruned = valleys;
+  if (valleys.length > 220) {
+    pruned = [...valleys]
+      .sort((a, b) => b.pauseBonus - a.pauseBonus)
+      .slice(0, 220)
+      .sort((a, b) => a.frame - b.frame);
+  }
+
+  // Add proportional fallback candidates so DP never gets stuck if a region lacks a clear pause
+  const fallback: Candidate[] = rClamped.map((r) => {
+    const sample = Math.max(1, Math.min(n - 1, Math.round(r * n)));
+    const frame = Math.max(1, Math.min(numFrames - 2, Math.floor(sample / hop)));
+    return { frame, sample, isValley: false, pauseBonus: -1.6 };
+  });
+
+  const cands = [...pruned, ...fallback].sort((a, b) => a.sample - b.sample);
+  // Deduplicate nearly identical candidate positions (< 25 ms apart), keeping stronger pauseBonus
+  const minDedup = Math.round(sampleRate * 0.025);
+  const uniq: Candidate[] = [];
+  for (const c of cands) {
+    const prev = uniq[uniq.length - 1];
+    if (prev && c.sample - prev.sample < minDedup) {
+      if (c.pauseBonus > prev.pauseBonus) uniq[uniq.length - 1] = c;
+    } else {
+      uniq.push(c);
+    }
+  }
+
+  const M = uniq.length;
+  if (M < K) {
+    return rClamped.map((r) => Math.round(r * n));
+  }
+
+  const expectedPos = rClamped.map((r) => r * n);
+  const expectedDur: number[] = [];
+  for (let i = 0; i <= K; i++) {
+    const lo = i === 0 ? 0 : expectedPos[i - 1];
+    const hi = i === K ? n : expectedPos[i];
+    expectedDur.push(Math.max(sampleRate * 0.12, hi - lo));
+  }
+  const avgSegDur = n / (K + 1);
+  const sigmaPos = Math.max(
+    sampleRate * 0.6,
+    Math.min(Math.max(avgSegDur * 1.45, n * Math.min(0.12, windowRatio)), sampleRate * 4.5)
+  );
+  const minGapSamples = Math.max(
+    Math.round(sampleRate * 0.08),
+    Math.min(Math.round(sampleRate * 0.16), Math.round(Math.min(...expectedDur) * 0.35))
+  );
+
+  // DP tables: dp[i * M + j] = min cost to place split i at candidate j
+  const INF = 1e18;
+  const dp = new Float64Array(K * M);
+  const back = new Int32Array(K * M);
+  dp.fill(INF);
+  back.fill(-1);
+
+  const nodeCost = (i: number, j: number): number => {
+    const dPos = (uniq[j].sample - expectedPos[i]) / sigmaPos;
+    // Quadratic position prior + pause bonus (negative = good!)
+    return 1.15 * dPos * dPos - uniq[j].pauseBonus;
+  };
+  const segCost = (actual: number, exp: number): number => {
+    const err = (actual - exp) / Math.max(sampleRate * 0.45, exp);
+    let c = 1.4 * err * err;
+    if (actual < exp * 0.32) c += 2.6;
+    if (actual > exp * 2.6) c += 2.0;
+    return c;
+  };
+
+  for (let j = 0; j < M; j++) {
+    const s = uniq[j].sample;
+    if (s < minGapSamples || n - s < minGapSamples) continue;
+    dp[j] = nodeCost(0, j) + segCost(s, expectedDur[0]);
+  }
+
+  for (let i = 1; i < K; i++) {
+    const rowOff = i * M;
+    const prevOff = (i - 1) * M;
+    const expD = expectedDur[i];
+    for (let j = i; j < M; j++) {
+      const sj = uniq[j].sample;
+      if (n - sj < minGapSamples) continue;
+      let best = INF;
+      let bestP = -1;
+      for (let p = i - 1; p < j; p++) {
+        const pv = dp[prevOff + p];
+        if (pv >= INF * 0.5) continue;
+        const actual = sj - uniq[p].sample;
+        if (actual < minGapSamples) break; // uniq is ascending, so higher p yields even smaller gaps
+        const c = pv + segCost(actual, expD);
+        if (c < best) {
+          best = c;
+          bestP = p;
+        }
+      }
+      if (bestP >= 0) {
+        dp[rowOff + j] = best + nodeCost(i, j);
+        back[rowOff + j] = bestP;
+      }
+    }
+  }
+
+  // Pick best final split including tail segment duration cost
+  const lastOff = (K - 1) * M;
+  const tailExp = expectedDur[K];
+  let bestFinal = INF;
+  let bestJ = -1;
+  for (let j = K - 1; j < M; j++) {
+    const pv = dp[lastOff + j];
+    if (pv >= INF * 0.5) continue;
+    const c = pv + segCost(n - uniq[j].sample, tailExp);
+    if (c < bestFinal) {
+      bestFinal = c;
+      bestJ = j;
+    }
+  }
+
+  if (bestJ < 0) {
+    return rClamped.map((r) => Math.round(r * n));
+  }
+
+  const out = new Array<number>(K);
+  let cur = bestJ;
+  for (let i = K - 1; i >= 0; i--) {
+    out[i] = uniq[cur].sample;
+    cur = back[i * M + cur];
+    if (i > 0 && cur < 0) return rClamped.map((r) => Math.round(r * n));
+  }
+  return out;
 }
 
 export function estimateSpeechWeight(text: string): number {
-  const s = (text || '').trim();
-  if (!s) return 4;
-  // Base spoken character count (words/syllables correlate well with length)
-  let w = Math.max(8, s.length);
-  // Add realistic pause equivalents for punctuation & dramatic pacing
-  const majorPauses = (s.match(/[.!?…]+/g) || []).length;
-  const minorPauses = (s.match(/[,;:—–-]+/g) || []).length;
-  w += majorPauses * 10 + minorPauses * 4;
-  // Short standalone shouts/ellipses carry extra silence/breath in Gemini TTS
-  if (s.length <= 18) w += 6;
+  const raw = (text || '').trim();
+  if (!raw) return 4;
+  // Strip non-spoken quotes, brackets, and markdown decorators
+  const spoken = raw.replace(/[“”"'‘’*_`~\[\]()]/g, '').trim();
+  if (!spoken) return 4;
+  // Digits expand when spoken aloud ("124" -> "one hundred twenty four")
+  const digitCount = (spoken.match(/\d/g) || []).length;
+  const baseChars = Math.max(5, spoken.length - digitCount + digitCount * 2.2);
+  // Add realistic pause weights for punctuation & dramatic pacing
+  const ellipses = (raw.match(/…|\.{3,}/g) || []).length;
+  const majorPauses = (raw.replace(/\.{3,}/g, '').match(/[.!?]+/g) || []).length;
+  const midPauses = (raw.match(/[;—–:]/g) || []).length;
+  const commas = (raw.match(/,/g) || []).length;
+  let w = baseChars + ellipses * 15 + majorPauses * 11 + midPauses * 7 + commas * 4;
+  // Short standalone shouts/exclamations carry extra trailing breath in Gemini TTS
+  if (spoken.length <= 18) w += 5;
   return w;
 }
 

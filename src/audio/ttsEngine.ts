@@ -292,7 +292,7 @@ export class FullCastAudioEngine {
     this.highlightSyncTimer = window.setInterval(() => {
       if (!this.playing || this.usingWebSpeech || this.cachedAudioEl) return;
       this.syncActiveSegmentToClock();
-    }, 180);
+    }, 60);
   }
 
   private stopHighlightTimer() {
@@ -304,10 +304,11 @@ export class FullCastAudioEngine {
 
   private syncActiveSegmentToClock() {
     if (!this.ctx || !this.scheduledQueue.length) return;
-    const now = this.ctx.currentTime;
-    const active =
-      this.scheduledQueue.find((m) => m.startAt <= now && now <= m.endAt) ||
-      this.scheduledQueue.find((m) => m.endAt >= now);
+    // Subtract real output latency (wired ~40ms, Bluetooth ~150-300ms) so highlight matches what you HEAR!
+    const outLatency = Math.min(0.45, Math.max(0, (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0)));
+    const now = Math.max(0, this.ctx.currentTime - outLatency);
+    // Never jump early into the next chunk while sitting inside an inter-chunk silence gap!
+    const active = this.scheduledQueue.find((m) => m.startAt <= now && now <= m.endAt);
     if (!active) return;
 
     let targetSegIdx = active.segmentIndex;
@@ -1280,19 +1281,37 @@ export class FullCastAudioEngine {
       outChunks.push(chunk);
       cursorSample += chunk.length;
 
-      // Subdivide run duration proportionally using speech-duration-aware weights (not raw char count!)
+      // Subdivide multi-line run duration using DP silence alignment on the actual run waveform!
       const weights = spanItems.map((it) => estimateSpeechWeight(it.text));
       const wSum = weights.reduce((a, b) => a + b, 0) || 1;
-      let subCursor = chunkStart;
+      let runSubs: MergedSubSegment[] = [];
+      let accW = 0;
       for (let k = 0; k < spanItems.length; k++) {
-        const dur = k === spanItems.length - 1 ? chunkStart + chunk.length - subCursor : Math.round((weights[k] / wSum) * chunk.length);
-        rawSpans.push({
+        const sR = accW / wSum;
+        accW += weights[k];
+        const eR = k === spanItems.length - 1 ? 1 : accW / wSum;
+        runSubs.push({
           segmentIndex: spanItems[k].segmentIndex,
           segmentId: spanItems[k].segmentId,
-          startSample: subCursor,
-          endSample: subCursor + Math.max(1, dur)
+          startRatio: sR,
+          endRatio: eR
         });
-        subCursor += dur;
+      }
+      if (spanItems.length > 1 && chunk.length > sampleRate * 0.4) {
+        runSubs = alignSubSegmentsToPcmSilence(chunk, sampleRate, runSubs);
+      }
+      for (let k = 0; k < runSubs.length; k++) {
+        const startSample = chunkStart + Math.round(runSubs[k].startRatio * chunk.length);
+        const endSample =
+          k === runSubs.length - 1
+            ? chunkStart + chunk.length
+            : chunkStart + Math.round(runSubs[k].endRatio * chunk.length);
+        rawSpans.push({
+          segmentIndex: runSubs[k].segmentIndex,
+          segmentId: runSubs[k].segmentId,
+          startSample,
+          endSample: Math.max(startSample + 1, endSample)
+        });
       }
 
       const nextEntry = stitchedOrder[i + 1];
@@ -1389,9 +1408,9 @@ export class FullCastAudioEngine {
     gapSec = 0.08,
     playbackRate = 1.0,
     detuneCents = 0,
-    fx?: { mode: TextSegment['mode']; speakerId: string; isBox?: boolean; isNarration?: boolean; depth?: number; volumeDb?: number; pan?: number; skipFx?: boolean }
+    fx?: { mode: TextSegment['mode']; speakerId: string; isBox?: boolean; isNarration?: boolean; depth?: number; volumeDb?: number; pan?: number; skipFx?: boolean; skipEdgeTrim?: boolean }
   ): { node: AudioBufferSourceNode; startAt: number; endAt: number; cleanPcm: Float32Array } {
-    const cleanPcm = sanitizeAndFadePcm(this.trimEdgeSilence(float32Pcm, sampleRate), sampleRate);
+    const cleanPcm = sanitizeAndFadePcm(fx?.skipEdgeTrim ? float32Pcm : this.trimEdgeSilence(float32Pcm, sampleRate), sampleRate);
     const buffer = ctx.createBuffer(1, Math.max(1, cleanPcm.length), sampleRate);
     buffer.getChannelData(0).set(cleanPcm);
 
@@ -3077,7 +3096,8 @@ export class FullCastAudioEngine {
                 speakerId: group.speakerId,
                 volumeDb: info.volumeDb,
                 pan: info.pan,
-                skipFx: true
+                skipFx: true,
+                skipEdgeTrim: !!synth.exactSubSegments?.length
               }
             : {
                 mode: group.mode,
@@ -3086,7 +3106,8 @@ export class FullCastAudioEngine {
                 isNarration: group.isNarration,
                 depth: depthSemitones,
                 volumeDb: info.volumeDb,
-                pan: info.pan
+                pan: info.pan,
+                skipEdgeTrim: !!synth.exactSubSegments?.length
               }
         );
         this.activeSources.add(node);
