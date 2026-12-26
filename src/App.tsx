@@ -145,7 +145,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   keepAwakeDuringAutoScroll: true,
   openLastBookOnLaunch: false,
   showSeriesInDrawer: true,
-  useBookWidePageIndicator: true,
+  useBookWidePageIndicator: false,
   autoPageTurnWithTts: true
 };
 

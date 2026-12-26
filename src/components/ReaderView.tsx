@@ -819,6 +819,7 @@ export default function ReaderView({
   const [editingSegment, setEditingSegment] = useState<{ segment: IndexedSegment; x: number; y: number } | null>(null);
   const [speakerFilter, setSpeakerFilter] = useState('');
   const [scrubValue, setScrubValue] = useState<number | null>(null);
+  const [chapterPct, setChapterPct] = useState<number>(0);
   const [snapSpreadTransition, setSnapSpreadTransition] = useState(false);
 
   // Viewport size for Auto flow & two-column spread calculation
@@ -1201,6 +1202,24 @@ export default function ReaderView({
       }
     });
   }, [chapterIndex, chapterLoading, isSpreadMode, activeBook.currentChapterIndex, activeBook.scrollRatio]);
+
+  // Track live per-chapter progress (0-100%) for the default chapter progress bar
+  useEffect(() => {
+    if (isSpreadMode) {
+      const pct = totalSpreads <= 1 ? 100 : Math.round((currentSpread / (totalSpreads - 1)) * 100);
+      setChapterPct(Math.max(0, Math.min(100, pct)));
+      return;
+    }
+    const el = readerScrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const max = Math.max(0, el.scrollHeight - el.clientHeight);
+      setChapterPct(max <= 0 ? 100 : Math.max(0, Math.min(100, Math.round((el.scrollTop / max) * 100))));
+    };
+    onScroll();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [isSpreadMode, currentSpread, totalSpreads, chapterIndex, chapterLoading]);
 
   // Full Reader Keyboard Navigation
   useEffect(() => {
@@ -2347,7 +2366,7 @@ export default function ReaderView({
           <div className="flex items-center justify-between text-[11px] w-full">
             <span className="truncate max-w-[35%]">{currentChMeta?.title || `Chapter ${chapterIndex + 1}`}</span>
             <div className="flex items-center gap-3 flex-1 max-w-xs mx-3 py-2 relative">
-              {displaySettings.showChapterMiniMap !== false && activeBook.totalChapters > 1 && (
+              {appSettings.useBookWidePageIndicator && displaySettings.showChapterMiniMap !== false && activeBook.totalChapters > 1 && (
                 <div className="pointer-events-none absolute inset-x-1 top-0.5 h-1.5 flex items-center">
                   {(() => {
                     const bmSet = new Set(bookmarks.map((bm) => bm.chapterIndex));
@@ -2378,26 +2397,40 @@ export default function ReaderView({
                   })()}
                 </div>
               )}
-              <input
-                type="range"
-                aria-label="Jump to chapter"
-                min="1"
-                max={totalVirtualPages}
-                value={scrubValue !== null ? scrubValue : currentVirtualPage}
-                onChange={(e) => setScrubValue(Number(e.target.value))}
-                onMouseUp={() => {
-                  if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-                  setScrubValue(null);
-                }}
-                onTouchEnd={() => {
-                  if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-                  setScrubValue(null);
-                }}
-                className="w-full h-1.5 accent-current cursor-pointer opacity-75"
-              />
+              {appSettings.useBookWidePageIndicator ? (
+                <input
+                  type="range"
+                  aria-label="Book progress scrubber"
+                  min="1"
+                  max={totalVirtualPages}
+                  value={scrubValue !== null ? scrubValue : currentVirtualPage}
+                  onChange={(e) => setScrubValue(Number(e.target.value))}
+                  onMouseUp={() => {
+                    if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                    setScrubValue(null);
+                  }}
+                  onTouchEnd={() => {
+                    if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                    setScrubValue(null);
+                  }}
+                  className="w-full h-1.5 accent-current cursor-pointer opacity-75"
+                />
+              ) : (
+                <input
+                  type="range"
+                  aria-label="Chapter progress scrubber"
+                  min={0}
+                  max={Math.max(0, totalSpreads - 1)}
+                  value={currentSpread}
+                  onChange={(e) => setCurrentSpread(Number(e.target.value))}
+                  className="w-full h-1.5 accent-current cursor-pointer opacity-75"
+                />
+              )}
             </div>
             <span className="font-mono whitespace-nowrap">
-              {spreadPageLabel} · {chapterIndex + 1}/{activeBook.totalChapters}
+              {appSettings.useBookWidePageIndicator
+                ? `${scrubValue !== null ? scrubValue : currentVirtualPage}/${totalVirtualPages}`
+                : `${chapterPct}% · ${spreadPageLabel} · ${chapterIndex + 1}/${activeBook.totalChapters}`}
             </span>
           </div>
           {chapterIndex >= activeBook.totalChapters - 1 &&
@@ -2426,17 +2459,19 @@ export default function ReaderView({
         >
           <div className="flex items-center justify-between text-xs mb-1">
             <span className="truncate pr-4 font-medium">
-              {scrubPreviewChapter ? scrubPreviewChapter.title : currentChMeta?.title || `Chapter ${chapterIndex + 1}`}
+              {appSettings.useBookWidePageIndicator && scrubPreviewChapter
+                ? scrubPreviewChapter.title
+                : currentChMeta?.title || `Chapter ${chapterIndex + 1}`}
             </span>
-            <span className="whitespace-nowrap text-white/75 font-mono">
+            <span className="whitespace-nowrap text-[var(--text-muted)] font-mono">
               {appSettings.useBookWidePageIndicator
                 ? `${scrubValue !== null ? scrubValue : currentVirtualPage}/${totalVirtualPages}`
-                : `Ch. ${chapterIndex + 1}/${activeBook.totalChapters}`}
+                : `${chapterPct}% · Ch. ${chapterIndex + 1}/${activeBook.totalChapters}`}
             </span>
           </div>
           <div className="py-1.5 relative">
-            {/* Chapter Progress Mini-Map Dots (toggleable in Settings) */}
-            {displaySettings.showChapterMiniMap !== false && activeBook.totalChapters > 1 && (
+            {/* Chapter Progress Mini-Map Dots (shown on book-wide scrubber, toggleable in Settings) */}
+            {appSettings.useBookWidePageIndicator && displaySettings.showChapterMiniMap !== false && activeBook.totalChapters > 1 && (
               <div className="pointer-events-none absolute inset-x-1 top-0 h-1.5 flex items-center">
                 {(() => {
                   const bmSet = new Set(bookmarks.map((bm) => bm.chapterIndex));
@@ -2467,23 +2502,42 @@ export default function ReaderView({
                 })()}
               </div>
             )}
-            <input
-              type="range"
-              aria-label="Book progress scrubber"
-              min="1"
-              max={totalVirtualPages}
-              value={scrubValue !== null ? scrubValue : currentVirtualPage}
-              onChange={(e) => setScrubValue(Number(e.target.value))}
-              onMouseUp={() => {
-                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-                setScrubValue(null);
-              }}
-              onTouchEnd={() => {
-                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-                setScrubValue(null);
-              }}
-              className="w-full accent-white h-1.5 cursor-pointer block"
-            />
+            {appSettings.useBookWidePageIndicator ? (
+              <input
+                type="range"
+                aria-label="Book progress scrubber"
+                min="1"
+                max={totalVirtualPages}
+                value={scrubValue !== null ? scrubValue : currentVirtualPage}
+                onChange={(e) => setScrubValue(Number(e.target.value))}
+                onMouseUp={() => {
+                  if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                  setScrubValue(null);
+                }}
+                onTouchEnd={() => {
+                  if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                  setScrubValue(null);
+                }}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer block"
+              />
+            ) : (
+              <input
+                type="range"
+                aria-label="Chapter progress scrubber"
+                min={0}
+                max={100}
+                value={chapterPct}
+                onChange={(e) => {
+                  const pct = Number(e.target.value);
+                  setChapterPct(pct);
+                  const el = readerScrollRef.current;
+                  if (el) {
+                    el.scrollTop = Math.round((pct / 100) * Math.max(0, el.scrollHeight - el.clientHeight));
+                  }
+                }}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer block"
+              />
+            )}
           </div>
           {chapterIndex >= activeBook.totalChapters - 1 &&
             nextSeriesVolume &&
@@ -2555,7 +2609,7 @@ export default function ReaderView({
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 relative">
-            {/* Speed Pill: click for slider popover, mouse-wheel directly adjusts 0.5x–3.0x */}
+            {/* Speed Pill */}
             <button
               ref={speedPillRef}
               onClick={() => {
@@ -2573,6 +2627,62 @@ export default function ReaderView({
               }`}
             >
               {formatSpeed(voiceSettings.globalRate || 1.0)}x
+            </button>
+
+            {/* Essential Quick Controls (desktop visible, mobile tucked inside ⋯) */}
+            {isViewingNarration && (
+              <button
+                onClick={() => {
+                  setFixSpeakerFilter('');
+                  setFixSpeakerOpen((o) => !o);
+                  setAudioMenuOpen(false);
+                  setSpeedOpen(false);
+                  setAmbientOpen(false);
+                  setSleepOpen(false);
+                  setDiagOpen(false);
+                }}
+                aria-label="Fix current speaker"
+                title="Fix speaker (E)"
+                className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${
+                  fixSpeakerOpen ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <UserPen className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setAmbientOpen((o) => !o);
+                setAudioMenuOpen(false);
+                setSleepOpen(false);
+                setDiagOpen(false);
+                setSpeedOpen(false);
+                setFixSpeakerOpen(false);
+              }}
+              aria-label="Ambient soundscape"
+              title={`Ambient (M): ${voiceSettings.ambientEnabled ? (voiceSettings.ambientMode === 'auto' ? `Auto (${chapterEnvironment})` : voiceSettings.ambientMode) : 'Off'}`}
+              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${
+                voiceSettings.ambientEnabled ? 'text-sky-400' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <CloudRain className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => {
+                setSleepOpen((o) => !o);
+                setAudioMenuOpen(false);
+                setAmbientOpen(false);
+                setDiagOpen(false);
+                setSpeedOpen(false);
+                setFixSpeakerOpen(false);
+              }}
+              aria-label="Sleep timer"
+              title="Sleep timer (Q)"
+              className={`p-1.5 rounded-full hover:bg-[var(--chip-hover)] hidden sm:inline-flex ${
+                sleepTimer !== null ? 'text-amber-400' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5" />
             </button>
 
             {/* Popover: Speed Slider (0.5x – 3.0x in 0.25x steps + 0.85x, mouse wheel enabled) */}
@@ -2780,7 +2890,7 @@ export default function ReaderView({
               </div>
             )}
 
-            {/* Clean 6-Control Mini-Player Bar (100% mobile & desktop parity!) */}
+            {/* Balanced Transport Group: subtle Jump, -10s, Play/Pause, +10s, Stop, More */}
             <button
               onClick={() => {
                 setFollowNarration(true);
@@ -2790,7 +2900,7 @@ export default function ReaderView({
               title={`Jump to narration${!isViewingNarration ? ` (Ch. ${narrationChapterIndex + 1})` : ''} (R)`}
               className={`p-1.5 rounded-full transition ${
                 awayFromNarration
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                  ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
                   : 'hover:bg-[var(--chip-hover)] text-[var(--text-muted)]'
               }`}
             >
@@ -2803,10 +2913,9 @@ export default function ReaderView({
               }}
               aria-label="Rewind 10 seconds"
               title="Back 10s"
-              className="px-1.5 py-1 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)] inline-flex items-center gap-0.5 text-[10px] font-mono"
+              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)]"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">10</span>
+              <RotateCcw className="w-4 h-4" />
             </button>
             <button
               onClick={() => {
@@ -2828,10 +2937,17 @@ export default function ReaderView({
               }}
               aria-label="Forward 10 seconds"
               title="Forward 10s"
-              className="px-1.5 py-1 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)] inline-flex items-center gap-0.5 text-[10px] font-mono"
+              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text)]"
             >
-              <span className="hidden sm:inline">10</span>
-              <RotateCw className="w-3.5 h-3.5" />
+              <RotateCw className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => onStopTts(true)}
+              aria-label="Stop audio"
+              title="Stop audio"
+              className="p-1.5 rounded-full hover:bg-[var(--chip-hover)] text-[var(--text-muted)] hover:text-[var(--text)]"
+            >
+              <Square className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => {

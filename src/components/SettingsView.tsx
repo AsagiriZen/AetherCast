@@ -2299,7 +2299,7 @@ export default function SettingsView({
                     title: 'Advanced',
                     items: [
                       { key: 'showSeriesInDrawer' as const, label: 'Show series & categories in drawer' },
-                      { key: 'useBookWidePageIndicator' as const, label: 'Use book-wide page indicator' }
+                      { key: 'useBookWidePageIndicator' as const, label: 'Show entire-book progress bar (off = current chapter)' }
                     ]
                   }
                 ].map((grp) => (
