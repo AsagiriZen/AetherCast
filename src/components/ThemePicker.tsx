@@ -126,7 +126,7 @@ export default function ThemePicker({
               <input
                 type="color"
                 aria-label="Pick custom accent color"
-                value={/^#[0-9a-fA-F]{6}$/.test(activeAccent) ? activeAccent : '#f07178'}
+                value={/^#[0-9a-fA-F]{6}$/.test(activeAccent) ? activeAccent : '#e4e4e7'}
                 onChange={(e) => onSelectAccent(e.target.value)}
                 className="absolute inset-0 opacity-0 cursor-pointer"
               />

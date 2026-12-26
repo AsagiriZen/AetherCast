@@ -829,9 +829,19 @@ export default function LibraryView({
               </select>
               <button
                 onClick={() => {
-                  onDeleteBooks(Array.from(selectedBookIds));
-                  setSelectedBookIds(new Set());
-                  setMultiSelect(false);
+                  const ids = Array.from(selectedBookIds);
+                  setConfirmState({
+                    title: `Delete ${ids.length} book${ids.length === 1 ? '' : 's'}?`,
+                    message: 'This removes the selected book(s) and their cached audio from your browser storage.',
+                    confirmLabel: 'Delete Books',
+                    danger: true,
+                    onConfirm: () => {
+                      onDeleteBooks(ids);
+                      setSelectedBookIds(new Set());
+                      setMultiSelect(false);
+                      setConfirmState(null);
+                    }
+                  });
                 }}
                 className="px-3.5 py-1.5 rounded-xl ar-btn-accent font-semibold"
               >
@@ -2841,7 +2851,29 @@ export default function LibraryView({
                 </div>
               </div>
             )}
-            <div className="flex flex-wrap gap-2 pt-2">
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBook(assignSeriesBook);
+                  setAssignSeriesBook(null);
+                }}
+                className="px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
+              >
+                <Pencil className="w-3 h-3" /> Edit Info &amp; Cover
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleQueue(assignSeriesBook, !assignSeriesBook.queuedAt);
+                  setAssignSeriesBook(null);
+                }}
+                className="px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--chip-hover)] text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
+              >
+                <ListPlus className="w-3 h-3" /> {assignSeriesBook.queuedAt ? 'Unqueue' : 'Up Next'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
               <button
                 onClick={() => {
                   onAssignBookToSeries(
@@ -2869,8 +2901,18 @@ export default function LibraryView({
               )}
               <button
                 onClick={() => {
-                  onDeleteBooks([assignSeriesBook.bookId]);
+                  const targetBook = assignSeriesBook;
                   setAssignSeriesBook(null);
+                  setConfirmState({
+                    title: `Delete "${targetBook.title}"?`,
+                    message: 'This removes the book and its cached audio from your browser storage.',
+                    confirmLabel: 'Delete Book',
+                    danger: true,
+                    onConfirm: () => {
+                      onDeleteBooks([targetBook.bookId]);
+                      setConfirmState(null);
+                    }
+                  });
                 }}
                 className="px-3 py-2 rounded-xl bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-xs flex items-center gap-1"
               >

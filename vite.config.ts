@@ -31,6 +31,12 @@ export default defineConfig({
           if (id.includes('/src/data/castPresets')) {
             return 'data-presets';
           }
+          if (id.includes('/src/audio/')) {
+            return 'engine-audio';
+          }
+          if (id.includes('/src/epub/') || id.includes('node_modules/foliate-js')) {
+            return 'engine-epub';
+          }
           return undefined;
         }
       }

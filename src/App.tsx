@@ -73,6 +73,7 @@ const ShortcutsModal = lazy(() => import('./components/ShortcutsModal'));
 const OnboardingModal = lazy(() => import('./components/OnboardingModal'));
 const BundleDiffModal = lazy(() => import('./components/BundleDiffModal'));
 const DuplicateEpubModal = lazy(() => import('./components/DuplicateEpubModal'));
+const PassphraseModal = lazy(() => import('./components/PassphraseModal'));
 import {
   disposeFoliateHandle,
   getCachedParsedChapter,
@@ -226,6 +227,9 @@ export default function App() {
     existingBook: BookRecord;
     remainingCount: number;
     resolve: (choice: DuplicateChoice) => void;
+  } | null>(null);
+  const [passphrasePrompt, setPassphrasePrompt] = useState<{
+    resolve: (pass: string | null) => void;
   } | null>(null);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
@@ -415,6 +419,25 @@ export default function App() {
     },
     []
   );
+
+  // Sync Preferences & URL path/hash for smooth Back/Forward + soft navigation metrics
+  useEffect(() => {
+    const nextHash = view === 'library' ? '#library' : view === 'settings' ? '#settings' : `#reader/${activeBook?.bookId || ''}`;
+    if (window.location.hash !== nextHash) {
+      window.history.pushState({ view }, '', nextHash);
+    }
+  }, [view, activeBook?.bookId]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const h = window.location.hash;
+      if (h === '#settings') setView('settings');
+      else if (h.startsWith('#reader/') && activeBookRef.current) setView('reader');
+      else setView('library');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // Persist Preferences & Discovered Model Pools
   useEffect(() => { localStorage.setItem('aether_display_v3', JSON.stringify(displaySettings)); }, [displaySettings]);
@@ -1364,6 +1387,34 @@ export default function App() {
       db.glossary.where('bookId').equals(book.bookId).toArray(),
       db.readingStats.get(book.bookId)
     ]);
+
+    // Auto-sync Shared Series Cast when enabled on this book's series (never overwrites existing locked voices!)
+    if (book.seriesId) {
+      const ser = seriesList.find((s) => s.id === book.seriesId);
+      if (ser?.sharedCast) {
+        const siblingBooks = books.filter((b) => b.seriesId === book.seriesId && b.bookId !== book.bookId);
+        const existingKeys = new Set(chars.map((c) => c.canonicalName.toLowerCase().trim()));
+        const additions: CharacterRecord[] = [];
+        for (const sb of siblingBooks) {
+          const sbChars = await db.characters.where('bookId').equals(sb.bookId).toArray();
+          for (const sc of sbChars) {
+            const key = sc.canonicalName.toLowerCase().trim();
+            if (!existingKeys.has(key)) {
+              existingKeys.add(key);
+              additions.push({
+                ...sc,
+                characterId: `${book.bookId}_shared_${sc.characterId.split('_').pop()}_${Math.random().toString(36).slice(2, 5)}`,
+                bookId: book.bookId
+              });
+            }
+          }
+        }
+        if (additions.length > 0) {
+          await db.characters.bulkPut(additions);
+          chars = [...chars, ...additions];
+        }
+      }
+    }
 
     const preset = findMatchingCastPreset(book);
     if (preset && chars.length === 0) {
@@ -2739,7 +2790,14 @@ export default function App() {
         try {
           const rawObj = JSON.parse(parsed.rawJson);
           if (rawObj?.encryptedApiKeys?.ct) {
-            const pass = window.prompt('This backup includes encrypted API keys. Enter passphrase to restore them (or Cancel to skip):');
+            const pass = await new Promise<string | null>((resolve) => {
+              setPassphrasePrompt({
+                resolve: (val) => {
+                  setPassphrasePrompt(null);
+                  resolve(val);
+                }
+              });
+            });
             if (pass) {
               const decrypted = await decryptApiKeysJson(rawObj.encryptedApiKeys as EncryptedPayload, pass);
               setAiSettings((s) => ({
@@ -3278,6 +3336,14 @@ export default function App() {
             existingBook={dupPrompt?.existingBook || null}
             remainingCount={dupPrompt?.remainingCount || 0}
             onChoose={(choice) => dupPrompt?.resolve(choice)}
+          />
+        </Suspense>
+      )}
+      {passphrasePrompt && (
+        <Suspense fallback={null}>
+          <PassphraseModal
+            open={!!passphrasePrompt}
+            onSubmit={(val) => passphrasePrompt.resolve(val)}
           />
         </Suspense>
       )}

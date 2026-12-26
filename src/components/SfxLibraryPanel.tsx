@@ -92,7 +92,7 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
   };
 
   return (
-    <div className="rounded-lg bg-[#212121] border border-white/10 overflow-hidden text-xs">
+    <div className="rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] overflow-hidden text-xs">
       <button
         type="button"
         onClick={() => {
@@ -105,7 +105,7 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
         className="w-full px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-white/5 transition-colors text-left"
       >
         <span className="flex items-center gap-2 font-medium text-white/90">
-          <Volume2 className="w-4 h-4 text-[#F07178]" />
+          <Volume2 className="w-4 h-4 text-[var(--accent)]" />
           SFX Library & Sound Tester
           <span className="text-[10px] font-mono text-white/50">
             ({SFX_CATALOG.length} sounds · {totalUniqueFiles} files)
@@ -128,7 +128,7 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Filter by word (kwang, cough, kugugugu, chalalak)..."
                 aria-label="Filter SFX library"
-                className="w-full pl-8 pr-2.5 py-1.5 rounded bg-[#2B2B2B] border border-white/10 text-[11px] outline-none focus:border-[#F07178]"
+                className="w-full pl-8 pr-2.5 py-1.5 rounded bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] text-[11px] outline-none focus:border-[var(--accent)]"
               />
             </div>
             <div className="flex items-center gap-1 flex-wrap">
@@ -141,8 +141,8 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
                     onClick={() => setCategory(c.id)}
                     className={`px-2 py-1 rounded text-[10px] font-medium transition-colors ${
                       active
-                        ? 'bg-[#F07178] text-[var(--accent-ink,#111)]'
-                        : 'bg-[#2B2B2B] text-white/65 hover:text-white'
+                        ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                        : 'bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
                     }`}
                   >
                     {c.label}
@@ -162,7 +162,7 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
               return (
                 <div
                   key={entry.kind}
-                  className="p-2 rounded-lg bg-[#2B2B2B] border border-white/5 flex flex-col gap-1.5"
+                  className="p-2 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] flex flex-col gap-1.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2 min-w-0">
@@ -172,7 +172,7 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
                         aria-label={`${isKindPlaying ? 'Stop' : 'Play'} ${entry.label}`}
                         className={`shrink-0 w-7 h-7 rounded-md flex items-center justify-center transition-colors ${
                           isKindPlaying
-                            ? 'bg-[#F07178] text-[var(--accent-ink,#111)]'
+                            ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                             : 'bg-white/10 hover:bg-white/20 text-white'
                         }`}
                       >
@@ -205,7 +205,7 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
                         onClick={() => onSelectKwangStyle(kwangOption)}
                         className={`shrink-0 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
                           isCurrentKwang
-                            ? 'bg-[#F07178]/20 text-[#F07178] border border-[#F07178]/40'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
                             : 'bg-white/5 text-white/65 hover:bg-white/10 border border-white/10'
                         }`}
                       >
@@ -225,8 +225,8 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
                           onClick={() => togglePlayFile(file)}
                           className={`px-1.5 py-0.5 rounded text-[10px] font-mono flex items-center gap-1 transition-colors ${
                             isFilePlaying
-                              ? 'bg-[#F07178] text-[var(--accent-ink,#111)]'
-                              : 'bg-[#212121] text-white/60 hover:text-white border border-white/5'
+                              ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                              : 'bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] border border-[var(--border)]'
                           }`}
                         >
                           {isFilePlaying ? (
@@ -260,8 +260,8 @@ export default function SfxLibraryPanel({ kwangStyle, onSelectKwangStyle }: SfxL
                   onClick={() => togglePlayFile(file)}
                   className={`px-1.5 py-0.5 rounded font-mono flex items-center gap-1 ${
                     isFilePlaying
-                      ? 'bg-[#F07178] text-[var(--accent-ink,#111)]'
-                      : 'bg-[#2B2B2B] text-white/60 hover:text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                      : 'bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {isFilePlaying ? <Square className="w-2.5 h-2.5 fill-current" /> : <Play className="w-2.5 h-2.5 fill-current" />}

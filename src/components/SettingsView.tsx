@@ -1913,18 +1913,28 @@ export default function SettingsView({
                         </div>
                       ) : null}
 
-                      {/* Daily Reading Goal */}
+                      {/* Daily Reading Goal (Minutes + Chapters + Session Timer) */}
                       {(() => {
                         const todayKey = new Date().toISOString().slice(0, 10);
                         const todayWords = readingStats?.dailyWords?.[todayKey] || 0;
                         const todayMin = Math.round(todayWords / 220);
                         const goalMin = appSettings.dailyGoalMinutes ?? 30;
                         const goalPct = goalMin > 0 ? Math.min(100, Math.round((todayMin / goalMin) * 100)) : 0;
+                        const todayCh = Math.round((todayWords / 2200) * 10) / 10;
+                        const goalCh = appSettings.dailyGoalChapters ?? 0;
+                        const chPct = goalCh > 0 ? Math.min(100, Math.round((todayCh / goalCh) * 100)) : 0;
+                        const sessionMin = Math.round((typeof performance !== 'undefined' ? performance.now() : 0) / 60000);
                         return (
-                          <div className="pt-2.5 border-t border-[var(--border)] space-y-2">
+                          <div className="pt-2.5 border-t border-[var(--border)] space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-medium text-xs">Daily Reading Goal</span>
-                              <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-mono text-[var(--text-dim)]">
+                                Session: {sessionMin} min
+                              </span>
+                            </div>
+                            <div className="grid sm:grid-cols-2 gap-2.5">
+                              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/60 px-2.5 py-1.5">
+                                <span className="text-[11px] text-[var(--text-muted)]">Minutes / day</span>
                                 <input
                                   type="number"
                                   min={0}
@@ -1938,22 +1948,47 @@ export default function SettingsView({
                                       dailyGoalMinutes: Math.max(0, Math.min(480, Number(e.target.value) || 0))
                                     }))
                                   }
-                                  className="w-16 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] px-2 py-1 text-[11px] font-mono outline-none text-right"
+                                  className="w-16 rounded-md bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[11px] font-mono outline-none text-right"
                                 />
-                                <span className="text-[11px] text-[var(--text-dim)]">min/day</span>
-                              </div>
+                              </label>
+                              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/60 px-2.5 py-1.5">
+                                <span className="text-[11px] text-[var(--text-muted)]">Chapters / day</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={50}
+                                  step={1}
+                                  aria-label="Daily reading goal in chapters"
+                                  value={goalCh}
+                                  onChange={(e) =>
+                                    setAppSettings((s) => ({
+                                      ...s,
+                                      dailyGoalChapters: Math.max(0, Math.min(50, Number(e.target.value) || 0))
+                                    }))
+                                  }
+                                  className="w-16 rounded-md bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[11px] font-mono outline-none text-right"
+                                />
+                              </label>
                             </div>
                             {goalMin > 0 && (
                               <div className="space-y-1">
                                 <div className="flex justify-between text-[10px] text-[var(--text-dim)] font-mono">
-                                  <span>Today: ~{todayMin} / {goalMin} min</span>
+                                  <span>Time today: ~{todayMin} / {goalMin} min</span>
                                   <span>{goalPct}%</span>
                                 </div>
                                 <div className="w-full h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
-                                  <div
-                                    className="h-full bg-[var(--accent)] transition-all"
-                                    style={{ width: `${goalPct}%` }}
-                                  />
+                                  <div className="h-full bg-[var(--accent)] transition-all" style={{ width: `${goalPct}%` }} />
+                                </div>
+                              </div>
+                            )}
+                            {goalCh > 0 && (
+                              <div className="space-y-1">
+                                <div className="flex justify-between text-[10px] text-[var(--text-dim)] font-mono">
+                                  <span>Chapters today: ~{todayCh} / {goalCh} ch</span>
+                                  <span>{chPct}%</span>
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                                  <div className="h-full bg-[var(--accent-2)] transition-all" style={{ width: `${chPct}%` }} />
                                 </div>
                               </div>
                             )}

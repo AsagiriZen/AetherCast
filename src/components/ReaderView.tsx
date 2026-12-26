@@ -537,7 +537,7 @@ const ChapterContent = memo(function ChapterContent({
         <button
           disabled={chapterIndex >= totalChapters - 1}
           onClick={onNextChapter}
-          className="px-4 py-2.5 rounded-lg bg-[#212121] text-white text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-[#333] active:scale-95"
+          className="px-4 py-2.5 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] text-xs disabled:opacity-30 flex items-center gap-1 hover:bg-[var(--chip-hover)] active:scale-95"
         >
           Next Ch. <ChevronRight className="w-4 h-4" />
         </button>
@@ -612,7 +612,7 @@ const VirtualTocList = memo(function VirtualTocList({
               }}
               placeholder={`Jump to chapter (1–${chapters.length})...`}
               aria-label="Filter chapters"
-              className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-[#303030] border border-white/10 text-xs outline-none focus:border-[#5C9CE6]"
+              className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] text-xs outline-none focus:border-[var(--accent)]"
             />
           </div>
         </div>
@@ -1741,7 +1741,7 @@ export default function ReaderView({
       {/* Swipe Edge Badge */}
       {swipeHint && (
         <div
-          className={`fixed top-1/2 -translate-y-1/2 z-40 px-4 py-2 rounded-full bg-[#212121]/90 text-white text-xs font-medium shadow-xl ${
+          className={`fixed top-1/2 -translate-y-1/2 z-40 px-4 py-2 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] text-xs font-medium shadow-xl ${
             swipeHint.dir === 'next' ? 'right-4' : 'left-4'
           }`}
         >
@@ -1792,7 +1792,7 @@ export default function ReaderView({
             aria-label="Display and layout settings"
             title="Display Settings (D)"
             className={`px-2 py-1 rounded-full text-sm font-serif font-bold hover:bg-current/10 ${
-              aaOpen ? 'text-[#F07178]' : ''
+              aaOpen ? 'text-[var(--accent)]' : ''
             }`}
           >
             Aa
@@ -1854,7 +1854,7 @@ export default function ReaderView({
             }}
             aria-label={ttsPlaying ? 'Pause read aloud' : 'Start full-cast audio'}
             title="Full-Cast Audio (P)"
-            className={`p-2 rounded-full hover:bg-current/10 ${ttsActive ? 'text-[#F07178]' : ''}`}
+            className={`p-2 rounded-full hover:bg-current/10 ${ttsActive ? 'text-[var(--accent)]' : ''}`}
           >
             <Volume2 className="w-[17px] h-[17px]" />
           </button>
@@ -1885,7 +1885,7 @@ export default function ReaderView({
 
           {/* Overflow Menu */}
           {overflowMenuOpen && (
-            <div className="absolute right-0 top-11 w-56 py-1.5 rounded-xl bg-[#303030] text-[#ECECEC] shadow-2xl border border-white/10 text-xs sm:text-sm z-40">
+            <div className="absolute right-0 top-11 w-56 py-1.5 rounded-xl ar-surface-elevated text-[var(--text)] text-xs sm:text-sm z-40">
               <button
                 onClick={() => {
                   const next: ReaderFlow = isSpreadMode ? 'scrolled' : 'paged';
@@ -1894,7 +1894,7 @@ export default function ReaderView({
                 }}
                 className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-2.5"
               >
-                {isSpreadMode ? <ScrollText className="w-4 h-4 text-[#F07178]" /> : <Columns className="w-4 h-4 text-[#F07178]" />}
+                {isSpreadMode ? <ScrollText className="w-4 h-4 text-[var(--accent)]" /> : <Columns className="w-4 h-4 text-[var(--accent)]" />}
                 {isSpreadMode ? 'Switch to Infinite Scroll (L)' : 'Switch to Book Spread (L)'}
               </button>
               <button
@@ -1983,7 +1983,7 @@ export default function ReaderView({
                   onClick={() => setDisplaySettings((d) => ({ ...d, flow: f.id }))}
                   className={`py-2 rounded-lg flex flex-col items-center gap-1 transition ${
                     displaySettings.flow === f.id
-                      ? 'text-[#F07178] bg-[#F07178]/15'
+                      ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
                       : 'text-white/75 hover:bg-white/5'
                   }`}
                 >
@@ -2004,12 +2004,12 @@ export default function ReaderView({
               max="100"
               value={displaySettings.brightness}
               onChange={(e) => setDisplaySettings((d) => ({ ...d, brightness: Number(e.target.value) }))}
-              className="flex-1 accent-[#F07178]"
+              className="flex-1 accent-[var(--accent)]"
             />
             <button
               onClick={() => setDisplaySettings((d) => ({ ...d, brightness: 100 }))}
               className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${
-                displaySettings.brightness === 100 ? 'bg-[#F07178] text-white' : 'bg-white/10 text-white/70'
+                displaySettings.brightness === 100 ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'bg-white/10 text-white/70'
               }`}
               title="Reset Brightness"
             >
@@ -2093,7 +2093,7 @@ export default function ReaderView({
                     aria-label={`Align ${al.label}`}
                     onClick={() => setDisplaySettings((d) => ({ ...d, textAlign: al.id }))}
                     className={`p-2 rounded-lg ${
-                      displaySettings.textAlign === al.id ? 'text-[#F07178] bg-[#F07178]/15' : 'text-white/60 hover:bg-white/10'
+                      displaySettings.textAlign === al.id ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-white/60 hover:bg-white/10'
                     }`}
                   >
                     <al.icon className="w-4 h-4" />
@@ -2196,12 +2196,21 @@ export default function ReaderView({
                   className="accent-[var(--accent)] shrink-0"
                 />
               </label>
-              <label className="p-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer col-span-2">
-                <span className="truncate">Dual-Color Dialogue Highlight</span>
+              <label className="p-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer">
+                <span className="truncate">Dialogue Highlight</span>
                 <input
                   type="checkbox"
                   checked={!!displaySettings.dialogueHighlight}
                   onChange={(e) => setDisplaySettings((d) => ({ ...d, dialogueHighlight: e.target.checked }))}
+                  className="accent-[var(--accent)] shrink-0"
+                />
+              </label>
+              <label className="p-2 rounded-lg bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer">
+                <span className="truncate">Mini-Map Dots</span>
+                <input
+                  type="checkbox"
+                  checked={displaySettings.showChapterMiniMap !== false}
+                  onChange={(e) => setDisplaySettings((d) => ({ ...d, showChapterMiniMap: e.target.checked }))}
                   className="accent-[var(--accent)] shrink-0"
                 />
               </label>
@@ -2335,34 +2344,83 @@ export default function ReaderView({
       {isSpreadMode ? (
         <footer
           data-no-swipe="true"
-          className={`fixed bottom-0 inset-x-0 z-20 pb-[env(safe-area-inset-bottom)] min-h-[2.5rem] px-4 sm:px-6 flex items-center justify-between text-[11px] opacity-65 hover:opacity-95 transition-opacity ${
+          className={`fixed bottom-0 inset-x-0 z-20 pb-[env(safe-area-inset-bottom)] min-h-[2.5rem] px-4 sm:px-6 flex flex-col justify-center opacity-70 hover:opacity-100 transition-opacity ${
             chromeVisible ? '' : 'opacity-0 pointer-events-none'
           }`}
           style={{ backgroundColor: readerSurfaceStyle.backgroundColor }}
         >
-          <span className="truncate max-w-[35%]">{currentChMeta?.title || `Chapter ${chapterIndex + 1}`}</span>
-          <div className="flex items-center gap-3 flex-1 max-w-xs mx-3 py-2">
-            <input
-              type="range"
-              aria-label="Jump to chapter"
-              min="1"
-              max={totalVirtualPages}
-              value={scrubValue !== null ? scrubValue : currentVirtualPage}
-              onChange={(e) => setScrubValue(Number(e.target.value))}
-              onMouseUp={() => {
-                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-                setScrubValue(null);
-              }}
-              onTouchEnd={() => {
-                if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
-                setScrubValue(null);
-              }}
-              className="w-full h-1.5 accent-current cursor-pointer opacity-75"
-            />
+          <div className="flex items-center justify-between text-[11px] w-full">
+            <span className="truncate max-w-[35%]">{currentChMeta?.title || `Chapter ${chapterIndex + 1}`}</span>
+            <div className="flex items-center gap-3 flex-1 max-w-xs mx-3 py-2 relative">
+              {displaySettings.showChapterMiniMap !== false && activeBook.totalChapters > 1 && (
+                <div className="pointer-events-none absolute inset-x-1 top-0.5 h-1.5 flex items-center">
+                  {(() => {
+                    const bmSet = new Set(bookmarks.map((bm) => bm.chapterIndex));
+                    const hlSet = new Set(highlights.map((h) => h.chapterIndex));
+                    const dots: Array<{ ch: number; color: string; title: string }> = [];
+                    const maxCh = Math.max(1, activeBook.totalChapters - 1);
+                    const seen = new Set<number>();
+                    for (const ch of bmSet) {
+                      if (!seen.has(ch)) { seen.add(ch); dots.push({ ch, color: '#f59e0b', title: `Bookmarked Ch. ${ch + 1}` }); }
+                    }
+                    for (const ch of cachedChapterSet) {
+                      if (!seen.has(ch)) { seen.add(ch); dots.push({ ch, color: '#10b981', title: `Cached audio Ch. ${ch + 1}` }); }
+                    }
+                    for (const ch of hlSet) {
+                      if (!seen.has(ch)) { seen.add(ch); dots.push({ ch, color: '#38bdf8', title: `Highlighted Ch. ${ch + 1}` }); }
+                    }
+                    return dots.slice(0, 60).map((d) => (
+                      <span
+                        key={d.ch}
+                        title={d.title}
+                        style={{
+                          left: `${Math.min(100, Math.max(0, (d.ch / maxCh) * 100))}%`,
+                          backgroundColor: d.color
+                        }}
+                        className="absolute w-1.5 h-1.5 -translate-x-1/2 rounded-full opacity-85"
+                      />
+                    ));
+                  })()}
+                </div>
+              )}
+              <input
+                type="range"
+                aria-label="Jump to chapter"
+                min="1"
+                max={totalVirtualPages}
+                value={scrubValue !== null ? scrubValue : currentVirtualPage}
+                onChange={(e) => setScrubValue(Number(e.target.value))}
+                onMouseUp={() => {
+                  if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                  setScrubValue(null);
+                }}
+                onTouchEnd={() => {
+                  if (scrubPreviewChapter) setChapterIndex(scrubPreviewChapter.index);
+                  setScrubValue(null);
+                }}
+                className="w-full h-1.5 accent-current cursor-pointer opacity-75"
+              />
+            </div>
+            <span className="font-mono whitespace-nowrap">
+              {spreadPageLabel} · {chapterIndex + 1}/{activeBook.totalChapters}
+            </span>
           </div>
-          <span className="font-mono whitespace-nowrap">
-            {spreadPageLabel} · {chapterIndex + 1}/{activeBook.totalChapters}
-          </span>
+          {chapterIndex >= activeBook.totalChapters - 1 &&
+            nextSeriesVolume &&
+            appSettings.autoAdvanceVolume !== false &&
+            onOpenNextVolume && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3 py-1 text-[11px] text-[var(--text)]">
+                <span className="truncate">
+                  Finished this volume · Next: <strong>{nextSeriesVolume.title}</strong>
+                </span>
+                <button
+                  onClick={() => onOpenNextVolume(nextSeriesVolume)}
+                  className="shrink-0 px-2.5 py-0.5 rounded-md ar-btn-accent font-medium text-[11px]"
+                >
+                  Continue →
+                </button>
+              </div>
+            )}
         </footer>
       ) : (
         <footer
@@ -2970,9 +3028,9 @@ export default function ReaderView({
 
       {/* Footnote Popover */}
       {activeFootnote && (
-        <div className="fixed bottom-20 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-96 z-50 p-4 rounded-xl bg-[#303030] text-[#ECECEC] shadow-2xl border border-white/15 text-xs">
+        <div className="fixed bottom-20 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-96 z-50 p-4 rounded-xl ar-surface-elevated text-[var(--text)] text-xs">
           <div className="flex justify-between items-center mb-1.5">
-            <span className="font-semibold text-[#F07178]">Footnote {activeFootnote.label}</span>
+            <span className="font-semibold text-[var(--accent)]">Footnote {activeFootnote.label}</span>
             <button onClick={() => setActiveFootnote(null)} aria-label="Close footnote"><X className="w-4 h-4" /></button>
           </div>
           <p className="leading-relaxed opacity-90">{activeFootnote.text}</p>
@@ -2985,7 +3043,7 @@ export default function ReaderView({
           data-interactive="true"
           data-no-swipe="true"
           style={{ left: selectionPopover.x, top: selectionPopover.y }}
-          className="fixed z-50 p-2 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 flex flex-col gap-2"
+          className="fixed z-50 p-2 rounded-xl ar-surface-elevated text-[var(--text)] flex flex-col gap-2"
         >
           <div className="flex items-center gap-2">
             {['#FDE047', '#86EFAC', '#93C5FD', '#FCA5A5'].map((col) => (
@@ -3032,7 +3090,7 @@ export default function ReaderView({
                   }
                 }}
                 placeholder="Add note..."
-                className="px-2 py-1 rounded bg-[#212121] text-xs outline-none w-36"
+                className="px-2 py-1 rounded bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] text-xs outline-none w-36"
               />
               <button
                 onClick={() => {
@@ -3042,7 +3100,7 @@ export default function ReaderView({
                   setHighlightNoteDraft('');
                   window.getSelection()?.removeAllRanges();
                 }}
-                className="px-2 py-1 rounded bg-[#F07178] text-xs font-medium"
+                className="px-2 py-1 rounded ar-btn-accent text-xs font-medium"
               >
                 Save
               </button>
@@ -3057,14 +3115,14 @@ export default function ReaderView({
           data-interactive="true"
           data-no-swipe="true"
           style={{ left: editingSegment.x, top: editingSegment.y }}
-          className="fixed z-50 w-56 p-2.5 rounded-xl bg-[#303030] text-white shadow-2xl border border-white/15 text-xs space-y-2"
+          className="fixed z-50 w-56 p-2.5 rounded-xl ar-surface-elevated text-[var(--text)] text-xs space-y-2"
         >
           <button
             onClick={() => {
               onStartTts(editingSegment.segment.flatIdx);
               setEditingSegment(null);
             }}
-            className="w-full py-2 px-2.5 rounded-lg bg-[#F07178] hover:bg-[#e56068] text-white font-semibold flex items-center justify-center gap-1.5"
+            className="w-full py-2 px-2.5 rounded-lg ar-btn-accent font-semibold flex items-center justify-center gap-1.5"
           >
             <Play className="w-3.5 h-3.5" /> Read from here
           </button>
@@ -3077,7 +3135,7 @@ export default function ReaderView({
               value={speakerFilter}
               onChange={(e) => setSpeakerFilter(e.target.value)}
               placeholder="Filter cast..."
-              className="w-full px-2 py-1 rounded bg-[#212121] border border-white/10 text-[11px] outline-none"
+              className="w-full px-2 py-1 rounded bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] text-[11px] outline-none"
             />
           )}
           <div className="max-h-40 overflow-y-auto overscroll-contain space-y-1">
@@ -3134,7 +3192,7 @@ export default function ReaderView({
       {navDrawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Book Navigation" data-no-swipe="true">
           <div className="fixed inset-0 bg-black/50" onClick={() => setNavDrawerOpen(false)} />
-          <aside className="relative z-10 w-80 sm:w-96 max-w-[90vw] h-[100dvh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#212121] text-[#ECECEC] flex flex-col shadow-2xl will-change-transform">
+          <aside className="relative z-10 w-80 sm:w-96 max-w-[90vw] h-[100dvh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[var(--surface)] border-r border-[var(--border)] text-[var(--text)] flex flex-col shadow-2xl will-change-transform">
             <div className="grid grid-cols-3 border-b border-white/10 flex-shrink-0">
               {[
                 { id: 'toc' as const, icon: List, label: 'TOC (1)' },
@@ -3192,7 +3250,7 @@ export default function ReaderView({
                         const ok = exportHighlightsToMarkdown(activeBook, highlights);
                         if (ok) onShowToast(`Exported ${highlights.length} highlight(s) as Markdown.`, 'success');
                       }}
-                      className="w-full py-2 px-3 rounded-lg bg-[#303030] hover:bg-white/10 border border-white/10 text-xs font-medium flex items-center justify-center gap-1.5"
+                      className="w-full py-2 px-3 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--chip-hover)] border border-[var(--border)] text-[var(--text)] text-xs font-medium flex items-center justify-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" /> Export Highlights (.md)
                     </button>
@@ -3203,7 +3261,7 @@ export default function ReaderView({
                     </p>
                   )}
                   {highlights.map((hl) => (
-                    <div key={hl.id} className="p-3 rounded-lg bg-[#303030] text-xs space-y-1.5">
+                    <div key={hl.id} className="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] text-xs space-y-1.5">
                       <div className="flex justify-between items-center">
                         <button
                           onClick={() => {
@@ -3215,7 +3273,7 @@ export default function ReaderView({
                           {hl.chapterTitle}
                         </button>
                         <button onClick={() => onDeleteHighlight(hl.id)} aria-label="Delete highlight">
-                          <Trash2 className="w-3.5 h-3.5 opacity-60 hover:text-[#F07178]" />
+                          <Trash2 className="w-3.5 h-3.5 opacity-60 hover:text-rose-400" />
                         </button>
                       </div>
                       <p className="pl-2 border-l-2 italic" style={{ borderColor: hl.color }}>
@@ -3230,12 +3288,12 @@ export default function ReaderView({
                 <div className="space-y-2 p-2">
                   <button
                     onClick={() => onAddBookmark(isSpreadMode ? currentSpread : undefined)}
-                    className="w-full py-2 rounded-lg bg-[#F07178] text-white text-xs font-medium"
+                    className="w-full py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium"
                   >
                     + Add Bookmark Here
                   </button>
                   {bookmarks.map((bm) => (
-                    <div key={bm.id} className="p-3 rounded-lg bg-[#303030] text-xs flex justify-between items-center">
+                    <div key={bm.id} className="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] text-xs flex justify-between items-center">
                       <button
                         onClick={() => {
                           setChapterIndex(bm.chapterIndex);
@@ -3248,7 +3306,7 @@ export default function ReaderView({
                         <p className="text-white/55">Page {bm.virtualPage}</p>
                       </button>
                       <button onClick={() => onDeleteBookmark(bm.id)} aria-label="Delete bookmark">
-                        <Trash2 className="w-3.5 h-3.5 opacity-60 hover:text-[#F07178]" />
+                        <Trash2 className="w-3.5 h-3.5 opacity-60 hover:text-rose-400" />
                       </button>
                     </div>
                   ))}
@@ -3319,7 +3377,7 @@ export default function ReaderView({
       {customThemeModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Custom Theme">
           <div className="fixed inset-0 bg-black/60" onClick={() => setCustomThemeModalOpen(false)} />
-          <div className="relative z-10 w-80 p-5 rounded-2xl bg-[#303030] text-white shadow-2xl space-y-4 text-sm">
+          <div className="relative z-10 w-80 p-5 rounded-2xl ar-surface-elevated text-[var(--text)] space-y-4 text-sm">
             <div className="flex justify-between items-center">
               <span className="font-semibold">Custom Theme (Free)</span>
               <button onClick={() => setCustomThemeModalOpen(false)} aria-label="Close"><X className="w-4 h-4" /></button>
@@ -3345,7 +3403,7 @@ export default function ReaderView({
                 setDisplaySettings((d) => ({ ...d, theme: 'custom' }));
                 setCustomThemeModalOpen(false);
               }}
-              className="w-full py-2 rounded-lg bg-[#F07178] text-white font-medium"
+              className="w-full py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] font-medium"
             >
               Apply Custom Theme
             </button>
@@ -3357,7 +3415,7 @@ export default function ReaderView({
       {inBookSearchOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-16" role="dialog" aria-modal="true" aria-label="Search in book">
           <div className="fixed inset-0 bg-black/60" onClick={() => { rawSearchAbortRef.current?.abort(); setInBookSearchOpen(false); }} />
-          <div className="relative z-10 w-full max-w-md p-4 rounded-2xl bg-[#303030] text-white shadow-2xl space-y-3">
+          <div className="relative z-10 w-full max-w-md p-4 rounded-2xl ar-surface-elevated text-[var(--text)] space-y-3">
             <div className="flex items-center gap-2">
               <Search className="w-4 h-4 opacity-60" />
               <input
@@ -3425,7 +3483,7 @@ export default function ReaderView({
                     setChapterIndex(r.chapterIndex);
                     setInBookSearchOpen(false);
                   }}
-                  className="w-full text-left p-2.5 rounded-lg bg-[#212121] hover:bg-white/10 text-xs"
+                  className="w-full text-left p-2.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--chip-hover)] text-xs"
                 >
                   <span className="text-[#5C9CE6] font-semibold">Ch. {r.chapterIndex + 1}</span>
                   <p className="opacity-80 line-clamp-2 mt-0.5">{r.text}</p>

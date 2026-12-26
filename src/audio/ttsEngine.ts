@@ -204,6 +204,7 @@ export class FullCastAudioEngine {
   // Cached offline HTMLAudioElement playback
   private cachedAudioEl: HTMLAudioElement | null = null;
   private cachedAudioUrl: string | null = null;
+  private cachedMediaSource: MediaElementAudioSourceNode | null = null;
   private cachedSyncTimer: number | null = null;
 
   // Single-flight voice preview state (prevents overlapping clicks & allows instant cancel)
@@ -3614,6 +3615,18 @@ export class FullCastAudioEngine {
     this.cachedAudioEl = audio;
     this.callbacks.onActiveTtsModel?.(`Offline WAV (${engineName})`);
 
+    // Route cached OPFS WAV through the persistent AudioContext master EQ bus!
+    try {
+      const ctx = this.getAudioContext();
+      if (this.masterGain && typeof ctx.createMediaElementSource === 'function') {
+        const mediaSrc = ctx.createMediaElementSource(audio);
+        mediaSrc.connect(this.masterGain);
+        this.cachedMediaSource = mediaSrc;
+      }
+    } catch {
+      // Fallback gracefully to direct HTMLAudioElement output
+    }
+
     // Seek to matching segment timestamp if resuming mid-chapter
     const startTs = timestamps.find((t) => t.segmentIndex >= fromSegmentIndex) || timestamps[0];
     if (startTs && startTs.startMs > 0) {
@@ -3629,9 +3642,18 @@ export class FullCastAudioEngine {
         if (ts.startMs <= ms) match = ts;
         else break;
       }
-      if (match && match.segmentIndex !== lastEmitted) {
-        lastEmitted = match.segmentIndex;
-        this.callbacks.onSegmentChange(match.segmentIndex, match.segmentId);
+      if (match) {
+        // Enforce A-B loop on cached OPFS audio too!
+        if (this.loopA !== null && this.loopB !== null && this.loopB > this.loopA && match.segmentIndex > this.loopB) {
+          const loopStartTs = timestamps.find((t) => t.segmentIndex >= this.loopA!) || timestamps[0];
+          this.cachedAudioEl.currentTime = (loopStartTs?.startMs || 0) / 1000;
+          lastEmitted = -1;
+          return;
+        }
+        if (match.segmentIndex !== lastEmitted) {
+          lastEmitted = match.segmentIndex;
+          this.callbacks.onSegmentChange(match.segmentIndex, match.segmentId);
+        }
       }
     };
     audio.addEventListener('timeupdate', syncCachedTime);
@@ -3667,6 +3689,14 @@ export class FullCastAudioEngine {
     if (this.cachedSyncTimer !== null) {
       clearInterval(this.cachedSyncTimer);
       this.cachedSyncTimer = null;
+    }
+    if (this.cachedMediaSource) {
+      try {
+        this.cachedMediaSource.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.cachedMediaSource = null;
     }
     if (this.cachedAudioEl) {
       try {
