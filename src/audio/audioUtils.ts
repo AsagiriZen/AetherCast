@@ -1076,17 +1076,16 @@ export function pickDistinctGeminiVoice(primaryVoice: string, preferFemale = fal
 }
 
 // Build Gemini 3.x multi-speaker parts with canonical `Speaker1`/`Speaker2` aliases and paragraph-level
-// re-anchoring (<= ~450 chars per part, capped at 28 parts total) — keeps speaker identity rock-solid
-// inside ONE single HTTP call (ZERO extra API calls!) and prevents prose mentions of character names from
-// confusing speaker binding.
+// re-anchoring (<= ~900 chars per part, capped at 10 parts total) — keeps speaker identity rock-solid
+// inside ONE single HTTP call (ZERO extra API calls!) without overloading multi-part TTS generation!
 export function buildGeminiMultiSpeakerParts(
   turns: Array<{ speakerId: string; mode: TextSegment['mode']; text: string; isNarration?: boolean }>,
   primarySpeakerId: string,
   glossFn: (t: string) => string,
   styleFn: (turn: { speakerId: string; mode: TextSegment['mode']; text: string; isNarration?: boolean }) => string,
   includeStyle: boolean,
-  maxPartChars = 450,
-  maxParts = 28
+  maxPartChars = 900,
+  maxParts = 10
 ): GeminiMultiSpeakerPart[] {
   const rawParts: GeminiMultiSpeakerPart[] = [];
   for (const t of turns) {

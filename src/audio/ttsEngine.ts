@@ -182,6 +182,7 @@ export class FullCastAudioEngine {
   private prefetchCache = new Map<number, Promise<SynthesizedAudio | null>>();
   private recentHistory: HistoryAudioEntry[] = [];
   private nextChPrefetchRequested = -1;
+  private nextChPrefetchAbort: AbortController | null = null;
   private nextChPrefetchPromise: Promise<{ bookId: string; chapterIndex: number; synth: SynthesizedAudio } | null> | null = null;
   private stitchedChunks: Float32Array[] = [];
   private stitchedTimestamps: AudioTimestamp[] = [];
@@ -453,6 +454,10 @@ export class FullCastAudioEngine {
 
   public clearChunkCache() {
     this.geminiChunkCache.clear();
+    if (this.nextChPrefetchAbort) {
+      try { this.nextChPrefetchAbort.abort('cleared'); } catch { /* ignore */ }
+      this.nextChPrefetchAbort = null;
+    }
     this.nextChPrefetchPromise = null;
     this.nextChPrefetchRequested = -1;
     this.paused = false;
@@ -467,6 +472,8 @@ export class FullCastAudioEngine {
   public prefetchChapterStart(bookId: string, chapterIndex: number, segments: TextSegment[]) {
     if (!segments?.length) return;
     if (this.config.voiceSettings.engine !== 'gemini_tts') return;
+    // Never queue a background next-chapter call while the current chapter is still buffering!
+    if (this.activeSources.size === 0) return;
     const grpCfg = this.buildGroupingConfig();
     const groups = buildMergedPlaybackGroups(
       segments,
@@ -478,8 +485,12 @@ export class FullCastAudioEngine {
     );
     const first = groups[0];
     if (!first) return;
+    if (this.nextChPrefetchAbort) {
+      try { this.nextChPrefetchAbort.abort('replaced'); } catch { /* ignore */ }
+    }
     const info = this.getSpeakerInfo(first.speakerId);
     const ac = new AbortController();
+    this.nextChPrefetchAbort = ac;
     // Run silently using offlineSignal so it NEVER cancels the currently playing chapter's HTTP call!
     const p = this.synthGeminiGroup(first, info, this.runToken, ac.signal, { silent: true })
       .then((synth) => (synth && synth.pcm.length > 0 ? { bookId, chapterIndex, synth } : null))
@@ -2349,8 +2360,9 @@ export class FullCastAudioEngine {
         ? this.prefetchLocalOverflowSlices(group, 24000, offlineSignal)
         : null;
       let lastError = '';
-      // Scale timeout realistically with chunk length: 4,181 chars generates ~4.5m audio and needs 60-95s!
-      const fetchTimeoutMs = Math.max(45000, Math.min(115000, 28000 + group.text.length * 16));
+      // Tight, realistic timeout so a stalled Gemini endpoint rotates keys / falls back promptly
+      // instead of leaving the user stuck on "Buffering... · 0 req" for 5+ minutes!
+      const fetchTimeoutMs = Math.max(25000, Math.min(55000, 18000 + group.text.length * 8));
       let timeoutRetries = 0;
 
       const gloss = (t: string) => applyGlossaryToText(t, this.config.glossary);
@@ -2609,6 +2621,7 @@ export class FullCastAudioEngine {
           if (!isPreview && lastForKey > 0) {
             const elapsed = Date.now() - lastForKey;
             if (elapsed < minGapMs) {
+              emitDiag('pacing', modelId, 'waiting', '', group.text.length);
               if (isOffline) {
                 await new Promise((r) => setTimeout(r, minGapMs - elapsed));
                 if (isCancelled()) return null;
@@ -2627,6 +2640,17 @@ export class FullCastAudioEngine {
           this.lastGeminiCallAt = nowTs;
           this.lastGeminiKeyUsed = activeKey;
           this.geminiKeyLastCall.set(activeKey, nowTs);
+          const fetchWithHardTimeout = (bodyObj: unknown) =>
+            this.withTimeout(
+              fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bodyObj),
+                signal: controller.signal
+              }),
+              fetchTimeoutMs + 1500,
+              `${modelId} HTTP fetch`
+            );
 
           try {
             // In "per_speaker" mode (guaranteed 100% distinct voices!) or when model doesn't support multi-speaker:
@@ -2637,21 +2661,20 @@ export class FullCastAudioEngine {
                 continue;
               }
               clearTimeout(timeoutId);
+              emitDiag('split-fetching', modelId, 'pending', '', group.text.length);
               const splitOut = await synthesizeTurnsIndividually(modelId, url, activeKey, keySlot, useMeta, minGapMs);
               if (splitOut) return splitOut;
               continue;
             }
 
-            let res = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(
-                attemptMulti
-                  ? buildMultiBody(useMeta, true)
-                  : buildSingleBody(group.text, info.geminiVoice || 'Puck', style, useMeta)
-              ),
-              signal: controller.signal
-            });
+            const reqBody = attemptMulti
+              ? buildMultiBody(useMeta, true)
+              : buildSingleBody(group.text, info.geminiVoice || 'Puck', style, useMeta);
+            emitDiag(attemptMulti ? '2-spk-fetching' : '1-spk-fetching', modelId, 'pending', '', group.text.length);
+            console.info(
+              `[gemini-tts] → POST ${modelId} K${keySlot + 1} (${attemptMulti ? '2-spk' : '1-spk'}, ${group.text.length} chars)`
+            );
+            let res = await fetchWithHardTimeout(reqBody);
 
             // On HTTP 400 with multi-speaker + style, retry WITHOUT style first (keeping per-turn speaker metadata!)
             if (res.status === 400 && attemptMulti && useMeta) {
@@ -2659,12 +2682,7 @@ export class FullCastAudioEngine {
               this.geminiSessionCalls += 1;
               const errBody = await res.text().catch(() => '');
               console.warn(`[gemini-tts] ${modelId} multi-speaker+style HTTP 400, retrying speaker-only:`, errBody.slice(0, 300));
-              res = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildMultiBody(true, false)),
-                signal: controller.signal
-              });
+              res = await fetchWithHardTimeout(buildMultiBody(true, false));
             }
 
             // If multi-speaker STILL returns HTTP 400, record per-model incompatibility and respect split guard
@@ -2688,12 +2706,7 @@ export class FullCastAudioEngine {
             if (res.status === 400 && !attemptMulti && useMeta) {
               recordGeminiTtsCall(modelId, 0, { outcome: 'error', rawKey: activeKey });
               this.geminiSessionCalls += 1;
-              res = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildSingleBody(group.text, info.geminiVoice || 'Puck', style, false)),
-                signal: controller.signal
-              });
+              res = await fetchWithHardTimeout(buildSingleBody(group.text, info.geminiVoice || 'Puck', style, false));
             }
 
             if (res.ok) {
@@ -2713,7 +2726,11 @@ export class FullCastAudioEngine {
                 const decoded = await decodeGeminiResponseAudio(b64, mimeType);
                 const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 20000, 'Local overflow TTS').catch(() => undefined) : undefined;
                 const assembled = hasEmbedded
-                  ? await this.assembleSmartSplicedAudio(decoded.pcm, decoded.sampleRate, group, prefetchedLocal, offlineSignal)
+                  ? await this.withTimeout(
+                      this.assembleSmartSplicedAudio(decoded.pcm, decoded.sampleRate, group, prefetchedLocal, offlineSignal),
+                      12000,
+                      'Smart Splice audio assembly'
+                    ).catch(() => ({ pcm: decoded.pcm, baked: false, exactSubSegments: undefined }))
                   : { pcm: decoded.pcm, baked: false, exactSubSegments: undefined };
                 const modeTag = hasEmbedded ? (attemptMulti ? `2-spk+splice${localEngTag}` : `1-spk+splice${localEngTag}`) : attemptMulti ? '2-spk' : '1-spk';
                 emitDiag(modeTag, modelId, 'ok', '', group.text.length);
@@ -2798,11 +2815,12 @@ export class FullCastAudioEngine {
               }
             }
           } catch (err: any) {
-            if (controller.signal.aborted) {
+            if (controller.signal.aborted || /timed out/i.test(String(err?.message || ''))) {
               if (isCancelled()) return null;
               lastError = `${modelId} (Key #${keySlot + 1}): timed out (${Math.round(fetchTimeoutMs / 1000)}s)`;
+              emitDiag('timeout', modelId, 'error', lastError, group.text.length);
               const nextSlot = readyIndices[ki + 1];
-              if (nextSlot !== undefined && timeoutRetries < 2) {
+              if (nextSlot !== undefined && timeoutRetries < 1) {
                 timeoutRetries++;
                 this.geminiKeyIdx = nextSlot;
                 this.callbacks.onToast(`Key #${keySlot + 1} timed out — trying Key #${nextSlot + 1}...`, 'info');
@@ -3039,7 +3057,7 @@ export class FullCastAudioEngine {
   private async synthesizeGroup(group: MergedPlaybackGroup, token = this.runToken): Promise<SynthesizedAudio | null> {
     // 0) Pure-SFX group in smartSplice mode (e.g. SFX at very start of chapter/seek): 0 API calls!
     if (!group.text.trim() && group.embeddedItems?.some((it) => it.kind === 'sfx')) {
-      const rendered = await this.renderEmbeddedSfxOnly(group, 24000);
+      const rendered = await this.withTimeout(this.renderEmbeddedSfxOnly(group, 24000), 5000, 'SFX load').catch(() => null);
       if (rendered) return rendered;
     }
 
@@ -3050,7 +3068,11 @@ export class FullCastAudioEngine {
     if (sfxOn && group.segmentIndices.length === 1 && !group.embeddedItems?.length) {
       const standalone = detectContextualSfx(group.text, surrounding, { kwangStyle: this.config.voiceSettings.kwangStyle });
       if (standalone) {
-        const rendered = await renderRealSfxPcm(standalone, this.getAudioContext(), 24000);
+        const rendered = await this.withTimeout(
+          renderRealSfxPcm(standalone, this.getAudioContext(), 24000),
+          4500,
+          'SFX decode'
+        ).catch(() => null);
         if (rendered && rendered.pcm.length > 0) {
           return {
             pcm: rendered.pcm,
@@ -3160,7 +3182,19 @@ export class FullCastAudioEngine {
     if (groupIdx < 0 || groupIdx >= this.groups.length) return;
     if (this.prefetchCache.has(groupIdx)) return;
     const group = this.groups[groupIdx];
-    const p = this.synthesizeGroup(group, token).catch(() => null);
+    const p = this.synthesizeGroup(group, token).catch((err) => {
+      console.error('[tts-engine] synthesizeGroup failed:', err);
+      this.callbacks.onGeminiDiag?.({
+        mode: 'err',
+        modelId: this.config.voiceSettings.engine,
+        status: 'error',
+        lastError: err?.message || String(err || 'Unexpected TTS error'),
+        callsThisSession: this.geminiSessionCalls,
+        lastChars: group.text.length,
+        timestamp: Date.now()
+      });
+      return null;
+    });
     this.prefetchCache.set(groupIdx, p);
     // Keep cache bounded — only store upcoming window
     if (token !== this.runToken) return;
@@ -3573,6 +3607,22 @@ export class FullCastAudioEngine {
           // Top up the hardware audio queue immediately
           this.pumpTimeline(token);
         };
+      }
+    } catch (err: any) {
+      console.error('[tts-engine] pumpTimeline error:', err);
+      if (token === this.runToken) {
+        this.callbacks.onBufferingChange(false);
+        this.callbacks.onGeminiDiag?.({
+          mode: 'err',
+          modelId: this.config.voiceSettings.engine,
+          status: 'error',
+          lastError: err?.message || String(err || 'Playback error'),
+          callsThisSession: this.geminiSessionCalls,
+          lastChars: 0,
+          timestamp: Date.now()
+        });
+        this.callbacks.onToast(`Audio playback error: ${err?.message || 'unknown error'}`, 'error');
+        this.stop(false);
       }
     } finally {
       this.pumping = false;
@@ -4199,6 +4249,10 @@ export class FullCastAudioEngine {
 
     if (closeContext) {
       this.recentHistory = [];
+      if (this.nextChPrefetchAbort) {
+        try { this.nextChPrefetchAbort.abort('stopped'); } catch { /* ignore */ }
+        this.nextChPrefetchAbort = null;
+      }
       this.nextChPrefetchPromise = null;
       this.nextChPrefetchRequested = -1;
     }

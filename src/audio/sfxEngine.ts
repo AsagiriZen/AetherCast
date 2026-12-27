@@ -392,20 +392,33 @@ async function loadDecodedSample(file: string, ctx: AudioContext): Promise<Audio
   if (existing) return existing;
 
   const p = (async () => {
+    const ac = new AbortController();
+    const fetchTimer = setTimeout(() => ac.abort('timeout'), 4000);
+    let timedOut = false;
     try {
-      const res = await fetch(`/sfx/${file}`);
+      const res = await fetch(`/sfx/${file}`, { signal: ac.signal });
       if (!res.ok) {
         decodedCache.set(file, null);
         return null;
       }
       const arr = await res.arrayBuffer();
-      const buf = await ctx.decodeAudioData(arr);
-      decodedCache.set(file, buf);
+      const buf = await Promise.race<AudioBuffer | null>([
+        ctx.decodeAudioData(arr),
+        new Promise<null>((resolve) =>
+          setTimeout(() => {
+            timedOut = true;
+            resolve(null);
+          }, 4000)
+        )
+      ]);
+      if (buf) decodedCache.set(file, buf);
+      else if (!timedOut) decodedCache.set(file, null);
       return buf;
     } catch {
-      decodedCache.set(file, null);
+      if (!ac.signal.aborted) decodedCache.set(file, null);
       return null;
     } finally {
+      clearTimeout(fetchTimer);
       inflightLoads.delete(file);
     }
   })();
