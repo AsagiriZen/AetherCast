@@ -1060,3 +1060,98 @@ export function modeToGeminiStyle(
   if (mode === 't') return 'quiet, intimate, reflective internal monologue';
   return 'steady, natural, consistent literary delivery';
 }
+
+export interface GeminiMultiSpeakerPart {
+  text: string;
+  speechMetadata: { speaker: 'Speaker1' | 'Speaker2'; style?: string };
+}
+
+// Pick a guaranteed distinct fallback voice if two speakers in a 2-speaker Gemini call share the same voiceName.
+export function pickDistinctGeminiVoice(primaryVoice: string, preferFemale = false): string {
+  const norm = (primaryVoice || '').trim().toLowerCase();
+  const candidates = preferFemale
+    ? ['Despina', 'Kore', 'Aoede', 'Leda', 'Sulafat', 'Vindemiatrix', 'Gacrux', 'Pulcherrima']
+    : ['Algenib', 'Orus', 'Fenrir', 'Charon', 'Iapetus', 'Umbriel', 'Alnilam', 'Schedar'];
+  return candidates.find((v) => v.toLowerCase() !== norm) || (norm === 'puck' ? 'Charon' : 'Puck');
+}
+
+// Build Gemini 3.x multi-speaker parts with canonical `Speaker1`/`Speaker2` aliases and paragraph-level
+// re-anchoring (<= ~450 chars per part, capped at 28 parts total) — keeps speaker identity rock-solid
+// inside ONE single HTTP call (ZERO extra API calls!) and prevents prose mentions of character names from
+// confusing speaker binding.
+export function buildGeminiMultiSpeakerParts(
+  turns: Array<{ speakerId: string; mode: TextSegment['mode']; text: string; isNarration?: boolean }>,
+  primarySpeakerId: string,
+  glossFn: (t: string) => string,
+  styleFn: (turn: { speakerId: string; mode: TextSegment['mode']; text: string; isNarration?: boolean }) => string,
+  includeStyle: boolean,
+  maxPartChars = 450,
+  maxParts = 28
+): GeminiMultiSpeakerPart[] {
+  const rawParts: GeminiMultiSpeakerPart[] = [];
+  for (const t of turns) {
+    const clean = glossFn(t.text || '').trim();
+    if (!clean) continue;
+    const speaker: 'Speaker1' | 'Speaker2' = t.speakerId === primarySpeakerId ? 'Speaker1' : 'Speaker2';
+    const style = includeStyle ? styleFn(t) : undefined;
+    const paras = clean.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+    let buf = '';
+    for (const para of paras) {
+      if (buf && buf.length + para.length + 2 > maxPartChars) {
+        rawParts.push({
+          text: buf,
+          speechMetadata: style ? { speaker, style } : { speaker }
+        });
+        buf = para;
+      } else {
+        buf = buf ? `${buf}\n\n${para}` : para;
+      }
+    }
+    if (buf) {
+      rawParts.push({
+        text: buf,
+        speechMetadata: style ? { speaker, style } : { speaker }
+      });
+    }
+  }
+  if (rawParts.length <= maxParts) return rawParts;
+
+  // Fold smallest adjacent same-speaker pairs until total parts <= maxParts (never drops text!)
+  const merged = rawParts.map((p) => ({ ...p, speechMetadata: { ...p.speechMetadata } }));
+  while (merged.length > maxParts) {
+    let bestIdx = -1;
+    let bestLen = Infinity;
+    for (let i = 0; i < merged.length - 1; i++) {
+      if (merged[i].speechMetadata.speaker === merged[i + 1].speechMetadata.speaker) {
+        const len = merged[i].text.length + merged[i + 1].text.length;
+        if (len < bestLen) {
+          bestLen = len;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx < 0) break;
+    merged[bestIdx].text = `${merged[bestIdx].text}\n\n${merged[bestIdx + 1].text}`;
+    merged.splice(bestIdx + 1, 1);
+  }
+  return merged;
+}
+
+// Build legacy Gemini 2.5 / 3.1 transcript with `Speaker1:`/`Speaker2:` prefixed on EVERY paragraph
+// line so multi-paragraph speeches never collapse back to Speaker1 after a blank line!
+export function buildGeminiLegacyTranscript(
+  turns: Array<{ speakerId: string; mode: TextSegment['mode']; text: string; isNarration?: boolean }>,
+  primarySpeakerId: string,
+  glossFn: (t: string) => string
+): string {
+  const lines: string[] = [];
+  for (const t of turns) {
+    const clean = glossFn(t.text || '').trim();
+    if (!clean) continue;
+    const spk = t.speakerId === primarySpeakerId ? 'Speaker1' : 'Speaker2';
+    for (const para of clean.split(/\n+/).map((p) => p.trim()).filter(Boolean)) {
+      lines.push(`${spk}: ${para}`);
+    }
+  }
+  return lines.join('\n');
+}

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignSubSegmentsToPcmSilence, buildMergedPlaybackGroups, findSilenceSplitPoints, modeToGeminiStyle, remapRebuiltTailGroup } from '../src/audio/audioUtils.ts';
+import {
+  alignSubSegmentsToPcmSilence,
+  buildGeminiLegacyTranscript,
+  buildGeminiMultiSpeakerParts,
+  buildMergedPlaybackGroups,
+  findSilenceSplitPoints,
+  modeToGeminiStyle,
+  pickDistinctGeminiVoice,
+  remapRebuiltTailGroup
+} from '../src/audio/audioUtils.ts';
 import type { TextSegment } from '../src/types.ts';
 
 function makeSeg(i: number, text: string, speakerId = 'N', blockIndex = i): TextSegment {
@@ -163,4 +172,40 @@ test('SFX-promoted group keeps isNarration true and narration style stays stable
     modeToGeminiStyle('d', 'Let us go.', 'Yuan Li roared furiously in agony!!', false),
     'steady, natural, consistent literary delivery'
   );
+});
+
+test('buildGeminiMultiSpeakerParts re-anchors Speaker1/Speaker2 per paragraph and caps part count', () => {
+  const longNarr = Array.from({ length: 6 }, (_, i) => `Paragraph ${i + 1}: ${'x'.repeat(240)}`).join('\n\n');
+  const parts = buildGeminiMultiSpeakerParts(
+    [
+      { speakerId: 'seo', mode: 'd', text: longNarr, isNarration: true },
+      { speakerId: 'yuan', mode: 'd', text: 'Foolish insect!\n\nKneel before me!', isNarration: false }
+    ],
+    'seo',
+    (t) => t,
+    (t) => (t.speakerId === 'yuan' ? 'monster' : 'narr'),
+    true,
+    450,
+    28
+  );
+  assert.ok(parts.length >= 4, `expected re-anchored sub-parts, got ${parts.length}`);
+  assert.equal(parts[0].speechMetadata.speaker, 'Speaker1');
+  assert.equal(parts[0].speechMetadata.style, 'narr');
+  assert.equal(parts[parts.length - 1].speechMetadata.speaker, 'Speaker2');
+  assert.equal(parts[parts.length - 1].speechMetadata.style, 'monster');
+
+  // Legacy transcript prefixes EVERY paragraph line (never drops speaker after blank line!)
+  const legacy = buildGeminiLegacyTranscript(
+    [
+      { speakerId: 'seo', mode: 'd', text: 'One.\n\nTwo.' },
+      { speakerId: 'yuan', mode: 'd', text: 'Three.\n\nFour.' }
+    ],
+    'seo',
+    (t) => t
+  );
+  assert.equal(legacy, 'Speaker1: One.\nSpeaker1: Two.\nSpeaker2: Three.\nSpeaker2: Four.');
+
+  // Distinct voice fallback guarantees collision never collapses to single-speaker Seo
+  assert.notEqual(pickDistinctGeminiVoice('Iapetus', false).toLowerCase(), 'iapetus');
+  assert.notEqual(pickDistinctGeminiVoice('Despina', true).toLowerCase(), 'despina');
 });

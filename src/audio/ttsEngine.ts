@@ -18,12 +18,15 @@ import {
 } from '../ai/geminiModels';
 import {
   alignSubSegmentsToPcmSilence,
+  buildGeminiLegacyTranscript,
+  buildGeminiMultiSpeakerParts,
   buildMergedPlaybackGroups,
   decodeGeminiAudioBase64,
   encodeFloat32ToWavBlob,
   estimateSpeechWeight,
   findSilenceSplitPoints,
   modeToGeminiStyle,
+  pickDistinctGeminiVoice,
   remapRebuiltTailGroup,
   sanitizeAndFadePcm,
   type MergedPlaybackGroup,
@@ -1432,25 +1435,29 @@ export class FullCastAudioEngine {
       const kind = fxOn
         ? this.getFxKind({ mode: item.mode, speakerId: item.speakerId, isBox: item.isBox, isNarration: item.isNarration })
         : 'none';
-      // Gemini Native TTS performs deep/harsh voices natively via speechMetadata.style (no robotic
-      // resampling detune, and zero chance of a monster depth shift spilling onto another character!).
-      return { kind, depth: isMultiSpkGroup || isGeminiEngine ? 0 : (spkInfo.depth || 0) };
+      // Apply depth strictly per isolated speaker slice (never disabled globally!) so Yuan Li (-4 st)
+      // keeps his deep ancient-monster weight while Cheongmun/Seo stay untouched at depth 0!
+      return { kind, depth: spkInfo.depth || 0, speakerId: item.speakerId };
     };
 
     const resolvedSpeechFx = speechItems.map((it) => fxForItem(it));
     const firstFx = resolvedSpeechFx[0];
-    const allUniformFx = resolvedSpeechFx.every((r) => r.kind === firstFx.kind && r.depth === firstFx.depth);
-    // Fast path: no SFX, no local overflow, AND every line shares identical FX/depth — let normal FX handle it.
+    const allUniformFx = resolvedSpeechFx.every(
+      (r) => r.kind === firstFx.kind && r.depth === firstFx.depth && r.speakerId === firstFx.speakerId
+    );
+    // Fast path: no SFX, no local overflow, AND every line shares identical FX/depth/speaker — let normal FX handle it.
     if (!hasSfx && !hasLocal && allUniformFx) {
       return { pcm, baked: false };
     }
 
     // Coalesce consecutive cloud `speech` items (not separated by SFX/local_speech) that share
-    // the exact same FX kind & depth into ONE uncut run — slashes silence cuts & eliminates drift!
+    // the exact same FX kind, depth, AND speakerId into ONE uncut run — slashes silence cuts AND
+    // guarantees a monster's depth/bass boost can NEVER spill into another character's slice!
     interface SpeechRun {
       items: (typeof items);
       kind: ReturnType<FullCastAudioEngine['getFxKind']>;
       depth: number;
+      speakerId: string;
       charWeight: number;
     }
     type StitchedEntry =
@@ -1467,25 +1474,30 @@ export class FullCastAudioEngine {
       } else if (item.kind === 'local_speech') {
         stitchedOrder.push({ kind: 'local', item, origIdx: i });
       } else if (item.kind === 'speech') {
-        const { kind, depth } = fxForItem(item);
-        const w = Math.max(4, item.text.trim().length);
+        const { kind, depth, speakerId } = fxForItem(item);
+        const w = estimateSpeechWeight(item.text);
         const prevEntry = stitchedOrder[stitchedOrder.length - 1];
         if (
           prevEntry &&
           prevEntry.kind === 'run' &&
           speechRuns[prevEntry.runIdx].kind === kind &&
-          speechRuns[prevEntry.runIdx].depth === depth
+          speechRuns[prevEntry.runIdx].depth === depth &&
+          speechRuns[prevEntry.runIdx].speakerId === speakerId
         ) {
           speechRuns[prevEntry.runIdx].items.push(item);
           speechRuns[prevEntry.runIdx].charWeight += w;
           prevEntry.items.push(item);
         } else {
           const runIdx = speechRuns.length;
-          speechRuns.push({ items: [item], kind, depth, charWeight: w });
+          speechRuns.push({ items: [item], kind, depth, speakerId, charWeight: w });
           stitchedOrder.push({ kind: 'run', runIdx, items: [item] });
         }
       }
     }
+
+    // Also satisfy lint for isMultiSpkGroup / isGeminiEngine removal cleanly
+    void isMultiSpkGroup;
+    void isGeminiEngine;
 
     // Compute cumulative char-length ratios across coalesced speech runs ONLY (far fewer cuts!)
     const totalW = speechRuns.reduce((sum, r) => sum + r.charWeight, 0) || 1;
@@ -1837,7 +1849,13 @@ export class FullCastAudioEngine {
     }
     if (ch) {
       const isYuanLi = /yuan[\s_-]*li/i.test(speakerId) || /yuan[\s_-]*li/i.test(ch.canonicalName);
-      const resolvedDepth = ch.depth !== undefined ? ch.depth : isYuanLi ? -4 : 0;
+      // Restore Yuan Li's signature deep ancient-monster depth (-4 st) even if an older DB record stored 0
+      const resolvedDepth =
+        ch.depth !== undefined && !(isYuanLi && ch.depth === 0 && !ch.isUserLocked)
+          ? ch.depth
+          : isYuanLi
+            ? -4
+            : 0;
       return {
         name: ch.canonicalName,
         voiceId: ch.voiceId,
@@ -2209,8 +2227,8 @@ export class FullCastAudioEngine {
     const hasLocalOverflow = !!group.embeddedItems?.some((i) => i.kind === 'local_speech');
     const localEngTag = hasLocalOverflow ? `+${this.config.voiceSettings.geminiHybridLocalEngine || 'phonon'}` : '';
     const embSig = hasEmbedded
-      ? `${this.config.voiceSettings.boxFxStyle || 'telepathy'}:${this.config.voiceSettings.kwangStyle || 'metal_hit'}:${this.config.voiceSettings.modeFxEnabled !== false ? 1 : 0}:${this.config.voiceSettings.modeFxIntensity ?? 1}:${localEngTag}:${group.embeddedItems!.map((i) => (i.kind === 'sfx' ? `S${i.sfxMatch?.kind || ''}` : `${i.kind === 'local_speech' ? 'L' : 'T'}${i.speakerId}${i.mode}${i.isBox ? 1 : 0}${i.text.length}`)).join(',')}`
-      : '';
+      ? `v2:${info.depth || 0}:${secondaryInfo?.depth || 0}:${this.config.voiceSettings.boxFxStyle || 'telepathy'}:${this.config.voiceSettings.kwangStyle || 'metal_hit'}:${this.config.voiceSettings.modeFxEnabled !== false ? 1 : 0}:${this.config.voiceSettings.modeFxIntensity ?? 1}:${localEngTag}:${group.embeddedItems!.map((i) => (i.kind === 'sfx' ? `S${i.sfxMatch?.kind || ''}` : `${i.kind === 'local_speech' ? 'L' : 'T'}${i.speakerId}${i.mode}${i.isBox ? 1 : 0}${i.text.length}`)).join(',')}`
+      : `v2:${info.depth || 0}`;
     // Include BOTH speakers' voices + multiMode + turn/embedded signature so changing voice/mode/FX never plays stale audio!
     const cacheKey = isPreview
       ? ''
@@ -2278,9 +2296,17 @@ export class FullCastAudioEngine {
       }
       return collapsed;
     })();
-    const distinctVoicePair =
-      !!secondaryInfo &&
-      (info.geminiVoice || 'Charon').toLowerCase() !== (secondaryInfo.geminiVoice || 'Puck').toLowerCase();
+    const primaryVoiceName = info.geminiVoice || 'Charon';
+    const rawSecondaryVoiceName = secondaryInfo?.geminiVoice || 'Puck';
+    const secondaryIsFemale =
+      !!group.secondarySpeakerId &&
+      this.config.characters.find((c) => c.characterId === group.secondarySpeakerId)?.traits?.gender === 'F';
+    // Guarantee distinct voices inside every 2-speaker request (never fall back to single-speaker Seo!)
+    const secondaryVoiceName =
+      secondaryInfo && rawSecondaryVoiceName.toLowerCase() === primaryVoiceName.toLowerCase()
+        ? pickDistinctGeminiVoice(primaryVoiceName, secondaryIsFemale)
+        : rawSecondaryVoiceName;
+    const distinctVoicePair = !!secondaryInfo;
 
     const runTask = async (): Promise<SynthesizedAudio | null> => {
       if (isCancelled()) return null;
@@ -2327,14 +2353,6 @@ export class FullCastAudioEngine {
       const fetchTimeoutMs = Math.max(45000, Math.min(115000, 28000 + group.text.length * 16));
       let timeoutRetries = 0;
 
-      const sanitizeAlias = (raw: string, fallback: string) => {
-        const clean = (raw || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 18);
-        return clean || fallback;
-      };
-      const rawA = sanitizeAlias(info.name, 'SpeakerA');
-      const rawB = sanitizeAlias(secondaryInfo?.name || '', 'SpeakerB');
-      const spkAName = rawA === rawB ? `${rawA}A` : rawA;
-      const spkBName = rawA === rawB ? `${rawB}B` : rawB;
       const gloss = (t: string) => applyGlossaryToText(t, this.config.glossary);
 
       const useMetaBuild = (modelId: string) => supportsSpeechMetadata(modelId);
@@ -2365,39 +2383,39 @@ export class FullCastAudioEngine {
       });
 
       const buildMultiBody = (withMeta: boolean, includeStyle: boolean) => {
+        // Canonical aliases ("Speaker1" / "Speaker2") match Google's official gemini-3.8-flash-lite-tts
+        // REST spec and avoid colliding with character names mentioned inside narration prose!
         const speakerVoiceConfigs = [
           {
-            speaker: spkAName,
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: info.geminiVoice || 'Charon' } }
+            speaker: 'Speaker1',
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: primaryVoiceName } }
           },
           {
-            speaker: spkBName,
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryInfo?.geminiVoice || 'Puck' } }
+            speaker: 'Speaker2',
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryVoiceName } }
           }
         ];
 
-        // Gemini 3.x REST API expects camelCase `speechMetadata` on each part (text is strictly verbatim!)
+        // Gemini 3.x REST API: re-anchor speechMetadata on every paragraph block (<=450 chars, <=28 parts)
+        // inside ONE single HTTP call — keeps both speakers firmly separated with 0 extra API calls!
         if (withMeta) {
+          const parts = buildGeminiMultiSpeakerParts(
+            mergedSpeakerTurns,
+            group.speakerId,
+            gloss,
+            (t) => {
+              const turnInfo = t.speakerId === group.speakerId ? info : secondaryInfo || info;
+              return applyVoicePersona(
+                modeToGeminiStyle(t.mode, t.text, '', !!t.isNarration),
+                t.speakerId,
+                turnInfo,
+                !!t.isNarration
+              );
+            },
+            includeStyle
+          );
           return {
-            contents: [
-              {
-                role: 'user',
-                parts: mergedSpeakerTurns.map((t) => {
-                  const spk = t.speakerId === group.speakerId ? spkAName : spkBName;
-                  const speechMetadata: Record<string, string> = { speaker: spk };
-                  if (includeStyle) {
-                    const turnInfo = t.speakerId === group.speakerId ? info : secondaryInfo || info;
-                    speechMetadata.style = applyVoicePersona(
-                      modeToGeminiStyle(t.mode, t.text, '', !!t.isNarration),
-                      t.speakerId,
-                      turnInfo,
-                      !!t.isNarration
-                    );
-                  }
-                  return { text: gloss(t.text), speechMetadata };
-                })
-              }
-            ],
+            contents: [{ role: 'user', parts }],
             generationConfig: {
               responseModalities: ['AUDIO'],
               speechConfig: {
@@ -2407,10 +2425,9 @@ export class FullCastAudioEngine {
           };
         }
 
-        // Legacy Gemini 2.5 TTS models do NOT accept speechMetadata; they require inline SpeakerA:/SpeakerB: transcript
-        const transcript = mergedSpeakerTurns
-          .map((t) => `${t.speakerId === group.speakerId ? spkAName : spkBName}: ${gloss(t.text)}`)
-          .join('\n');
+        // Legacy Gemini 2.5 / 3.1 TTS: prefix EVERY paragraph line with Speaker1:/Speaker2:
+        // so multi-paragraph speeches never collapse back to Speaker1 after blank lines!
+        const transcript = buildGeminiLegacyTranscript(mergedSpeakerTurns, group.speakerId, gloss);
         return {
           contents: [
             {
@@ -3377,10 +3394,11 @@ export class FullCastAudioEngine {
             : (info.speed || 1.0) * (this.config.voiceSettings.globalRate || 1.0);
 
         // True voice depth shift (-8..+4 st) + automatic deep bass fallback for low-pitch beasts!
-        // STRICTLY disabled on multi-speaker chunks so one character's depth/bass boost NEVER leaks
-        // onto another character sharing the same Gemini multi-speaker WAV!
+        // Disabled on multi-speaker chunks here because assembleSmartSplicedAudio() applies each
+        // speaker's depth STRICTLY to their own isolated slice (zero leak onto other characters!),
+        // while single-speaker Gemini chunks (e.g. Yuan Li alone) keep their full deep old-monster depth!
         const isMultiSpk = !!group.secondarySpeakerId;
-        const skipDspDepth = isMultiSpk || engine === 'gemini_tts';
+        const skipDspDepth = isMultiSpk;
         const depthSemitones = skipDspDepth ? 0 : (info.depth ?? 0);
         const pitchDetune = skipDspDepth
           ? 0
