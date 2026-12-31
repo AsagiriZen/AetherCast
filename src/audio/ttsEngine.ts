@@ -2353,14 +2353,21 @@ export class FullCastAudioEngine {
       });
       const isLocked = !!vs.geminiTtsLockModel && !!(vs.geminiTtsModel || '').trim();
       const surroundingCtx = this.getSurroundingContext(group);
+      const hasPersonaAnchor = (spkId: string, spkInfo: SpeakerVoiceInfo, isNarration = false) => {
+        if (isNarration) return false;
+        const shortKey = spkId.replace(/^preset_[^_]+_/, '').replace(/^bundle_/, '');
+        return Boolean(this.chapterEmotions[spkId] || this.chapterEmotions[shortKey] || spkInfo.actingProfile);
+      };
       const applyVoicePersona = (baseStyle: string, spkId: string, spkInfo: SpeakerVoiceInfo, isNarration = false) => {
         const parts: string[] = [];
         // Keep narration rock-steady: never force chapter-level shouting/anger emotions onto calm prose!
         if (!isNarration) {
           const shortKey = spkId.replace(/^preset_[^_]+_/, '').replace(/^bundle_/, '');
           const sceneEmotion = this.chapterEmotions[spkId] || this.chapterEmotions[shortKey];
-          if (sceneEmotion) parts.push(sceneEmotion);
-          else if (spkInfo.actingProfile) parts.push(spkInfo.actingProfile);
+          // Always lock on the immutable actingProfile FIRST so character voice stays identical across reloads,
+          // then layer the subtle per-chapter scene emotion on top.
+          if (spkInfo.actingProfile) parts.push(spkInfo.actingProfile);
+          if (sceneEmotion && sceneEmotion !== spkInfo.actingProfile) parts.push(sceneEmotion);
           if (/yuan[\s_-]*li/i.test(spkId) || /yuan[\s_-]*li/i.test(spkInfo.name)) {
             parts.push('deep, harsh, rough, gravelly, raspy ancient monster voice');
           } else if ((spkInfo.depth || 0) <= -3) {
@@ -2374,7 +2381,7 @@ export class FullCastAudioEngine {
       };
       const isPureNarrationGroup = !!group.isNarration && (!group.embeddedItems?.length || group.embeddedItems.every((i) => i.kind === 'sfx' || i.isNarration));
       const style = applyVoicePersona(
-        modeToGeminiStyle(group.mode, group.text, '', isPureNarrationGroup),
+        modeToGeminiStyle(group.mode, group.text, '', isPureNarrationGroup, hasPersonaAnchor(group.speakerId, info, isPureNarrationGroup)),
         group.speakerId,
         info,
         isPureNarrationGroup
@@ -2419,30 +2426,35 @@ export class FullCastAudioEngine {
       });
 
       const buildMultiBody = (withMeta: boolean, includeStyle: boolean) => {
-        // Canonical aliases ("Speaker1" / "Speaker2") match Google's official gemini-3.8-flash-lite-tts
-        // REST spec and avoid colliding with character names mentioned inside narration prose!
+        // Deterministically assign Speaker1/Speaker2 by sorted speakerId so reloading from a different line
+        // in the same exchange NEVER swaps a character between Speaker1/Speaker2 (eliminates timbre drift!).
+        const secId = group.secondarySpeakerId || '';
+        const swapOrder = !!secId && secId.localeCompare(group.speakerId) < 0;
+        const slot1Id = swapOrder ? secId : group.speakerId;
+        const slot1Voice = swapOrder ? secondaryVoiceName : primaryVoiceName;
+        const slot2Voice = swapOrder ? primaryVoiceName : secondaryVoiceName;
+
         const speakerVoiceConfigs = [
           {
             speaker: 'Speaker1',
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: primaryVoiceName } }
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: slot1Voice } }
           },
           {
             speaker: 'Speaker2',
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryVoiceName } }
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: slot2Voice } }
           }
         ];
 
-        // Gemini 3.x REST API: re-anchor speechMetadata on every paragraph block (<=450 chars, <=28 parts)
-        // inside ONE single HTTP call — keeps both speakers firmly separated with 0 extra API calls!
+        // Gemini 3.x REST API: re-anchor speechMetadata on every paragraph block inside ONE single HTTP call!
         if (withMeta) {
           const parts = buildGeminiMultiSpeakerParts(
             mergedSpeakerTurns,
-            group.speakerId,
+            slot1Id,
             gloss,
             (t) => {
               const turnInfo = t.speakerId === group.speakerId ? info : secondaryInfo || info;
               return applyVoicePersona(
-                modeToGeminiStyle(t.mode, t.text, '', !!t.isNarration),
+                modeToGeminiStyle(t.mode, t.text, '', !!t.isNarration, hasPersonaAnchor(t.speakerId, turnInfo, !!t.isNarration)),
                 t.speakerId,
                 turnInfo,
                 !!t.isNarration
@@ -2462,8 +2474,7 @@ export class FullCastAudioEngine {
         }
 
         // Legacy Gemini 2.5 / 3.1 TTS: prefix EVERY paragraph line with Speaker1:/Speaker2:
-        // so multi-paragraph speeches never collapse back to Speaker1 after blank lines!
-        const transcript = buildGeminiLegacyTranscript(mergedSpeakerTurns, group.speakerId, gloss);
+        const transcript = buildGeminiLegacyTranscript(mergedSpeakerTurns, slot1Id, gloss);
         return {
           contents: [
             {
@@ -2502,7 +2513,7 @@ export class FullCastAudioEngine {
           emitDiag('split-turn', modelId, `turn ${ti + 1}/${mergedSpeakerTurns.length}`, '', turn.text.length);
           const turnInfo = this.getSpeakerInfo(turn.speakerId);
           const turnStyle = applyVoicePersona(
-            modeToGeminiStyle(turn.mode, turn.text, '', !!turn.isNarration),
+            modeToGeminiStyle(turn.mode, turn.text, '', !!turn.isNarration, hasPersonaAnchor(turn.speakerId, turnInfo, !!turn.isNarration)),
             turn.speakerId,
             turnInfo,
             !!turn.isNarration

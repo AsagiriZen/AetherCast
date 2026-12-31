@@ -1030,17 +1030,26 @@ export function modeToGeminiStyle(
   mode: TextSegment['mode'],
   text = '',
   _surrounding = '',
-  isNarration = false
+  isNarration = false,
+  hasPersonaAnchor = false
 ): string {
   if (isNarration && mode !== 'w' && mode !== 'y' && mode !== 't') {
     return 'steady, consistent, natural literary narration';
   }
+  // When a character already has a locked actingProfile / chapterEmotions anchor, keep normal dialogue ('d')
+  // steady instead of flipping timbre on ad-hoc punctuation or keyword guesses between reloads!
+  if (hasPersonaAnchor && mode === 'd') {
+    return 'consistent natural spoken delivery';
+  }
+  if (mode === 'w') return 'whispering softly, hushed and intimate';
+  if (mode === 'y') return 'shouting urgently with sharp energy';
+  if (mode === 't') return 'quiet, intimate, reflective internal monologue';
   const sample = `${text}`.toLowerCase();
 
   if (/\b(ah+h*|aargh|argh|urgh|gah|agony|writhe in pain|unbearable)\b/.test(sample)) {
-    return mode === 'w' ? 'strained, trembling whisper of intense pain' : 'strained, breathless voice filled with pain and agony';
+    return 'strained, breathless voice filled with pain and agony';
   }
-  if (/\b(sob|sobs|sobbing|wept|weeping|tears|crying|cried)\b/.test(sample) && mode !== 'y') {
+  if (/\b(sob|sobs|sobbing|wept|weeping|tears|crying|cried)\b/.test(sample)) {
     return 'emotional, trembling voice holding back tears';
   }
   if (/\b(haha|hehe|kuku|keke|hoho|cackle)\b/i.test(sample)) {
@@ -1055,9 +1064,6 @@ export function modeToGeminiStyle(
   if (/\b(ice[- ]cold|expressionless|hollow|coldly|indifferent|monotone)\b/.test(sample)) {
     return 'cold, detached, calm, restrained delivery';
   }
-  if (mode === 'w') return 'whispering softly, hushed and intimate';
-  if (mode === 'y') return 'shouting urgently with sharp energy';
-  if (mode === 't') return 'quiet, intimate, reflective internal monologue';
   return 'steady, natural, consistent literary delivery';
 }
 

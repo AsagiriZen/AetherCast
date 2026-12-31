@@ -1,7 +1,8 @@
 import type { BookRecord, CastPreset, CharacterRecord, TextSegment } from '../../types';
 import { RTOC_CAST_PRESET } from './rtocPreset';
+import { CRA_CAST_PRESET } from './craPreset';
 
-export const BUILTIN_CAST_PRESETS: CastPreset[] = [RTOC_CAST_PRESET];
+export const BUILTIN_CAST_PRESETS: CastPreset[] = [RTOC_CAST_PRESET, CRA_CAST_PRESET];
 
 function normalizeText(s: string): string {
   return (s || '')

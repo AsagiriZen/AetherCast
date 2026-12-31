@@ -57,6 +57,7 @@ import {
   buildCharacterRecordsFromBundle,
   buildGlossaryFromBundle,
   detectAndParseUploadedJson,
+  deleteBookScriptBundle,
   extractAndMergeBundlesFromZip,
   loadBookScriptBundle,
   mergeStoredBundle,
@@ -1630,32 +1631,62 @@ export default function App() {
       setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
       showToast(`Applied ${chars.length} unique canon-matched voices for "${book.title}"!`, 'success');
     } else if (preset && chars.length > 0) {
-      // Auto-merge newly added preset characters (e.g. Buk Joong-ho, Yuk Yo, Hong Su-ryeong, Yeong Seung, Makli Hye-seo)
-      // and refresh aliases + firstSeenChapter without overwriting user voice tweaks!
-      const freshPresetChars = buildCharactersFromPreset(preset, book.bookId);
-      const existingById = new Map(chars.map((c) => [c.characterId, c]));
-      const toPut: CharacterRecord[] = [];
-      const nextChars = chars.map((c) => ({ ...c }));
-      for (const fp of freshPresetChars) {
-        const ex = existingById.get(fp.characterId);
-        if (!ex) {
-          toPut.push(fp);
-          nextChars.push(fp);
-        } else {
-          const mergedAliases = Array.from(new Set([...(ex.aliases || []), ...(fp.aliases || [])]));
-          const changedAlias = mergedAliases.length !== (ex.aliases || []).length;
-          const changedFirst = ex.firstSeenChapter === undefined && fp.firstSeenChapter !== undefined;
-          if (changedAlias || changedFirst) {
-            const upd = { ...ex, aliases: mergedAliases, firstSeenChapter: fp.firstSeenChapter ?? ex.firstSeenChapter };
-            toPut.push(upd);
-            const idx = nextChars.findIndex((x) => x.characterId === ex.characterId);
-            if (idx >= 0) nextChars[idx] = upd;
+      const existingBundle = await loadBookScriptBundle(book.bookId);
+      const hasPresetChars = chars.some((c) => c.characterId.startsWith(`preset_${preset.presetId}_`));
+      const hasLegacyBundleChars = chars.some((c) => c.characterId.startsWith('bundle_'));
+      const isPrePresetCraUpgrade =
+        preset.presetId.startsWith('cra') &&
+        !hasPresetChars &&
+        hasLegacyBundleChars &&
+        (!existingBundle || (existingBundle.keys?.length || 0) < preset.characters.length);
+
+      if (isPrePresetCraUpgrade) {
+        const freshPresetChars = buildCharactersFromPreset(preset, book.bookId);
+        const legacyIds = chars.filter((c) => c.characterId.startsWith('bundle_')).map((c) => c.characterId);
+        const preserved = chars.filter((c) => !c.characterId.startsWith('bundle_'));
+        if (legacyIds.length > 0) await db.characters.bulkDelete(legacyIds);
+        await db.characters.bulkPut(freshPresetChars);
+        await deleteBookScriptBundle(book.bookId);
+        const existingScripts = await db.chapterScripts.where('bookId').equals(book.bookId).toArray();
+        const staleScriptIds = existingScripts
+          .filter((row) => row.provider !== 'user-edited' && row.provider !== 'llm-override')
+          .map((row) => row.id);
+        if (staleScriptIds.length > 0) await db.chapterScripts.bulkDelete(staleScriptIds);
+        chars = [...preserved, ...freshPresetChars];
+        const updatedBook = { ...book, highestAnalyzedChapter: Math.max(book.highestAnalyzedChapter ?? -1, book.totalChapters - 1) };
+        await db.books.put(updatedBook);
+        activeBookRef.current = updatedBook;
+        setActiveBook(updatedBook);
+        setBooks((prev) => prev.map((b) => (b.bookId === updatedBook.bookId ? updatedBook : b)));
+        showToast(`Upgraded cast to ${freshPresetChars.length} unique canon-matched voices for "${book.title}"!`, 'success');
+      } else {
+        // Auto-merge newly added preset characters without duplicating by name or overwriting user voice tweaks!
+        const freshPresetChars = buildCharactersFromPreset(preset, book.bookId);
+        const existingById = new Map(chars.map((c) => [c.characterId, c]));
+        const existingByName = new Map(chars.map((c) => [c.canonicalName.toLowerCase().trim(), c]));
+        const toPut: CharacterRecord[] = [];
+        const nextChars = chars.map((c) => ({ ...c }));
+        for (const fp of freshPresetChars) {
+          const ex = existingById.get(fp.characterId) || existingByName.get(fp.canonicalName.toLowerCase().trim());
+          if (!ex) {
+            toPut.push(fp);
+            nextChars.push(fp);
+          } else {
+            const mergedAliases = Array.from(new Set([...(ex.aliases || []), ...(fp.aliases || [])]));
+            const changedAlias = mergedAliases.length !== (ex.aliases || []).length;
+            const changedFirst = ex.firstSeenChapter === undefined && fp.firstSeenChapter !== undefined;
+            if (changedAlias || changedFirst) {
+              const upd = { ...ex, aliases: mergedAliases, firstSeenChapter: fp.firstSeenChapter ?? ex.firstSeenChapter };
+              toPut.push(upd);
+              const idx = nextChars.findIndex((x) => x.characterId === ex.characterId);
+              if (idx >= 0) nextChars[idx] = upd;
+            }
           }
         }
-      }
-      if (toPut.length > 0) {
-        await db.characters.bulkPut(toPut);
-        chars = nextChars;
+        if (toPut.length > 0) {
+          await db.characters.bulkPut(toPut);
+          chars = nextChars;
+        }
       }
     }
     if (preset) loadPresetCompactScripts(preset).catch(() => {});
@@ -1674,11 +1705,13 @@ export default function App() {
     if (!book) return;
     const preset = findMatchingCastPreset(book);
     if (!preset) return;
+    const presetTag = preset.presetId.startsWith('cra') ? 'preset-cra-v1' : 'preset-rtoc-v8';
     const presetChars = buildCharactersFromPreset(preset, book.bookId);
-    // Replace stale pre-preset characters & cached scripts so every chapter uses the curated voices/speakers
+    // Replace stale pre-preset characters, imported bundles & cached scripts so every chapter uses the curated voices/speakers
     await Promise.all([
       db.characters.where('bookId').equals(book.bookId).delete(),
-      db.chapterScripts.where('bookId').equals(book.bookId).delete()
+      db.chapterScripts.where('bookId').equals(book.bookId).delete(),
+      deleteBookScriptBundle(book.bookId)
     ]);
     await db.characters.bulkPut(presetChars);
     setCharacters(presetChars);
@@ -1689,14 +1722,14 @@ export default function App() {
     if (payload?.chapters?.[String(curCh)] || payload?.narration?.[String(curCh)]) {
       try {
         const { segments } = await loadAndParseChapter(book, curCh, blobUrlCacheRef.current, true);
-        const rawRetagged = applyCompactScriptToSegments(
+        // Trust curated context-analyzed preset speaker tags verbatim (no regex override!)
+        const retagged = applyCompactScriptToSegments(
           segments,
           payload.chapters?.[String(curCh)],
           payload.keys,
           preset.presetId,
           payload.narration?.[String(curCh)]
         );
-        const retagged = refineDialogueSpeakers(rawRetagged, presetChars);
         const env = (payload.environments?.[String(curCh)] || 'none') as ResolvedAmbient;
         await db.chapterScripts.put({
           id: `${book.bookId}::${curCh}`,
@@ -1705,7 +1738,7 @@ export default function App() {
           segments: retagged,
           environment: env,
           analyzedAt: Date.now(),
-          provider: 'preset-rtoc-v8'
+          provider: presetTag
         });
         ttsEngineRef.current?.clearChunkCache();
         ttsEngineRef.current?.setChapterEmotions(payload.emotions?.[String(curCh)]);
@@ -1775,18 +1808,38 @@ export default function App() {
         let activeEmotions: Record<string, string> | undefined = undefined;
         const saved = await db.chapterScripts.get(`${bookSnapshot.bookId}::${chapterIndex}`);
         const preset = findMatchingCastPreset(bookSnapshot);
+        const presetTag = preset ? (preset.presetId.startsWith('cra') ? 'preset-cra-v1' : 'preset-rtoc-v8') : '';
         const importedBundle = await loadBookScriptBundle(bookSnapshot.bookId);
         let bookChars =
           characters.length > 0 && characters[0]?.bookId === bookSnapshot.bookId
             ? characters
             : await db.characters.where('bookId').equals(bookSnapshot.bookId).toArray();
-        // Auto-add any newly curated preset characters missing from existing books without touching user edits!
-        if (preset && bookChars.length > 0) {
+        const hasPresetCharsForBook = !!preset && bookChars.some((c) => c.characterId.startsWith(`preset_${preset.presetId}_`));
+        const isPrePresetCraUpgrade =
+          !!preset &&
+          preset.presetId.startsWith('cra') &&
+          !hasPresetCharsForBook &&
+          bookChars.some((c) => c.characterId.startsWith('bundle_')) &&
+          (!importedBundle || (importedBundle.keys?.length || 0) < preset.characters.length);
+        const effectiveBundle = isPrePresetCraUpgrade ? null : importedBundle;
+
+        // Handle page reload directly inside ReaderView: upgrade legacy pre-preset CRA bundle cleanly with zero duplicates
+        if (isPrePresetCraUpgrade && preset) {
+          const allPresetChars = buildCharactersFromPreset(preset, bookSnapshot.bookId);
+          const legacyIds = bookChars.filter((c) => c.characterId.startsWith('bundle_')).map((c) => c.characterId);
+          const preserved = bookChars.filter((c) => !c.characterId.startsWith('bundle_'));
+          if (legacyIds.length > 0) await db.characters.bulkDelete(legacyIds).catch(() => {});
+          await db.characters.bulkPut(allPresetChars).catch(() => {});
+          await deleteBookScriptBundle(bookSnapshot.bookId).catch(() => {});
+          bookChars = [...preserved, ...allPresetChars];
+          if (!cancelled) setCharacters(bookChars);
+        } else if (preset && bookChars.length > 0) {
+          // Auto-add any newly curated preset characters missing from existing books without touching user edits!
           const allPresetChars = buildCharactersFromPreset(preset, bookSnapshot.bookId);
           const existingIds = new Set(bookChars.map((c) => c.characterId));
-          const existingNames = new Set(bookChars.map((c) => c.canonicalName.toLowerCase()));
+          const existingNames = new Set(bookChars.map((c) => c.canonicalName.toLowerCase().trim()));
           const missing = allPresetChars.filter(
-            (c) => !existingIds.has(c.characterId) && !existingNames.has(c.canonicalName.toLowerCase())
+            (c) => !existingIds.has(c.characterId) && !existingNames.has(c.canonicalName.toLowerCase().trim())
           );
           if (missing.length > 0) {
             await db.characters.bulkPut(missing).catch(() => {});
@@ -1794,37 +1847,40 @@ export default function App() {
             if (!cancelled) setCharacters(bookChars);
           }
         }
-        // Automatically upgrade old preset scripts to v7 (voice-cue attribution + newly added cast like Jinlu Yeon-cheon!)
-        // Never overwrite manual edits ('user-edited'), explicit single-chapter AI runs ('llm-override'), or user-imported bundles ('bundle-imported').
+        // Automatically upgrade old preset scripts (and legacy pre-preset CRA bundle chapters) to the latest curated preset.
+        // Never overwrite manual edits ('user-edited'), explicit single-chapter AI runs ('llm-override'), or current user-imported bundles ('bundle-imported').
         const needsPresetUpgrade =
           !!preset &&
           saved?.provider !== 'user-edited' &&
           saved?.provider !== 'llm-override' &&
-          saved?.provider !== 'bundle-imported' &&
-          (saved?.provider === 'preset-rtoc' ||
-            saved?.provider === 'preset-rtoc-v2' ||
-            saved?.provider === 'preset-rtoc-v3' ||
-            saved?.provider === 'preset-rtoc-v4' ||
-            saved?.provider === 'preset-rtoc-v5' ||
-            saved?.provider === 'preset-rtoc-v6' ||
-            saved?.provider === 'preset-rtoc-v7');
+          (isPrePresetCraUpgrade ||
+            (saved?.provider !== 'bundle-imported' &&
+              (preset.presetId.startsWith('cra')
+                ? !!saved && saved.provider !== presetTag
+                : saved?.provider === 'preset-rtoc' ||
+                  saved?.provider === 'preset-rtoc-v2' ||
+                  saved?.provider === 'preset-rtoc-v3' ||
+                  saved?.provider === 'preset-rtoc-v4' ||
+                  saved?.provider === 'preset-rtoc-v5' ||
+                  saved?.provider === 'preset-rtoc-v6' ||
+                  saved?.provider === 'preset-rtoc-v7')));
         const hasBundleForChapter =
-          !!importedBundle &&
-          (!!importedBundle.chapters?.[String(chapterIndex)]?.length ||
-            !!importedBundle.narration?.[String(chapterIndex)]?.length);
+          !!effectiveBundle &&
+          (!!effectiveBundle.chapters?.[String(chapterIndex)]?.length ||
+            !!effectiveBundle.narration?.[String(chapterIndex)]?.length);
         const savedOverridesBundle =
           saved?.provider === 'bundle-imported' ||
           saved?.provider === 'user-edited' ||
           saved?.provider === 'llm-override';
-        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v8' && (!hasBundleForChapter || savedOverridesBundle)) {
+        if (saved?.segments && !needsPresetUpgrade && (!presetTag || saved.provider !== presetTag) && (!hasBundleForChapter || savedOverridesBundle)) {
           effectiveSegs = saved.segments;
           detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
-        } else if (hasBundleForChapter && importedBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
-          const rawBundleSegs = applyBundleScriptToSegments(segments, importedBundle, chapterIndex, bookChars);
-          effectiveSegs = refineDialogueSpeakers(rawBundleSegs, bookChars);
-          activeEmotions = importedBundle.chapterEmotions?.[String(chapterIndex)];
+        } else if (hasBundleForChapter && effectiveBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
+          // Trust context-analyzed bundle speaker tags verbatim (no regex override!)
+          effectiveSegs = applyBundleScriptToSegments(segments, effectiveBundle, chapterIndex, bookChars);
+          activeEmotions = effectiveBundle.chapterEmotions?.[String(chapterIndex)];
           detectedEnv =
-            (importedBundle.environments?.[String(chapterIndex)] as ResolvedAmbient) ||
+            (effectiveBundle.environments?.[String(chapterIndex)] as ResolvedAmbient) ||
             (saved?.environment as ResolvedAmbient) ||
             detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
           db.chapterScripts
@@ -1838,20 +1894,20 @@ export default function App() {
               provider: 'bundle-imported'
             })
             .catch(() => {});
-        } else if (saved?.segments && !needsPresetUpgrade) {
+        } else if (saved?.segments && !needsPresetUpgrade && (!presetTag || saved.provider !== presetTag)) {
           effectiveSegs = saved.segments;
           detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         } else if (preset) {
           const payload = await loadPresetCompactScripts(preset, needsPresetUpgrade);
           if (!cancelled && (payload?.chapters?.[String(chapterIndex)] || payload?.narration?.[String(chapterIndex)])) {
-            const rawSegs = applyCompactScriptToSegments(
+            // Trust curated context-analyzed preset speaker tags verbatim (no regex override!)
+            effectiveSegs = applyCompactScriptToSegments(
               segments,
               payload.chapters?.[String(chapterIndex)],
               payload.keys,
               preset.presetId,
               payload.narration?.[String(chapterIndex)]
             );
-            effectiveSegs = refineDialogueSpeakers(rawSegs, bookChars);
             activeEmotions = payload.emotions?.[String(chapterIndex)];
             detectedEnv = (payload.environments?.[String(chapterIndex)] as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
             db.chapterScripts
@@ -1862,11 +1918,11 @@ export default function App() {
                 segments: effectiveSegs,
                 environment: detectedEnv,
                 analyzedAt: Date.now(),
-                provider: 'preset-rtoc-v8'
+                provider: presetTag
               })
               .catch(() => {});
           } else if (saved?.segments) {
-            effectiveSegs = needsPresetUpgrade ? refineDialogueSpeakers(saved.segments, bookChars) : saved.segments;
+            effectiveSegs = saved.segments;
             detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
           }
         } else if (saved?.segments) {
@@ -1878,8 +1934,8 @@ export default function App() {
         if (cancelled) return;
         setChapterEnvironment(detectedEnv);
         setChapterSegments(effectiveSegs);
-        if (!activeEmotions && importedBundle?.chapterEmotions?.[String(chapterIndex)]) {
-          activeEmotions = importedBundle.chapterEmotions[String(chapterIndex)];
+        if (!activeEmotions && effectiveBundle?.chapterEmotions?.[String(chapterIndex)]) {
+          activeEmotions = effectiveBundle.chapterEmotions[String(chapterIndex)];
         }
         if (!activeEmotions && preset) {
           loadPresetCompactScripts(preset).then((p) => {
@@ -3008,8 +3064,8 @@ export default function App() {
         }
         if (storedBundle.chapters?.[String(curCh)]?.length || storedBundle.narration?.[String(curCh)]?.length) {
           const { segments } = await loadAndParseChapter(updatedBook, curCh, blobUrlCacheRef.current, true);
-          const rawRetagged = applyBundleScriptToSegments(segments, storedBundle, curCh, mergedChars);
-          const retagged = refineDialogueSpeakers(rawRetagged, mergedChars);
+          // Trust context-analyzed bundle speaker tags verbatim (no regex override!)
+          const retagged = applyBundleScriptToSegments(segments, storedBundle, curCh, mergedChars);
           const nextEnv =
             (storedBundle.environments?.[String(curCh)] as ResolvedAmbient) || chapterEnvironment;
           await db.chapterScripts.put({
