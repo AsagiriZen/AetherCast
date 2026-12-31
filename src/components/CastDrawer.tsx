@@ -1350,6 +1350,28 @@ export default function CastDrawer({
                     </button>
                   </div>
                 )}
+                {characters.length > 0 && filteredChars.length === 0 && (
+                  <div className="py-8 px-4 rounded-2xl bg-[var(--surface)] border border-dashed border-[var(--border)] text-center space-y-2">
+                    <p className="text-xs font-medium text-[var(--text)]">
+                      {searchQuery.trim()
+                        ? `No matches for “${searchQuery.trim()}”`
+                        : `${characters.length} character${characters.length === 1 ? '' : 's'} hidden by Spoiler-safe mode`}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-dim)]">
+                      {searchQuery.trim()
+                        ? 'Try another name or alias, or turn off Spoiler-safe mode.'
+                        : `You are on Ch. ${chapterIndex + 1}. Characters unlock as you reach their first scene — or show the full cast now.`}
+                    </p>
+                    {voiceSettings.spoilerSafeCast && (
+                      <button
+                        onClick={() => setVoiceSettings((v) => ({ ...v, spoilerSafeCast: false }))}
+                        className="mt-1 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold"
+                      >
+                        Show Full Cast ({characters.length})
+                      </button>
+                    )}
+                  </div>
+                )}
                 {visibleChars.map((c) => (
                   <CharacterCard
                     key={c.characterId}

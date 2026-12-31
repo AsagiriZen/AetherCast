@@ -1326,11 +1326,19 @@ export default function App() {
 
       let workingChars = await db.characters.where('bookId').equals(book.bookId).toArray();
       let highest = book.highestAnalyzedChapter ?? -1;
+      const importedBundle = await loadBookScriptBundle(book.bookId);
 
       for (let i = startCh; i <= endCh; i++) {
         if (batchAbortRef.current) break;
         const existing = !force ? await db.chapterScripts.get(`${book.bookId}::${i}`) : null;
-        if (!existing) {
+        const coveredByBundle =
+          !force &&
+          !!importedBundle &&
+          (!!importedBundle.chapters?.[String(i)]?.length || !!importedBundle.narration?.[String(i)]?.length);
+        if (!existing && !coveredByBundle) {
+          // Re-read characters right before analyzing so a concurrent bundle import/edit is never clobbered
+          workingChars = await db.characters.where('bookId').equals(book.bookId).toArray();
+          if (batchAbortRef.current) break;
           setBatchStatus({
             running: true,
             current: i - startCh + 1,
@@ -1338,6 +1346,7 @@ export default function App() {
             message: `Tagging Ch. ${i + 1} / ${endCh + 1}...`
           });
           const res = await analyzeSingleChapter(book, i, workingChars);
+          if (batchAbortRef.current) break;
           workingChars = res.characters;
           if (res.pendingMerges.length) {
             setPendingMerges((prev) => {
@@ -1362,6 +1371,12 @@ export default function App() {
           }
         }
         if (i > highest) highest = i;
+      }
+
+      if (batchAbortRef.current) {
+        batchRunningRef.current = false;
+        setBatchStatus({ running: false, current: 0, total: 0, message: '' });
+        return;
       }
 
       const latest = (await db.books.get(book.bookId)) || book;
@@ -1797,7 +1812,11 @@ export default function App() {
           !!importedBundle &&
           (!!importedBundle.chapters?.[String(chapterIndex)]?.length ||
             !!importedBundle.narration?.[String(chapterIndex)]?.length);
-        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v8') {
+        const savedOverridesBundle =
+          saved?.provider === 'bundle-imported' ||
+          saved?.provider === 'user-edited' ||
+          saved?.provider === 'llm-override';
+        if (saved?.segments && !needsPresetUpgrade && saved.provider !== 'preset-rtoc-v8' && (!hasBundleForChapter || savedOverridesBundle)) {
           effectiveSegs = saved.segments;
           detectedEnv = (saved.environment as ResolvedAmbient) || detectAmbientFromText(effectiveSegs.map((s) => s.text).join(' '));
         } else if (hasBundleForChapter && importedBundle && saved?.provider !== 'user-edited' && saved?.provider !== 'llm-override') {
@@ -1895,7 +1914,7 @@ export default function App() {
         }
 
         const presetMatch = findMatchingCastPreset(bookSnapshot);
-        if (!presetMatch) {
+        if (!presetMatch && !importedBundle) {
           const highest = bookSnapshot.highestAnalyzedChapter ?? -1;
           const bSize = Math.max(1, Math.min(100, aiSettings.batchSize || 10));
           const leadThreshold = Math.min(4, Math.max(2, Math.floor(bSize * 0.3)));
@@ -2904,6 +2923,10 @@ export default function App() {
 
   const applyConfirmedBundleImport = useCallback(
     async (bundle: AetherBookBundle, targetBook: BookRecord) => {
+      // Stop any in-flight rolling batch IMMEDIATELY so its stale workingChars cannot wipe imported characters!
+      batchAbortRef.current = true;
+      setBatchStatus({ running: false, current: 0, total: 0, message: '' });
+
       const existingChars = await db.characters.where('bookId').equals(targetBook.bookId).toArray();
       const { characters: mergedChars, keyToCharId, added: charsAdded, updated: charsUpdated } =
         buildCharacterRecordsFromBundle(bundle, targetBook.bookId, existingChars);
@@ -2919,6 +2942,19 @@ export default function App() {
       const { merged: storedBundle, chaptersAdded, environmentsAdded } =
         mergeStoredBundle(existingBundle, bundle, targetBook.totalChapters);
       await saveBookScriptBundle(targetBook.bookId, storedBundle);
+
+      // Clear any stale auto-batch/local chapterScripts covered by this bundle so the imported cast/scripts always take effect
+      const existingChapterRows = await db.chapterScripts.where('bookId').equals(targetBook.bookId).toArray();
+      const staleIds = existingChapterRows
+        .filter((row) => {
+          const chKey = String(row.chapterIndex);
+          const inBundle = !!storedBundle.chapters?.[chKey]?.length || !!storedBundle.narration?.[chKey]?.length;
+          return inBundle && row.provider !== 'user-edited' && row.provider !== 'llm-override';
+        })
+        .map((row) => row.id);
+      if (staleIds.length > 0) {
+        await db.chapterScripts.bulkDelete(staleIds);
+      }
 
       const existingGloss = await db.glossary.where('bookId').equals(targetBook.bookId).toArray();
       const { entries: newGloss, added: glossAdded } = buildGlossaryFromBundle(bundle, targetBook.bookId, existingGloss);
@@ -2997,9 +3033,22 @@ export default function App() {
         environmentsAdded > 0 ? `${environmentsAdded} scenes` : null,
         glossAdded > 0 ? `${glossAdded} glossary` : null
       ].filter(Boolean);
-      showToast(`Imported script bundle (${parts.join(' · ')}).`, 'success');
+      // Re-abort just in case and re-read authoritative DB characters so UI never loses them to a race
+      batchAbortRef.current = true;
+      if (activeBookRef.current?.bookId === targetBook.bookId) {
+        const freshChars = await db.characters.where('bookId').equals(targetBook.bookId).toArray();
+        if (freshChars.length > 0) setCharacters(freshChars);
+      }
+      const spoilerNote =
+        voiceSettings.spoilerSafeCast &&
+        activeBookRef.current?.bookId === targetBook.bookId &&
+        mergedChars.length > 0 &&
+        mergedChars.every((c) => c.firstSeenChapter !== undefined && c.firstSeenChapter > chapterIndexRef.current)
+          ? ' — turn OFF Spoiler-safe to preview full cast on this page.'
+          : '.';
+      showToast(`Imported script bundle (${parts.join(' · ')})${spoilerNote}`, 'success');
     },
-    [chapterEnvironment, showToast]
+    [chapterEnvironment, showToast, voiceSettings.spoilerSafeCast]
   );
 
   const handleImportBundleText = async (rawText: string) => {
