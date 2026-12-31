@@ -1111,7 +1111,7 @@ export default function CastDrawer({
                     onClick={onApplyPreset}
                     className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] shrink-0"
                   >
-                    Re-apply
+                    {characters.length === 0 ? 'Apply Preset' : 'Re-apply'}
                   </button>
                 </div>
               )}

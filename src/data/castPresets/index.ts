@@ -21,7 +21,11 @@ export function findMatchingCastPreset(
   const author = normalizeText(book.author);
   for (const preset of BUILTIN_CAST_PRESETS) {
     const titleOk = title.includes(normalizeText(preset.titleMatch));
-    const authorOk = !preset.authorMatch || author.includes(normalizeText(preset.authorMatch));
+    const authorOk =
+      !preset.authorMatch ||
+      author.includes(normalizeText(preset.authorMatch)) ||
+      (preset.presetId.startsWith('cra') &&
+        (author.includes('kwan') || !author || author === 'unknown author' || title === 'crazy rich asians'));
     if (titleOk && (authorOk || title.includes('tale of cultivation'))) {
       return preset;
     }
