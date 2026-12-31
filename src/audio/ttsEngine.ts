@@ -206,6 +206,7 @@ export class FullCastAudioEngine {
   private geminiKeyLastCall = new Map<string, number>();
   // Bounded in-session audio cache so pausing, rewinding, or re-tapping a line costs ZERO extra API calls!
   private geminiChunkCache = new Map<string, SynthesizedAudio>();
+  private groupRetryCount = new Map<number, number>();
 
   // Dedicated Kokoro worker (lazy)
   private kokoroWorker: Worker | null = null;
@@ -502,10 +503,11 @@ export class FullCastAudioEngine {
     const isGemini = this.config.voiceSettings.engine === 'gemini_tts';
     const isKokoro = this.config.voiceSettings.engine === 'kokoro';
     const isOrpheus = this.config.voiceSettings.engine === 'orpheus';
-    const geminiChars = Math.max(1200, Math.min(4800, this.config.voiceSettings.geminiMaxChunkChars || 4200));
+    const quotaMode = this.config.voiceSettings.geminiQuotaMode || 'balanced';
+    const defaultGeminiChars = quotaMode === 'ultra_saver' ? 3000 : 2200;
+    const geminiChars = Math.max(900, Math.min(3200, this.config.voiceSettings.geminiMaxChunkChars || defaultGeminiChars));
     const maxChunkChars = isGemini ? geminiChars : isOrpheus ? 185 : isKokoro ? 180 : 420;
     const mergeEnabled = this.config.voiceSettings.mergeSameSpeaker && this.config.voiceSettings.engine !== 'webspeech';
-    const quotaMode = this.config.voiceSettings.geminiQuotaMode || 'balanced';
     const smartSplice = isGemini && quotaMode !== 'full_fx';
     const includeSfx = this.config.voiceSettings.sfxEnabled !== false;
     const isolateSfx = includeSfx && !smartSplice && !(isGemini && this.config.voiceSettings.geminiSkipSfxSplit);
@@ -516,7 +518,7 @@ export class FullCastAudioEngine {
       this.config.voiceSettings.geminiMultiSpeakerMode !== 'per_speaker' &&
       (smartSplice || !hybridOn);
     const grpOpts = {
-      maxMultiTurns: quotaMode === 'ultra_saver' ? 30 : 24,
+      maxMultiTurns: quotaMode === 'ultra_saver' ? 14 : 10,
       isolateSpeakerFn: (id: string) => quotaMode !== 'ultra_saver' && this.isOtherworldlySpeaker(id),
       isolateFxModes,
       narratorAliasId: this.narratorMergedCharId,
@@ -1359,7 +1361,7 @@ export class FullCastAudioEngine {
               chunks.push(chunk instanceof Float32Array ? chunk : new Float32Array(chunk));
             }
           })(),
-          25000,
+          15000,
           'Phonon overflow stream'
         );
         if (isStopped()) return null;
@@ -1418,12 +1420,34 @@ export class FullCastAudioEngine {
   // consecutive same-FX speech runs to minimize cut points, slices cleanly at sustained 85 ms
   // silence valleys, applies per-run FX locally, splices local overflow + CC0 Foley SFX, and
   // returns EXACT measured sub-segment highlight ratios so audio and highlight never drift!
+  // Compute accurate highlight ratios strictly over cloud `speech` items inside raw Gemini `decoded.pcm`
+  // so missing/timed-out local_speech or SFX items can NEVER teleport highlights onto unvoiced paragraphs!
+  private buildCloudSpeechSubSegments(group: MergedPlaybackGroup): MergedSubSegment[] | undefined {
+    const items = group.embeddedItems?.filter((it) => it.kind === 'speech');
+    if (!items || items.length === 0) return undefined;
+    const weights = items.map((it) => estimateSpeechWeight(it.text));
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let cursor = 0;
+    return items.map((it, k) => {
+      const startRatio = cursor / total;
+      cursor += weights[k];
+      const endRatio = k === items.length - 1 ? 1 : cursor / total;
+      return {
+        segmentIndex: it.segmentIndex,
+        segmentId: it.segmentId,
+        startRatio,
+        endRatio
+      };
+    });
+  }
+
   private async assembleSmartSplicedAudio(
     pcm: Float32Array,
     sampleRate: number,
     group: MergedPlaybackGroup,
     prefetchedLocal?: Map<number, Float32Array>,
-    offlineSignal?: AbortSignal
+    offlineSignal?: AbortSignal,
+    allowInlineLocalSynth = true
   ): Promise<{ pcm: Float32Array; baked: boolean; exactSubSegments?: MergedSubSegment[] }> {
     const items = group.embeddedItems;
     if (!items || items.length === 0 || pcm.length === 0) {
@@ -1567,7 +1591,7 @@ export class FullCastAudioEngine {
         spanItems = entry.items;
       } else if (entry.kind === 'local') {
         let localRaw = prefetchedLocal?.get(entry.origIdx) || null;
-        if (!localRaw) {
+        if (!localRaw && allowInlineLocalSynth) {
           localRaw = await this.synthLocalOverflowSlice(
             entry.item.text,
             this.getSpeakerInfo(entry.item.speakerId),
@@ -2361,8 +2385,8 @@ export class FullCastAudioEngine {
         : null;
       let lastError = '';
       // Tight, realistic timeout so a stalled Gemini endpoint rotates keys / falls back promptly
-      // instead of leaving the user stuck on "Buffering... · 0 req" for 5+ minutes!
-      const fetchTimeoutMs = Math.max(25000, Math.min(55000, 18000 + group.text.length * 8));
+      // instead of leaving the user stuck buffering for 1-2+ minutes!
+      const fetchTimeoutMs = Math.max(18000, Math.min(35000, 12000 + group.text.length * 8));
       let timeoutRetries = 0;
 
       const gloss = (t: string) => applyGlossaryToText(t, this.config.glossary);
@@ -2470,11 +2494,12 @@ export class FullCastAudioEngine {
         let sampleRate = 24000;
         const turnGapSec = Math.max(0.05, (this.config.voiceSettings.gapMs ?? 80) / 1000);
         let firstCall = true;
-        const perTurnTimeoutMs = Math.max(45000, Math.min(75000, 30000 + group.text.length * 8));
+        const perTurnTimeoutMs = Math.max(15000, Math.min(28000, 9000 + Math.round(group.text.length / Math.max(1, mergedSpeakerTurns.length)) * 10));
 
         for (let ti = 0; ti < mergedSpeakerTurns.length; ti++) {
           if (isCancelled()) return null;
           const turn = mergedSpeakerTurns[ti];
+          emitDiag('split-turn', modelId, `turn ${ti + 1}/${mergedSpeakerTurns.length}`, '', turn.text.length);
           const turnInfo = this.getSpeakerInfo(turn.speakerId);
           const turnStyle = applyVoicePersona(
             modeToGeminiStyle(turn.mode, turn.text, '', !!turn.isNarration),
@@ -2578,9 +2603,13 @@ export class FullCastAudioEngine {
         }
         this.geminiKeyIdx = keySlot;
         emitDiag('split', modelId, 'ok', '', group.text.length);
-        const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 20000, 'Local overflow TTS').catch(() => undefined) : undefined;
+        const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 22000, 'Local overflow TTS').catch(() => undefined) : undefined;
         const assembled = hasEmbedded
-          ? await this.assembleSmartSplicedAudio(combined, sampleRate, group, prefetchedLocal, offlineSignal)
+          ? await this.withTimeout(
+              this.assembleSmartSplicedAudio(combined, sampleRate, group, prefetchedLocal, offlineSignal, !localPrefetchPromise),
+              12000,
+              'Smart Splice audio assembly'
+            ).catch(() => ({ pcm: combined, baked: false, exactSubSegments: this.buildCloudSpeechSubSegments(group) }))
           : { pcm: combined, baked: false, exactSubSegments: undefined };
         return cacheResult({
           pcm: assembled.pcm,
@@ -2724,13 +2753,13 @@ export class FullCastAudioEngine {
                 const actualTokens = Number(data?.usageMetadata?.totalTokenCount || 0) || undefined;
                 recordGeminiTtsCall(modelId, group.text.length, { outcome: 'ok', rawKey: activeKey, actualTokens });
                 const decoded = await decodeGeminiResponseAudio(b64, mimeType);
-                const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 20000, 'Local overflow TTS').catch(() => undefined) : undefined;
+                const prefetchedLocal = localPrefetchPromise ? await this.withTimeout(localPrefetchPromise, 22000, 'Local overflow TTS').catch(() => undefined) : undefined;
                 const assembled = hasEmbedded
                   ? await this.withTimeout(
-                      this.assembleSmartSplicedAudio(decoded.pcm, decoded.sampleRate, group, prefetchedLocal, offlineSignal),
+                      this.assembleSmartSplicedAudio(decoded.pcm, decoded.sampleRate, group, prefetchedLocal, offlineSignal, !localPrefetchPromise),
                       12000,
                       'Smart Splice audio assembly'
-                    ).catch(() => ({ pcm: decoded.pcm, baked: false, exactSubSegments: undefined }))
+                    ).catch(() => ({ pcm: decoded.pcm, baked: false, exactSubSegments: this.buildCloudSpeechSubSegments(group) }))
                   : { pcm: decoded.pcm, baked: false, exactSubSegments: undefined };
                 const modeTag = hasEmbedded ? (attemptMulti ? `2-spk+splice${localEngTag}` : `1-spk+splice${localEngTag}`) : attemptMulti ? '2-spk' : '1-spk';
                 emitDiag(modeTag, modelId, 'ok', '', group.text.length);
@@ -2820,7 +2849,7 @@ export class FullCastAudioEngine {
               lastError = `${modelId} (Key #${keySlot + 1}): timed out (${Math.round(fetchTimeoutMs / 1000)}s)`;
               emitDiag('timeout', modelId, 'error', lastError, group.text.length);
               const nextSlot = readyIndices[ki + 1];
-              if (nextSlot !== undefined && timeoutRetries < 1) {
+              if (nextSlot !== undefined && timeoutRetries < 2) {
                 timeoutRetries++;
                 this.geminiKeyIdx = nextSlot;
                 this.callbacks.onToast(`Key #${keySlot + 1} timed out — trying Key #${nextSlot + 1}...`, 'info');
@@ -3380,9 +3409,9 @@ export class FullCastAudioEngine {
         }
 
         const groupIdx = this.nextGroupToSchedule;
-        // Prime rolling lookahead prefetch ahead of current schedule cursor
-        // (for Gemini, keep strictly 1 chunk ahead once audio is playing — smooth with zero wasted calls!)
-        const loopAhead = engine === 'gemini_tts' && this.activeSources.size > 0 ? 0 : effectiveAhead;
+        // Prime rolling lookahead prefetch ahead of current schedule cursor.
+        // On Gemini startup (nothing playing yet), fetch ONLY group 0 first so group 1 never competes!
+        const loopAhead = engine === 'gemini_tts' ? 0 : effectiveAhead;
         for (let i = 0; i <= loopAhead; i++) {
           this.ensurePrefetched(groupIdx + i, token);
         }
@@ -3396,11 +3425,26 @@ export class FullCastAudioEngine {
         if (needsWait) this.callbacks.onBufferingChange(false);
 
         if (!synth || synth.pcm.length === 0) {
-          // If something is still playing on the AudioContext, wait until it drains before WebSpeech fallback
+          // If something is still playing on the AudioContext, wait until it drains before retry/fallback
           if (this.activeSources.size > 0) return;
+          // Give Gemini ONE clean retry on transient stall before dropping to Browser TTS
+          const retries = this.groupRetryCount.get(groupIdx) || 0;
+          if (engine === 'gemini_tts' && retries < 1 && !/daily quota|Missing Gemini/i.test(this.lastGeminiError)) {
+            this.groupRetryCount.set(groupIdx, retries + 1);
+            this.prefetchCache.delete(groupIdx);
+            this.callbacks.onToast('Gemini TTS stalled on this chunk — retrying once...', 'info');
+            const ok = await this.sleepAbortable(800, token);
+            if (!ok) return;
+            continue;
+          }
           this.currentGroupIdx = groupIdx;
+          this.lastEmittedSegIdx = -1;
           this.speakWebSpeechGroup(this.groups[groupIdx], token);
           return;
+        }
+        // Start prefetching groupIdx + 1 immediately once groupIdx succeeds and begins scheduling!
+        if (engine === 'gemini_tts' && groupIdx + 1 < this.groups.length) {
+          this.ensurePrefetched(groupIdx + 1, token);
         }
 
         const group = this.groups[groupIdx];
@@ -3656,8 +3700,9 @@ export class FullCastAudioEngine {
     const isKokoro = engine === 'kokoro';
     const isPhonon = engine === 'phonon';
     const isOrpheus = engine === 'orpheus';
+    const quotaMode = this.config.voiceSettings.geminiQuotaMode || 'balanced';
     const maxChunkChars = isGemini
-      ? Math.max(1200, Math.min(4800, this.config.voiceSettings.geminiMaxChunkChars || 4600))
+      ? Math.max(900, Math.min(3200, this.config.voiceSettings.geminiMaxChunkChars || (quotaMode === 'ultra_saver' ? 3000 : 2400)))
       : isOrpheus
         ? 185
         : isKokoro
@@ -3665,7 +3710,6 @@ export class FullCastAudioEngine {
           : isPhonon
             ? 600
             : 420;
-    const quotaMode = this.config.voiceSettings.geminiQuotaMode || 'balanced';
     const smartSplice = isGemini && quotaMode !== 'full_fx';
     const includeSfx = this.config.voiceSettings.sfxEnabled !== false;
     const isolateSfx = includeSfx && !smartSplice && !(isGemini && this.config.voiceSettings.geminiSkipSfxSplit);
@@ -3684,7 +3728,7 @@ export class FullCastAudioEngine {
       allowMulti,
       isolateSfx,
       {
-        maxMultiTurns: quotaMode === 'ultra_saver' ? 30 : 24,
+        maxMultiTurns: quotaMode === 'ultra_saver' ? 14 : 10,
         isolateSpeakerFn: (id) => quotaMode !== 'ultra_saver' && this.isOtherworldlySpeaker(id),
         isolateFxModes,
         narratorAliasId: this.narratorMergedCharId,
@@ -3975,6 +4019,47 @@ export class FullCastAudioEngine {
     const exactGroupIdx = this.groups.findIndex((g) => g.segmentIndices.includes(fromSegmentIndex));
     const nextGroupIdx = this.groups.findIndex((g) => g.segmentIndices.some((idx) => idx >= fromSegmentIndex));
     const targetGroupIdx = exactGroupIdx >= 0 ? exactGroupIdx : nextGroupIdx >= 0 ? nextGroupIdx : 0;
+
+    // Fast-start first chunk on Gemini TTS: split an oversized opening group (>1100 chars or >5 turns)
+    // so first audio begins in ~4-8s instead of waiting 1-2 minutes for a massive multi-speaker payload!
+    if (grpCfg.isGemini && rawGroups[targetGroupIdx]) {
+      const opener = rawGroups[targetGroupIdx];
+      const openerTurns = opener.turns?.length || 1;
+      if (opener.segmentIndices.length > 2 && (opener.text.length > 1100 || openerTurns > 5)) {
+        const fastChars = 1100;
+        const fastIndices: number[] = [];
+        let accChars = 0;
+        for (const gi of opener.segmentIndices) {
+          const segLen = (segments[gi]?.text || '').length + 2;
+          if (fastIndices.length > 0 && accChars + segLen > fastChars) break;
+          fastIndices.push(gi);
+          accChars += segLen;
+        }
+        const restIndices = opener.segmentIndices.slice(fastIndices.length);
+        if (fastIndices.length > 0 && restIndices.length > 0) {
+          const fastTail = buildMergedPlaybackGroups(
+            fastIndices.map((idx) => segments[idx]).filter(Boolean),
+            mergeEnabled,
+            fastChars,
+            allowMulti,
+            isolateSfx,
+            { ...grpOpts, maxMultiTurns: 5 }
+          ).map((g) => remapRebuiltTailGroup(g, fastIndices, segments));
+          const restTail = buildMergedPlaybackGroups(
+            restIndices.map((idx) => segments[idx]).filter(Boolean),
+            mergeEnabled,
+            maxChunkChars,
+            allowMulti,
+            isolateSfx,
+            grpOpts
+          ).map((g) => remapRebuiltTailGroup(g, restIndices, segments));
+          rawGroups.splice(targetGroupIdx, 1, ...fastTail, ...restTail);
+          rawGroups.forEach((g, idx) => { g.groupIndex = idx; });
+          this.groups = rawGroups;
+        }
+      }
+    }
+
     this.nextGroupToSchedule = targetGroupIdx;
     this.currentGroupIdx = this.nextGroupToSchedule;
     this.lastEmittedSegIdx = fromSegmentIndex;
@@ -3982,6 +4067,7 @@ export class FullCastAudioEngine {
     this.lastEmittedModelLabel = '';
     this.chapterFinishedScheduling = false;
     this.scheduledQueue = [];
+    this.groupRetryCount.clear();
 
     // Immediately emit the exact starting line so Focus Mode & highlights never lag on line 0 while buffering!
     const startSeg = segments[fromSegmentIndex];

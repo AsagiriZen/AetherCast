@@ -182,7 +182,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   geminiOverflowToLocal: true,
   geminiHybridLocalEngine: 'phonon',
   geminiCustomRpdLimit: 0,
-  geminiMaxChunkChars: 4200,
+  geminiMaxChunkChars: 2200,
   geminiSkipSfxSplit: false,
   geminiDisableSplitFallback: true,
   modeFxEnabled: true,

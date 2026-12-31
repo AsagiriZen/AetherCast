@@ -1032,19 +1032,11 @@ export default function ReaderView({
     if (!el) return;
     pendingRefocusRef.current = false;
 
-    if (isSpreadMode && spreadArticleRef.current && spreadFrameRef.current) {
-      const frameRect = spreadFrameRef.current.getBoundingClientRect();
+    if (isSpreadMode && spreadArticleRef.current && spreadFrameRef.current && spreadMetrics.stepWidth > 0) {
+      const articleRect = spreadArticleRef.current.getBoundingClientRect();
       const firstBox = el.getClientRects()[0] || el.getBoundingClientRect();
-      const matrix = window.getComputedStyle(spreadArticleRef.current).transform;
-      let tx = -currentSpreadRef.current * spreadMetrics.stepWidth;
-      if (matrix && matrix !== 'none') {
-        try {
-          tx = new DOMMatrixReadOnly(matrix).m41;
-        } catch {
-          // Fallback to currentSpreadRef offset
-        }
-      }
-      const untransformedX = firstBox.left - frameRect.left - tx;
+      // Measuring relative to the transformed <article> itself cancels out any active CSS translate3d animation!
+      const untransformedX = firstBox.left - articleRect.left;
       const targetSpread = Math.max(
         0,
         Math.min(totalSpreads - 1, Math.floor(Math.max(0, untransformedX) / spreadMetrics.stepWidth))
@@ -1060,6 +1052,7 @@ export default function ReaderView({
         0,
         container.scrollTop + (eRect.top + eRect.height * 0.5) - (cRect.top + cRect.height * 0.5)
       );
+      if (!forceRefocus && Math.abs(targetTop - container.scrollTop) < 24) return;
       programmaticScrollRef.current = true;
       if (programmaticScrollTimerRef.current !== null) clearTimeout(programmaticScrollTimerRef.current);
       container.scrollTo({ top: targetTop, behavior: 'smooth' });
