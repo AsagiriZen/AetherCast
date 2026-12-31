@@ -2277,7 +2277,7 @@ export default function SettingsView({
                       <div>
                         <p className="font-medium">Import Backup (.zip / .json / .json.gz)</p>
                         <p className="text-[10px] text-[var(--text-dim)] mt-0.5">
-                          Restores EPUBs into their Series &amp; Shelves + all metadata
+                          Restores EPUBs, Series, Shelves, cast, script bundles &amp; edited chapters
                         </p>
                       </div>
                       <Upload className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />

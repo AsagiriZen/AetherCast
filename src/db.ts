@@ -342,7 +342,11 @@ export async function getStorageStats(): Promise<{
 
 export type BackupScope = 'all' | 'cast' | 'glossary' | 'notes';
 
-export async function exportJsonBackupData(scope: BackupScope = 'all', bookId?: string): Promise<string> {
+export async function exportJsonBackupData(
+  scope: BackupScope = 'all',
+  bookId?: string,
+  includeInlineScriptBundles = true
+): Promise<string> {
   const [books, series, shelves, characters, bookmarks, highlights, glossary, readingStats] = await Promise.all([
     scope === 'all' ? db.books.toArray() : Promise.resolve([]),
     scope === 'all' ? db.series.toArray() : Promise.resolve([]),
@@ -370,6 +374,26 @@ export async function exportJsonBackupData(scope: BackupScope = 'all', bookId?: 
     scope === 'all' ? db.readingStats.toArray() : Promise.resolve([])
   ]);
 
+  // Include compact index-only AI script bundles (no raw book prose) in JSON/JSON.GZ exports
+  // so uploaded full-book cast/script/emotion/ambient/SFX bundles survive export & re-import.
+  let scriptBundles: Record<string, unknown> | undefined;
+  if (includeInlineScriptBundles && (scope === 'all' || scope === 'cast')) {
+    const { loadBookScriptBundle } = await import('./utils/aiBundle');
+    const targetBookIds = bookId
+      ? [bookId]
+      : scope === 'all'
+        ? books.filter((b) => !b.isDemo).map((b) => b.bookId)
+        : (await db.books.toArray()).filter((b) => !b.isDemo).map((b) => b.bookId);
+    const collected: Record<string, unknown> = {};
+    for (const id of targetBookIds) {
+      const b = await loadBookScriptBundle(id);
+      if (b) {
+        collected[bookId ? 'PLACEHOLDER_MATCH_BY_TITLE' : id] = b;
+      }
+    }
+    if (Object.keys(collected).length > 0) scriptBundles = collected;
+  }
+
   let title: string | undefined;
   let author: string | undefined;
   if (bookId) {
@@ -380,7 +404,7 @@ export async function exportJsonBackupData(scope: BackupScope = 'all', bookId?: 
 
   return JSON.stringify(
     {
-      version: 4,
+      version: 5,
       scope,
       title,
       author,
@@ -396,7 +420,8 @@ export async function exportJsonBackupData(scope: BackupScope = 'all', bookId?: 
       glossary: bookId
         ? glossary.map((g) => ({ ...g, bookId: 'PLACEHOLDER_MATCH_BY_TITLE' }))
         : glossary,
-      readingStats
+      readingStats,
+      ...(scriptBundles ? { scriptBundles } : {})
     },
     null,
     2
@@ -420,12 +445,16 @@ export async function decompressBackupFile(file: File): Promise<string> {
   return await file.text();
 }
 
-export async function importJsonBackupData(rawJson: string, fallbackBookId?: string): Promise<{ restored: number; checksumOk: boolean }> {
+export async function importJsonBackupData(
+  rawJson: string,
+  fallbackBookId?: string
+): Promise<{ restored: number; checksumOk: boolean; scriptsRestored: number }> {
   const data = JSON.parse(rawJson);
   const checksumOk = typeof data === 'object' && data !== null && (typeof data.version === 'number' || Array.isArray(data.characters) || Array.isArray(data.glossary) || Array.isArray(data.books));
   if (!checksumOk) throw new Error('Invalid backup structure');
 
   let restored = 0;
+  let scriptsRestored = 0;
   let matchedBookId: string | null = fallbackBookId || null;
   if (!matchedBookId && data.title) {
     const targetTitle = String(data.title).toLowerCase().replace(/[’‘`]/g, "'");
@@ -474,7 +503,7 @@ export async function importJsonBackupData(rawJson: string, fallbackBookId?: str
     await db.readingStats.bulkPut(data.readingStats);
     restored += data.readingStats.length;
   }
-  // Merge book progress for matching bookIds (never overwrite missing EPUB binaries)
+  // Merge book progress & casting metadata for matching bookIds (never overwrite missing EPUB binaries)
   if (Array.isArray(data.books)) {
     for (const incoming of data.books) {
       const existing = await db.books.get(incoming.bookId);
@@ -487,11 +516,36 @@ export async function importJsonBackupData(rawJson: string, fallbackBookId?: str
           seriesId: incoming.seriesId ?? existing.seriesId,
           volumeNumber: incoming.volumeNumber ?? existing.volumeNumber,
           shelfIds: incoming.shelfIds ?? existing.shelfIds,
-          status: incoming.status ?? existing.status
+          status: incoming.status ?? existing.status,
+          povMode: incoming.povMode ?? existing.povMode,
+          narratorMergedCharId:
+            incoming.narratorMergedCharId !== undefined
+              ? incoming.narratorMergedCharId
+              : existing.narratorMergedCharId,
+          highestAnalyzedChapter: Math.max(
+            existing.highestAnalyzedChapter ?? -1,
+            incoming.highestAnalyzedChapter ?? -1
+          )
         });
         restored++;
       }
     }
   }
-  return { restored, checksumOk };
+  // Restore any inline AI script bundles (JSON / JSON.GZ backups)
+  if (data.scriptBundles && typeof data.scriptBundles === 'object' && !Array.isArray(data.scriptBundles)) {
+    const { saveBookScriptBundle } = await import('./utils/aiBundle');
+    for (const [rawBookId, bundle] of Object.entries(data.scriptBundles)) {
+      if (!bundle || typeof bundle !== 'object') continue;
+      const targetId = rawBookId === 'PLACEHOLDER_MATCH_BY_TITLE' ? matchedBookId : rawBookId;
+      if (!targetId) continue;
+      await saveBookScriptBundle(targetId, bundle as Parameters<typeof saveBookScriptBundle>[1]);
+      scriptsRestored++;
+    }
+  }
+  // Restore any inline custom chapter scripts if present
+  if (Array.isArray(data.chapterScripts) && data.chapterScripts.length) {
+    await db.chapterScripts.bulkPut(data.chapterScripts as ChapterScriptRecord[]);
+    restored += data.chapterScripts.length;
+  }
+  return { restored, checksumOk, scriptsRestored };
 }

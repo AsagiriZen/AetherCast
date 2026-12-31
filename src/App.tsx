@@ -2863,7 +2863,7 @@ export default function App() {
     if (scope === 'all' && includeEpubs) {
       showToast('Packing organized library ZIP backup (EPUBs + Series + Shelves)...', 'info');
       const { exportFullLibraryZipBackup } = await import('./utils/backupZip');
-      const { blob, epubCount, scriptCount } = await exportFullLibraryZipBackup({
+      const { blob, epubCount, scriptCount, customChapterCount } = await exportFullLibraryZipBackup({
         scope,
         scopedBookId,
         encryptedApiKeys
@@ -2875,7 +2875,7 @@ export default function App() {
       a.click();
       URL.revokeObjectURL(url);
       showToast(
-        `Exported ZIP backup (${epubCount} EPUB(s)${scriptCount ? ` · ${scriptCount} script bundle(s)` : ''}${encryptedApiKeys ? ' · encrypted keys' : ''}).`,
+        `Exported ZIP backup (${epubCount} EPUB(s)${scriptCount ? ` · ${scriptCount} script bundle(s)` : ''}${customChapterCount ? ` · ${customChapterCount} edited ch.` : ''}${encryptedApiKeys ? ' · encrypted keys' : ''}).`,
         'success'
       );
       return;
@@ -3006,7 +3006,7 @@ export default function App() {
     try {
       const parsed = detectAndParseUploadedJson(rawText);
       if (parsed.kind === 'backup') {
-        const { restored, checksumOk } = await importJsonBackupData(parsed.rawJson, activeBookRef.current?.bookId);
+        const { restored, checksumOk, scriptsRestored } = await importJsonBackupData(parsed.rawJson, activeBookRef.current?.bookId);
         // Optional encrypted API keys restore (#19)
         let keysRestored = false;
         try {
@@ -3041,11 +3041,18 @@ export default function App() {
         const nextBooks = await db.books.toArray();
         setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
         if (activeBookRef.current) {
+          const refreshed = await db.books.get(activeBookRef.current.bookId);
+          if (refreshed) {
+            activeBookRef.current = refreshed;
+            setActiveBook(refreshed);
+            ttsEngineRef.current?.setNarratorMerge(refreshed.narratorMergedCharId ?? null);
+          }
           setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
           setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
+          ttsEngineRef.current?.clearChunkCache();
         }
         showToast(
-          `Backup restored (${restored} records · integrity ${checksumOk ? 'OK' : 'partial'}${keysRestored ? ' · keys restored' : ''}).`,
+          `Backup restored (${restored} records${scriptsRestored ? ` · ${scriptsRestored} script bundle(s)` : ''} · integrity ${checksumOk ? 'OK' : 'partial'}${keysRestored ? ' · keys restored' : ''}).`,
           'success'
         );
         return;
@@ -3112,11 +3119,18 @@ export default function App() {
           const nextBooks = await db.books.toArray();
           setBooks(nextBooks.sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0)));
           if (activeBookRef.current) {
+            const refreshed = await db.books.get(activeBookRef.current.bookId);
+            if (refreshed) {
+              activeBookRef.current = refreshed;
+              setActiveBook(refreshed);
+              ttsEngineRef.current?.setNarratorMerge(refreshed.narratorMergedCharId ?? null);
+            }
             setCharacters(await db.characters.where('bookId').equals(activeBookRef.current.bookId).toArray());
             setGlossary(await db.glossary.where('bookId').equals(activeBookRef.current.bookId).toArray());
+            ttsEngineRef.current?.clearChunkCache();
           }
           showToast(
-            `Library restored (${fullRestore.epubsRestored} EPUB(s) · ${fullRestore.restored} records${fullRestore.scriptsRestored ? ` · ${fullRestore.scriptsRestored} script(s)` : ''}${keysRestored ? ' · keys restored' : ''}).`,
+            `Library restored (${fullRestore.epubsRestored} EPUB(s) · ${fullRestore.restored} records${fullRestore.scriptsRestored ? ` · ${fullRestore.scriptsRestored} script bundle(s)` : ''}${fullRestore.customChaptersRestored ? ` · ${fullRestore.customChaptersRestored} edited ch.` : ''}${keysRestored ? ' · keys restored' : ''}).`,
             'success'
           );
           return;
